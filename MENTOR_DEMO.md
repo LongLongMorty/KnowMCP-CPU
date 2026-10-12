@@ -39,10 +39,13 @@ cp .env.mentor .env
 ```
 
 **首次启动会发生：**
-1. ✅ 自动下载模型（~600MB，需 5-10 分钟）
-2. ✅ 创建数据目录
+1. ✅ 在后台线程**预热本地模型**（`microsoft/harrier-oss-v1-0.6b`，本地缓存约 2.3GB，加载约 10–45 秒；**不会自动下载**）
+2. ✅ 创建数据目录（向量库 `data/vectors.db`、清单 `data/manifest.db`）
 3. ✅ 启动 MCP Server (http://localhost:8001)
 4. ✅ 启动 Web 控制台 (http://localhost:8002)
+
+> 模型必须**预先在本地 HF 缓存**中（默认 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true`，禁止联网）。
+> 若尚未缓存：先设 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=false` 联网下载一次再改回。
 
 **预期输出：**
 ```
@@ -90,7 +93,7 @@ from knowmcp.app import get_app
 app = get_app()
 stats = app.pipeline.index_path(
     collection='mentor_test',
-    root='D:/path/to/1000-files',
+    path='D:/path/to/1000-files',
     force=True
 )
 print(f'完成：{stats.files_indexed} 文件，{stats.chunks_written} 块')
@@ -102,8 +105,10 @@ print(f'完成：{stats.files_indexed} 文件，{stats.chunks_written} 块')
 ## 4. 监控索引进度
 
 ### 查看日志
-```bash
-tail -f data/knowmcp.log
+服务日志直接打印到**启动它的终端**（stderr），没有单独的日志文件。要留存就启动时重定向：
+
+```powershell
+.\start.ps1 2>&1 | Tee-Object -FilePath data\knowmcp.out.log
 ```
 
 ### 健康检查
@@ -133,12 +138,12 @@ python scripts/smoke_client.py
 
 ## 6. 可能遇到的问题
 
-### 问题 1：索引卡住不动
-**原因：** 遇到超大文件（> 50MB）
+### 问题 1：索引很慢 / 像卡住
+**原因：** 大文件（尤其扫描 PDF）解析或 embedding 很慢；单文件现已有解析超时保护，不会无限卡。
 **解决：**
-1. 查看日志：`tail -f data/knowmcp.log`
-2. 确认是否有 `Skipping large file` 警告
-3. 如需索引，调整 `MAX_FILE_BYTES=104857600` (100MB)
+1. 查看启动终端输出（见 §4）。
+2. 超过 `KNOWMCP_INDEXING__MAX_FILE_BYTES` 的文件会被**直接跳过**；单文件解析超过 `PARSE_TIMEOUT` 会被跳过并记入 `errors`。
+3. 需要索引大文件时调大上限：`KNOWMCP_INDEXING__MAX_FILE_BYTES=104857600`（100MB）。
 
 ### 问题 2：内存占用过高
 **原因：** 并发数太高或文件太大
@@ -202,7 +207,7 @@ KNOWMCP_EMBEDDING__BATCH_SIZE=16 # 降低批量
 5. ✅ **Web 控制台**：展示可视化界面和操作便利性
 
 ### 准备话术
-- "这是纯 CPU 版本，不需要 GPU，模型大小 600MB"
+- "这是纯 CPU 版本，不需要 GPU；模型 0.6B 参数、本地缓存约 2.3GB"
 - "索引约 0.54 秒/块（实测），1000 个普通文档（约 1.8 万块）大约 2.5–3 小时；需要 OCR 的页另算"
 - "向量库是内嵌 SQLite，10 万块检索约 9ms，不需要额外的数据库服务"
 - "检索延迟 70ms，支持实时检索"
@@ -217,8 +222,7 @@ KNOWMCP_EMBEDDING__BATCH_SIZE=16 # 降低批量
 # 检查服务状态
 curl http://localhost:8001/api/health
 
-# 查看最近日志
-tail -20 data/knowmcp.log
+# 查看最近日志：见启动终端（或按 §4 重定向到 data\knowmcp.out.log）
 
 # 重启服务
 # Ctrl+C 停止，然后重新运行 start.ps1

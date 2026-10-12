@@ -39,14 +39,15 @@ KNOWMCP_INDEXING__MAX_WORKERS=2         # 解析并发数
 - 16 核：`NUM_THREADS=8-12, MAX_WORKERS=4`
 - 32 核：`NUM_THREADS=16-24, MAX_WORKERS=6`
 
-### 3. 减少分块大小（降低单次计算量）
+### 3. 调整分块大小（影响检索粒度，不必然提速）
 
 ```env
-KNOWMCP_INDEXING__CHUNK_SIZE=800        # 从 1200 降到 800
-KNOWMCP_INDEXING__CHUNK_OVERLAP=100     # 从 200 降到 100
+KNOWMCP_INDEXING__CHUNK_SIZE=800        # 默认 1000
+KNOWMCP_INDEXING__CHUNK_OVERLAP=100     # 默认 166
 ```
 
-**效果：** 索引速度提升 30-50%，检索质量略降（需评估）。
+**效果：** 块更短、但**块数增多**，总 embedding 时间不一定下降（实测 1000 与 800 相差不大）；
+主要改变检索粒度与召回质量——改动前先用 `scripts/eval_retrieval.py` 评估。
 
 ### 4. 关闭嵌入图 OCR（文字资料为主时）
 
@@ -123,13 +124,10 @@ curl http://localhost:8001/api/health
 
 ```json
 {
-  "embedding": {
-    "loaded": true,
-    "backend": "flagembedding",
-    "device": "cpu",
-    "cache": {"dense_entries": 42, "sparse_entries": 38}
-  },
-  "ocr": {"enabled": true, "cache_hit_rate": 0.73}
+  "status": "ok",
+  "vectorstore": {"backend": "sqlite", "status": "ok", "collections": ["default"], "keyword_search": false},
+  "embedding": {"model": "microsoft/harrier-oss-v1-0.6b", "loaded": true, "device": "cpu", "backend": "sentence-transformers"},
+  "ocr": {"enabled": true, "name": "rapidocr", "loaded": false}
 }
 ```
 
@@ -228,5 +226,4 @@ KNOWMCP_INDEXING__MAX_FILE_BYTES=52428800  # 50MB
 
 - [项目审查报告](项目审查报告1010.md) - 性能瓶颈与健壮性审查（含实测）
 - [优化路线图](docs/performance-roadmap.md) - 代码级优化方案
-- [评估脚本](scripts/eval_retrieval.py) - 检索质量评估
-- [基线数据](C:\Users\Legion Y9000P IAX10H\.claude\projects\D--workspace-KnowMCP-CPU\memory\retrieval-eval-baseline.md) - 历史性能基线
+- [评估脚本](scripts/eval_retrieval.py) - 检索质量评估（结果落在本地 `data/eval/report_*.json`，未纳入版本库）

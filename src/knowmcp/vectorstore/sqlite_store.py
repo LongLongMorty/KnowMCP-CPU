@@ -58,8 +58,11 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 CREATE INDEX IF NOT EXISTS ix_chunks_source ON chunks (collection, source_path);
 CREATE INDEX IF NOT EXISTS ix_chunks_type ON chunks (collection, content_type);
-CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5 (tokens);
 """
+
+# Created separately so a platform whose SQLite lacks FTS5 still works (keyword
+# search is optional and off by default).
+_FTS_SCHEMA = "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5 (tokens)"
 
 _ROW_COLUMNS = (
     "rowid, id, collection, source_path, relative_path, content_type, "
@@ -281,11 +284,23 @@ class SqliteVectorStore(VectorStore):
             self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.executescript(_SCHEMA)
+        self._fts = self._create_fts()
         self._conn.commit()
         self._lock = threading.RLock()
-        self._keyword = keyword_search
+        want_keyword = keyword_search and self._fts
+        if keyword_search and not self._fts:
+            logger.warning("keyword_search requested but SQLite FTS5 is unavailable; disabled")
+        self._keyword = want_keyword
         self._rrf_k = max(1, rrf_k)
         self._matrices: dict[str, _Matrix] = {}
+
+    def _create_fts(self) -> bool:
+        try:
+            self._conn.execute(_FTS_SCHEMA)
+            return True
+        except sqlite3.OperationalError as exc:
+            logger.warning("SQLite FTS5 unavailable (%s); keyword search disabled", exc)
+            return False
 
     # ------------------------------------------------------------ collections
 
@@ -315,10 +330,11 @@ class SqliteVectorStore(VectorStore):
                 )
 
     def _drop(self, name: str) -> None:
-        self._conn.execute(
-            "DELETE FROM chunks_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE collection = ?)",
-            (name,),
-        )
+        if self._fts:
+            self._conn.execute(
+                "DELETE FROM chunks_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE collection = ?)",
+                (name,),
+            )
         self._conn.execute("DELETE FROM chunks WHERE collection = ?", (name,))
         self._conn.execute("DELETE FROM collections WHERE name = ?", (name,))
         self._conn.commit()
@@ -418,11 +434,13 @@ class SqliteVectorStore(VectorStore):
                             "sparse = ? WHERE rowid = ?",
                             (*values, rowid),
                         )
-                        self._conn.execute("DELETE FROM chunks_fts WHERE rowid = ?", (rowid,))
-                    self._conn.execute(
-                        "INSERT INTO chunks_fts (rowid, tokens) VALUES (?, ?)",
-                        (rowid, fts_tokens(chunk.text)),
-                    )
+                        if self._fts:
+                            self._conn.execute("DELETE FROM chunks_fts WHERE rowid = ?", (rowid,))
+                    if self._fts:
+                        self._conn.execute(
+                            "INSERT INTO chunks_fts (rowid, tokens) VALUES (?, ?)",
+                            (rowid, fts_tokens(chunk.text)),
+                        )
                     staged.append((rowid, vector, sparse))
             # Memory only changes after the transaction committed.
             for rowid, vector, sparse in staged:
@@ -444,7 +462,8 @@ class SqliteVectorStore(VectorStore):
                 for start in range(0, len(rowids), 500):
                     part = rowids[start : start + 500]
                     marks = ",".join("?" * len(part))
-                    self._conn.execute(f"DELETE FROM chunks_fts WHERE rowid IN ({marks})", part)
+                    if self._fts:
+                        self._conn.execute(f"DELETE FROM chunks_fts WHERE rowid IN ({marks})", part)
                     self._conn.execute(f"DELETE FROM chunks WHERE rowid IN ({marks})", part)
             matrix = self._matrices.get(collection)
             if matrix is not None:
@@ -558,6 +577,8 @@ class SqliteVectorStore(VectorStore):
             depth *= 4
 
     def _keyword_hits(self, collection: str, text: str, n: int, f: SearchFilter | None):
+        if not self._fts:
+            return []
         match = fts_query(text)
         if not match:
             return []

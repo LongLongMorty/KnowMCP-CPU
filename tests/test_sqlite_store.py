@@ -232,6 +232,31 @@ def test_warm_loads_all_collections(tmp_path):
     again.close()
 
 
+def test_store_without_fts5_degrades(tmp_path, monkeypatch):
+    from knowmcp.vectorstore import sqlite_store as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_FTS_SCHEMA",
+        "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING nosuchmodule(tokens)",
+    )
+    s = mod.SqliteVectorStore(tmp_path / "v.db", keyword_search=True)
+    try:
+        assert s._fts is False
+        assert s._keyword is False  # requested but FTS5 unavailable
+        s.ensure_collection("c", dense_dim=DIM)
+        s.upsert([_chunk(i) for i in range(5)], [_vec(i) for i in range(5)])
+        assert s.count("c") == 5
+        assert _search(s, 2, limit=2)[0].chunk_index == 2
+        hybrid = s.search(
+            "c", query_dense=_vec(2), query_sparse=None, limit=2,
+            mode=SearchMode.HYBRID, query_text="chunk",
+        )
+        assert hybrid and all(r.matched_by == "dense" for r in hybrid)
+    finally:
+        s.close()
+
+
 def test_app_warns_when_manifest_has_unmigrated_collections(tmp_path, caplog):
     from knowmcp.app import App
     from knowmcp.config import EmbeddingSettings, OcrSettings, QdrantSettings, Settings

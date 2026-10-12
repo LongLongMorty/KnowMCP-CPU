@@ -67,5 +67,9 @@ search_results.json
 Thumbs.db
 desktop.ini
 
+# ---- 工具本地状态（Claude Code 等，仅本机）----
+.claude/settings.local.json
+.claude/*.lock
+
 # ---- 大体积测试样本（可选：如需备份示例 PDF 就注释掉）----
 # 组成原理知识点第一章.pdf
