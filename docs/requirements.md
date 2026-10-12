@@ -28,7 +28,7 @@ KnowMCP 是一套 **本地优先（local-first）** 的知识库检索服务，�
 | 内容类型 | 四类全支持：Markdown/文本、代码仓库、PDF/Word 等文档、网页/其他；**分类处理** |
 | 实现方式 | **自研**，参考现有开源项目 |
 | 技术栈 | **Python 3.11+** |
-| 向量库 | **Qdrant**（内嵌本地文件 / 内存 / 远程服务，零外部依赖） |
+| 向量库 | **自研 SQLite + numpy**（默认，单文件、零外部依赖）；可选 **Qdrant**（内嵌 / 内存 / 远程服务） |
 | Embedding | **BGE-M3**（MVP），架构层抽象解耦，可切 Qwen3-Embedding / Qwen2.5-Coder-Embedding |
 | 抽象要求 | 引入 `EmbeddingProvider` 抽象类，换模型只改配置，不破坏主流程 |
 | 语言支持 | 中英文 Markdown / Code 检索优先 |
@@ -54,13 +54,13 @@ KnowMCP 是一套 **本地优先（local-first）** 的知识库检索服务，�
 ### FR2 索引与存储
 
 - 本地 embedding（CPU 推理）生成稠密向量。
-- Qdrant 持久化向量 + payload 元数据（来源、路径、类型、位置、hash、时间戳）。
+- 向量库持久化向量 + payload 元数据（来源、路径、类型、位置、hash、时间戳）；默认 SQLite（`data/vectors.db`），可切 Qdrant。
 - 可选稀疏向量用于混合检索（BGE-M3 原生支持 sparse）。
 - 集合（collection）= 知识库，天然隔离。
 
 ### FR3 检索（MCP Tools）
 
-- 语义检索（dense）与关键词检索（sparse）融合，采用 Qdrant Query API + RRF 融合。
+- 语义检索（dense）与关键词检索（sparse 向量，或无 sparse 时可选 SQLite FTS5）融合，采用 RRF。
 - 支持按集合、内容类型、路径前缀过滤。
 - 返回 **片段 + 元数据 + 相似度分数**，不返回生成答案。
 
@@ -115,3 +115,4 @@ KnowMCP 是一套 **本地优先（local-first）** 的知识库检索服务，�
 | **M7（已完成）** | 本地 OCR 与 Office 扩展：`.pptx` 解析、图片 OCR（RapidOCR）、无文本 PDF 页 OCR 回退、`ContentType.IMAGE` |
 | **M8（已完成）** | docx/pptx/pdf 嵌入图片 OCR + OCR 结果缓存（内存 LRU + `data/ocr_cache.db` 持久化） |
 | **M9（已完成）** | Office 全格式：Excel `.xlsx/.xls`（表头随块重复、`ContentType.SPREADSHEET`）、旧版 `.doc/.ppt`（LibreOffice 转换） |
+| **M10（已完成）** | 自研 SQLite + numpy 向量库替换内嵌 Qdrant 成为默认后端（10 万块检索约 9ms）、可选 FTS5 关键词召回 + RRF、Qdrant → SQLite 迁移脚本 |

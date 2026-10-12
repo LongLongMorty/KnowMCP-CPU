@@ -4,7 +4,7 @@
 供多个 agent（Claude Desktop / Cursor / opencode / 自研 agent 等）接入复用。
 
 > 本仓库是 **纯 CPU 本地版本**：**不需要 GPU**，也不需要任何外部服务，
-> 使用本地模型 + 内嵌（或内存）向量库即可跑通全链路。
+> 使用本地模型 + 内嵌 SQLite 向量库即可跑通全链路。
 >
 > 核心链路：多源内容 → 分类解析 → 分块 → 向量化 → 统一索引 → 混合检索（只返回片段，不生成答案）。
 > 详细设计见 [`docs/design.md`](docs/design.md)，需求分析见 [`docs/requirements.md`](docs/requirements.md)。
@@ -12,12 +12,12 @@
 ## 特性
 
 - **纯 CPU 运行**：默认本地 `BAAI/bge-m3`，通过 `EmbeddingProvider` 抽象可切 Qwen 系列；无模型时可用内置 `hashing` provider 降级。
-- **存储灵活**：内嵌本地文件（持久化）/ 内存（零配置）/ 远程 Qdrant，三种模式随 `.env` 一行切换。
+- **内嵌向量库**：默认 SQLite + 内存 numpy 矩阵，单文件、零依赖，10 万块检索约 9ms；需要共享或超大规模时可一行切到远程 Qdrant。
 - **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel(`.xlsx/.xls`，表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
 - **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
   （RapidOCR，ONNX Runtime + 自带模型，纯 CPU 离线）；结果按图片内容 hash 缓存（`data/ocr_cache.db`），
   重复索引不重复识别；不可用时自动跳过，不影响其它类型。
-- **混合检索**：稠密语义 + 稀疏关键词，Qdrant RRF 融合。
+- **混合检索**：稠密语义 + 稀疏向量（BGE-M3）或 SQLite FTS5 关键词（可选），RRF 融合。
 - **过滤表达式**：`type=code AND lang=python AND path^=src/`，支持类型/语言/路径/source/元数据。
 - **结果重排**：默认词法重排（无依赖），可切换交叉编码器 `bge-reranker-v2-m3`；支持跨库检索。
 - **增量索引 + 去重**：基于内容 hash，仅重索引变更文件，删除同步清理；**同集合内相同内容的文件只入库一份**（副本/改名），**检索结果也按内容去重**（含跨库）。
@@ -36,7 +36,7 @@ MCP clients ──SSE──▶ MCP Server ──┬── Indexing Pipeline ─�
                                   │                              │
                                   └── Retrieval Service ──▶ EmbeddingProvider (BGE-M3 / Hashing)
                                                                  │
-                                                        VectorStore (Qdrant: 内嵌 / 内存 / 远程)
+                                                 VectorStore (SQLite + numpy，默认 / Qdrant 可选)
 ```
 
 ## 快速开始（CPU 本地）
@@ -93,9 +93,8 @@ KNOWMCP_EMBEDDING__DEVICE=cpu
 KNOWMCP_SERVER__HOST=127.0.0.1
 KNOWMCP_SERVER__PORT=8001
 
-# 存储：内嵌本地文件（持久化，默认）
-KNOWMCP_QDRANT__PATH=qdrant_data
-KNOWMCP_QDRANT__LOCATION=
+# 存储：内嵌 SQLite 向量库（默认，持久化到 data/vectors.db）
+KNOWMCP_STORE__BACKEND=sqlite
 ```
 
 存储的三种选择见下文「[存储](#存储)」。
@@ -189,8 +188,8 @@ python test_cpu.py
 多个文件可一次拖入，逐个增量索引且**互不影响**（每次只替换该文件自身的向量）。重复上传同一文件因内容 hash
 不变会被自动跳过。接口响应带 `Cache-Control: no-store`，新建集合后无需手动刷新即可见。
 
-> 控制台与 MCP 服务共用同一进程和同一个内嵌 Qdrant（本地文件模式单进程独占），因此
-> **不要**再单独启动多个实例指向同一个 `qdrant_data`。默认仅监听 `127.0.0.1`；如需局域网访问，
+> 控制台与 MCP 服务共用同一进程和同一个向量库（检索用的向量常驻在该进程内存里），因此
+> **不要**再单独启动多个实例指向同一个 `data/vectors.db`，否则彼此看不到对方新写入的向量。默认仅监听 `127.0.0.1`；如需局域网访问，
 > 改 `KNOWMCP_UI__HOST` 并自行评估风险（无认证）。
 
 ## 配置
@@ -207,9 +206,12 @@ python test_cpu.py
 | `KNOWMCP_SERVER__ADD_TEXT_ASYNC_CHARS` | `50000` | `add_text` 超过该字符数转后台（返回 `task_id`）；`add_url` 始终后台 |
 | `KNOWMCP_UI__ENABLED` / `__HOST` / `__PORT` | `true` / `127.0.0.1` / `8002` | Web 控制台开关与监听地址 |
 | `KNOWMCP_UI__API_ON_MCP` | `true` | 是否把 REST API（`/api/*`）也挂到 MCP 端口（8001） |
-| `KNOWMCP_QDRANT__PATH` | 空 | 内嵌本地文件存储目录（持久化） |
-| `KNOWMCP_QDRANT__LOCATION` | 空 | 本地路径或 `:memory:`（远程请用 `URL`） |
-| `KNOWMCP_QDRANT__URL` | `http://localhost:6333` | 远程 Qdrant 地址（未用 PATH/LOCATION 时生效） |
+| `KNOWMCP_STORE__BACKEND` | `sqlite` | 向量库后端：`sqlite`（默认）/ `qdrant`（使用下面的 `QDRANT__*`） |
+| `KNOWMCP_STORE__PATH` | 空 | SQLite 文件路径；空 = `<DATA_DIR>/vectors.db` |
+| `KNOWMCP_STORE__KEYWORD_SEARCH` | `false` | hybrid 模式融合 FTS5 关键词结果（模型无 sparse 时生效） |
+| `KNOWMCP_QDRANT__PATH` | 空 | 仅 `qdrant` 后端：内嵌本地目录（旧方案） |
+| `KNOWMCP_QDRANT__LOCATION` | 空 | 仅 `qdrant` 后端：`:memory:` |
+| `KNOWMCP_QDRANT__URL` | `http://localhost:6333` | 仅 `qdrant` 后端：远程 Qdrant 地址 |
 | `KNOWMCP_EMBEDDING__PROVIDER` | `bge-m3` | `bge-m3` 或 `hashing` |
 | `KNOWMCP_EMBEDDING__MODEL_NAME` | `BAAI/bge-m3` | 切换模型只改此项 |
 | `KNOWMCP_EMBEDDING__DEVICE` | `cpu` | `cpu` / `cuda` |
@@ -226,7 +228,7 @@ python test_cpu.py
 | `KNOWMCP_INDEXING__CHUNK_SIZE` | `1200` | 分块长度（字符） |
 | `KNOWMCP_INDEXING__CHUNK_OVERLAP` | `200` | 分块重叠（字符） |
 | `KNOWMCP_INDEXING__MAX_WORKERS` | `4` | 并行解析线程数（CPU 内存紧张时调小） |
-| `KNOWMCP_INDEXING__MAX_FILE_BYTES` | `2000000`（`.env.example` 用 `104857600`=100MB） | 单文件大小上限（字节）；越大越慢，见 [`瓶颈.md`](瓶颈.md) |
+| `KNOWMCP_INDEXING__MAX_FILE_BYTES` | `2000000`（`.env.example` 用 `104857600`=100MB） | 单文件大小上限（字节）；越大越慢，见 [`项目审查报告1010.md`](项目审查报告1010.md) |
 | `KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE` | `20000` | 单文件最大分块数（0=不限）；超出截断并告警，兜底超大文档耗时 |
 | `KNOWMCP_INDEXING__PARSE_IN_SUBPROCESS` | `false`（`.env.example`/`.env` 用 `true`） | 每个文件在子进程解析：卡死可超时强杀、原生库崩溃不带走服务（P0 健壮性） |
 | `KNOWMCP_INDEXING__PARSE_TIMEOUT` / `__PARSE_TIMEOUT_PER_MB` | `120` / `10` | 每文件解析超时 = 前者 + 后者 × 文件大小(MB) |
@@ -269,40 +271,61 @@ python test_cpu.py
 
 ## 存储
 
-向量库支持三种模式，优先级 `PATH` > `LOCATION` > `URL`；切换时请确保只有一个生效项，其余留空。
+向量库后端由 `KNOWMCP_STORE__BACKEND` 选择：
 
-| 模式 | 配置 | 特点 |
+| 后端 | 配置 | 特点 |
 |---|---|---|
-| 内嵌本地文件（默认，推荐） | `KNOWMCP_QDRANT__PATH=qdrant_data` | 持久化、零外部依赖；单进程独占该目录 |
-| 内存 | `KNOWMCP_QDRANT__LOCATION=:memory:` | 零配置，进程退出数据丢失，适合冒烟测试 |
-| 远程 Qdrant | `KNOWMCP_QDRANT__URL=http://localhost:6333` | 可共享/大规模、支持 payload 索引；需另起 Qdrant 服务 |
+| **SQLite（默认，推荐）** | `KNOWMCP_STORE__BACKEND=sqlite` | 一个文件 `data/vectors.db`，零外部依赖；检索时用内存 numpy 矩阵做精确匹配，10 万块约 9ms |
+| 内嵌 Qdrant | `STORE__BACKEND=qdrant` + `QDRANT__PATH=qdrant_data` | 旧方案；纯 Python 实现，10 万块检索约 0.5 秒 |
+| 内存 Qdrant | `STORE__BACKEND=qdrant` + `QDRANT__LOCATION=:memory:` | 进程退出数据丢失，适合冒烟测试 |
+| 远程 Qdrant | `STORE__BACKEND=qdrant` + `QDRANT__URL=http://localhost:6333` | 可共享、超大规模（HNSW）；需另起 Qdrant 服务 |
 
 ```env
-# 内嵌本地文件（默认）
-KNOWMCP_QDRANT__PATH=qdrant_data
-KNOWMCP_QDRANT__LOCATION=
-KNOWMCP_QDRANT__URL=
+KNOWMCP_STORE__BACKEND=sqlite
+KNOWMCP_STORE__PATH=              # 留空 = <DATA_DIR>/vectors.db
+KNOWMCP_STORE__KEYWORD_SEARCH=false
 ```
+
+SQLite 后端实测（1024 维，`scripts/bench_store.py`）：
+
+| 规模 | 检索 | 写入 | 重启后载入 | 磁盘 |
+|---|---|---|---|---|
+| 2 万块 | 1.8ms | 0.17ms/块 | 0.5 秒 | 106MB |
+| 10 万块 | 8.6ms | 0.32ms/块 | 4.9 秒 | 529MB |
+
+- 向量常驻内存，约 4KB/块。50 万块以上建议改用远程 Qdrant。
+- 重启后的载入在 `EMBEDDING__PRELOAD=true` 的后台预热中完成，不阻塞首次检索。
+- `KEYWORD_SEARCH=true` 时，hybrid 模式会把 SQLite FTS5 关键词结果与 dense 结果做 RRF 融合（仅在模型没有 sparse 向量时生效）。
+  实测和默认的词法重排叠加后效果变差，且 10 万块时较慢，所以默认关闭。
+
+**从旧的内嵌 Qdrant 迁移**：先停服务，再运行下面的命令。脚本直接复制向量，不重新计算 embedding，也不修改 `qdrant_data`：
+
+```bash
+python scripts/migrate_qdrant_to_sqlite.py
+```
+
+不迁移的话，manifest 仍记着"已索引"，增量索引会跳过这些文件，集合一直是空的。服务启动时会对此打警告。
 
 ## 测试
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 使用 hashing provider + 内存 Qdrant，无需 GPU
+python -m pytest -q       # 使用 hashing provider + 临时 SQLite 向量库，无需 GPU、无需模型
 python -m ruff check src tests scripts
 ```
 
 ## 性能
 
-在 16 核 CPU、`BAAI/bge-m3`、内嵌 Qdrant 下实测：
+在 24 核 CPU、`microsoft/harrier-oss-v1-0.6b`（dense）、SQLite 向量库下实测：
 
-- **首次调用**：加载模型约 12–15s。
-- **检索**：dense-only 单次 `search` 约 50–80ms；`hybrid`（含稀疏）约 150–200ms。
-- **索引**：`docs/meituan.pdf` 130 个 chunk，dense-only 约 69s。
-- 适合小规模知识库（< 10k chunks）；更大规模建议使用远程 Qdrant 服务。
+- **首次调用**：模型加载十几秒；`EMBEDDING__PRELOAD=true` 时在后台预热。
+- **检索**：单次 `search` 约 65ms，绝大部分是查询 embedding；向量库本身 10 万块约 9ms。
+- **索引**：embedding 约 0.54 秒/块，占索引时间约 2/3；需要 OCR 的页每页 3.5–11 秒。
+  估算：块数 × 0.54 秒 + OCR 页数 × 约 8 秒 ÷ 并行数。
+- **规模**：SQLite 后端在 10 万块内检索保持毫秒级；50 万块以上建议远程 Qdrant。
 - `SPARSE=true` 时 dense 也由 FlagEmbedding 产出，**只加载一份模型**；`SPARSE=false` 时走
   sentence-transformers，内存占用相同量级。
-- 各环节瓶颈与调优建议详见 [`瓶颈.md`](瓶颈.md)。
+- 各环节瓶颈与调优建议详见 [`项目审查报告1010.md`](项目审查报告1010.md)。
 
 ## 状态与里程碑
 
@@ -324,6 +347,9 @@ python -m ruff check src tests scripts
   缓存（内存 LRU + `data/ocr_cache.db` 持久化），重复索引不重复识别。
 - **M9（已完成）**：Office 全格式——Excel `.xlsx/.xls`（openpyxl/xlrd，**表头随块重复**、`ContentType.SPREADSHEET`）；
   旧版 `.doc/.ppt` 经 **LibreOffice** 转换后解析（可配 `soffice` 路径，未装则跳过并记录错误）。
+- **M10（已完成）**：自研 **SQLite + numpy** 向量库替换内嵌 Qdrant，并成为默认后端：
+  10 万块检索从约 519ms 降到约 9ms，写入快 40 倍以上，删除旧向量走索引；可选 FTS5 关键词召回 + RRF；
+  附 Qdrant → SQLite 迁移脚本（不重算向量）。
 
 ## 参考的开源项目
 

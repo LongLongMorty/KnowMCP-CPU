@@ -58,14 +58,20 @@ cp .env.mentor .env
 ## 3. 索引 1000 文件（预计耗时）
 
 ### 性能预估
-**配置：** harrier-0.6b, 4 并发, OCR 关闭
 
-| 文件数 | 平均大小 | 预计耗时 |
+**实测（24 核，harrier-0.6b）：** embedding 约 0.54 秒/块，约占索引时间的 2/3；需要 OCR 的页每页 3.5–11 秒；
+向量库写入可以忽略（SQLite 约 0.3ms/块）。
+
+**估算公式：** 总耗时 ≈ 块数 × 0.54 秒 + 需要 OCR 的页数 × 约 8 秒 ÷ 解析并发数
+
+| 场景 | 估算块数 | 预计耗时（不含 OCR） |
 |--------|---------|---------|
-| 100 | 100KB | ~5 分钟 |
-| 500 | 100KB | ~25 分钟 |
-| 1000 | 100KB | **~50 分钟** |
-| 1000 | 1MB | **~2-3 小时** |
+| 100 个普通文档 | 约 1,800 | 约 16 分钟 |
+| 500 个普通文档 | 约 9,000 | 约 1.3 小时 |
+| 1000 个普通文档 | 约 18,000 | **约 2.7 小时** |
+
+块数按测试语料平均每文件约 18 块（chunk_size=1000）估算，实际差异很大。正式测试前可以先用
+`python scripts/test_pdf_quality.py <文件夹>` 看看 PDF 的页数和是否需要 OCR，或者先索引一个子目录，按实际速度外推。
 
 ### 索引方式
 
@@ -182,7 +188,7 @@ KNOWMCP_EMBEDDING__BATCH_SIZE=16 # 降低批量
 ### 如果检索慢
 1. ✅ 检查索引期间是否在查询（优先级调度会自动优化）
 2. ✅ 等待索引完成后再测试
-3. ✅ 考虑切换远程 Qdrant（>10k chunks）
+3. ✅ 检索延迟主要是查询 embedding（约 65ms）；向量库本身 10 万块约 9ms，规模不是瓶颈
 
 ---
 
@@ -197,7 +203,8 @@ KNOWMCP_EMBEDDING__BATCH_SIZE=16 # 降低批量
 
 ### 准备话术
 - "这是纯 CPU 版本，不需要 GPU，模型大小 600MB"
-- "索引速度约 2 块/秒，1000 文件预计 50 分钟"
+- "索引约 0.54 秒/块（实测），1000 个普通文档（约 1.8 万块）大约 2.5–3 小时；需要 OCR 的页另算"
+- "向量库是内嵌 SQLite，10 万块检索约 9ms，不需要额外的数据库服务"
 - "检索延迟 70ms，支持实时检索"
 - "支持 20+ 种文件格式，自动跳过不支持的二进制文件"
 - "数据完全本地，不依赖外部服务"
@@ -216,8 +223,8 @@ tail -20 data/knowmcp.log
 # 重启服务
 # Ctrl+C 停止，然后重新运行 start.ps1
 
-# 清空数据重新索引
-rm -rf qdrant_data/* data/manifest.db*
+# 清空数据重新索引（先停服务；向量库和 manifest 要一起删，否则会把文件误判为"已索引"）
+rm -f data/vectors.db* data/manifest.db*
 ```
 
 ---
@@ -226,7 +233,7 @@ rm -rf qdrant_data/* data/manifest.db*
 
 ```bash
 # 删除索引数据（保留代码）
-rm -rf qdrant_data data/manifest.db* data/embedding_cache.db data/ocr_cache.db
+rm -f data/vectors.db* data/manifest.db* data/embedding_cache.db data/ocr_cache.db
 
 # 删除模型缓存（释放 ~2GB）
 rm -rf ~/.cache/huggingface/hub/models--microsoft--harrier-oss-v1-0.6b

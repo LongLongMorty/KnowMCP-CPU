@@ -123,8 +123,15 @@ async def _stream_index(self, works: Iterator[_FileWork]):
 
 ---
 
-### 6. 切换到远程 Qdrant（>10k chunks）
-**现状：** 内嵌 Qdrant 在 >10k 点时是 O(N) 暴力扫描。
+### 6. 切换到远程 Qdrant（>10k chunks）—— ✅ 已被 SQLite 向量库取代（2026-10-12）
+
+> 实测瓶颈不在"暴力扫描"本身，而在 qdrant-client 内嵌模式的 Python 实现：
+> 10 万块时内嵌 Qdrant 检索约 519ms，同样的向量用 numpy 矩阵乘法约 9ms。
+> 现在默认后端是 `vectorstore/sqlite_store.py`（SQLite 持久化 + numpy 精确检索），
+> 50 万块以内不需要额外服务。以下远程 Qdrant 方案只在需要多进程共享或更大规模时使用，
+> 配置时要加 `KNOWMCP_STORE__BACKEND=qdrant`。详见 `1012工作.md`。
+
+**原现状：** 内嵌 Qdrant 在 >10k 点时是 O(N) 暴力扫描。
 
 **方案：**
 ```bash
@@ -132,6 +139,7 @@ docker run -p 6333:6333 -v ./qdrant_storage:/qdrant/storage qdrant/qdrant
 ```
 
 ```env
+KNOWMCP_STORE__BACKEND=qdrant
 KNOWMCP_QDRANT__PATH=                        # 留空
 KNOWMCP_QDRANT__URL=http://localhost:6333    # 使用 Docker
 ```
@@ -206,13 +214,13 @@ def __init__(self, db_path: Path):
 1. ✅ Hybrid 单次前向（已完成）
 2. 动态批处理与优先级调度（不增加内存）
 3. 更小的模型（-1.5GB 内存，2-3x 提速）
-4. 切换远程 Qdrant（>10k chunks 必须）
+4. ✅ 向量库规模问题（已由默认 SQLite 后端解决，不再需要远程 Qdrant）
 
 ### **快速见效（≤1 天）：**
 1. ✅ Hybrid 单次前向（已完成）
 2. SQLite WAL 模式（0.5 天）
 3. Chunk 长度优化（0.5 天）
-4. 切换远程 Qdrant（0.5 天）
+4. ✅ 向量库提速（SQLite 后端，已完成）
 
 ---
 
@@ -228,4 +236,4 @@ def __init__(self, db_path: Path):
 - Hybrid 检索：80-100ms（✅ 已达成）
 - 索引速度：5-10 块/秒（ONNX + 流式）
 - 索引期间检索：< 200ms（优先级队列）
-- 支持规模：50k+ chunks（远程 Qdrant）
+- 支持规模：✅ 10 万块检索约 9ms（默认 SQLite 后端，无需远程 Qdrant；50 万块以上再考虑远程 Qdrant）

@@ -4,7 +4,7 @@
 
 ## 📊 当前性能基线
 
-**测试环境：** 16 核 CPU，BAAI/bge-m3，内嵌 Qdrant
+**测试环境：** 16 核 CPU，BAAI/bge-m3，内嵌 Qdrant（早期基线；向量库现已默认 SQLite，见第 7 节）
 
 | 操作 | 耗时 | 备注 |
 |------|------|------|
@@ -16,6 +16,8 @@
 ## ⚡ 快速优化（不修改代码）
 
 ### 1. 启用预热（消除首次查询延迟）
+
+预热同时会把 SQLite 向量库的向量载入内存（10 万块约 5 秒），首次检索不再等待。
 
 ```env
 KNOWMCP_EMBEDDING__PRELOAD=true
@@ -75,21 +77,31 @@ KNOWMCP_EMBEDDING__SPARSE=false
 - Hybrid 检索退化为 Dense（准确率略降）
 - 内存占用不变（单模型）
 
-### 7. 切换到远程 Qdrant（>10k chunks）
+### 7. 向量库：默认 SQLite 已够用，超大规模再切远程 Qdrant
+
+默认后端 `KNOWMCP_STORE__BACKEND=sqlite`（SQLite 持久化 + 内存 numpy 精确检索），实测：
+
+| 规模 | 检索 | 写入 | 重启后载入 |
+|---|---|---|---|
+| 2 万块 | 1.8ms | 0.17ms/块 | 0.5 秒 |
+| 10 万块 | 8.6ms | 0.32ms/块 | 4.9 秒 |
+
+旧的内嵌 Qdrant 在 10 万块时检索约 519ms，写入 14.7ms/块。从旧版升级要先迁移：
+
+```bash
+python scripts/migrate_qdrant_to_sqlite.py   # 先停服务；不重算向量，不修改 qdrant_data
+```
+
+超过约 50 万块（向量常驻内存约 4KB/块），或需要多进程共享时，再切远程 Qdrant：
 
 ```bash
 docker run -d -p 6333:6333 -v ./qdrant_storage:/qdrant/storage qdrant/qdrant
 ```
 
 ```env
-KNOWMCP_QDRANT__PATH=
+KNOWMCP_STORE__BACKEND=qdrant
 KNOWMCP_QDRANT__URL=http://localhost:6333
 ```
-
-**效果：**
-- 支持 HNSW 索引（检索从 O(N) → O(log N)）
-- 支持并发写入
-- 内存由 Qdrant 管理（不受 Python 限制）
 
 ## 🔧 进阶优化（需修改代码）
 
@@ -157,12 +169,12 @@ KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE=5000     # 超出截断
 **排查：**
 - BGE-M3 模型：~2.3GB（固定）
 - Reranker（如启用）：~2GB
-- Qdrant 内嵌：每万个点 ~100-200MB
+- SQLite 向量库：向量常驻内存，约 4KB/块（10 万块约 400MB）
 - 解析缓存：文件越大越高
 
 **方案：**
 1. 关闭 reranker：`RERANK__PROVIDER=lexical`
-2. 切换远程 Qdrant
+2. 超过 50 万块时切换远程 Qdrant（`STORE__BACKEND=qdrant`）
 3. 降低 `MAX_WORKERS`
 
 ### 问题 4：首次索引很慢
@@ -185,7 +197,7 @@ KNOWMCP_EMBEDDING__SPARSE=false
 KNOWMCP_OCR__EMBEDDED_IMAGES=false
 KNOWMCP_INDEXING__CHUNK_SIZE=800
 KNOWMCP_INDEXING__MAX_FILE_BYTES=10485760
-KNOWMCP_QDRANT__LOCATION=:memory:          # 内存模式
+KNOWMCP_STORE__BACKEND=sqlite              # 默认：内嵌 SQLite，持久化
 ```
 
 ### 代码项目（< 5k 文件）
@@ -195,7 +207,7 @@ KNOWMCP_QDRANT__LOCATION=:memory:          # 内存模式
 KNOWMCP_INDEXING__CHUNK_SIZE=1200
 KNOWMCP_OCR__ENABLED=false                 # 代码无需 OCR
 KNOWMCP_PARSERS__CODE_ENABLED=true
-KNOWMCP_QDRANT__PATH=qdrant_data           # 持久化
+KNOWMCP_STORE__BACKEND=sqlite              # 默认：内嵌 SQLite，持久化
 ```
 
 ### 企业文档库（> 10k 文档）
@@ -205,13 +217,16 @@ KNOWMCP_QDRANT__PATH=qdrant_data           # 持久化
 KNOWMCP_EMBEDDING__PRELOAD=true
 KNOWMCP_EMBEDDING__NUM_THREADS=12
 KNOWMCP_OCR__ENABLED=true
-KNOWMCP_QDRANT__URL=http://localhost:6333  # Docker Qdrant
+KNOWMCP_STORE__BACKEND=sqlite              # 50 万块以内默认 SQLite 即可
+# 超大规模/多进程共享时改用远程 Qdrant：
+# KNOWMCP_STORE__BACKEND=qdrant
+# KNOWMCP_QDRANT__URL=http://localhost:6333
 KNOWMCP_INDEXING__MAX_FILE_BYTES=52428800  # 50MB
 ```
 
 ## 📚 参考资料
 
-- [瓶颈分析](瓶颈.md) - 详细的性能瓶颈分析
+- [项目审查报告](项目审查报告1010.md) - 性能瓶颈与健壮性审查（含实测）
 - [优化路线图](docs/performance-roadmap.md) - 代码级优化方案
 - [评估脚本](scripts/eval_retrieval.py) - 检索质量评估
 - [基线数据](C:\Users\Legion Y9000P IAX10H\.claude\projects\D--workspace-KnowMCP-CPU\memory\retrieval-eval-baseline.md) - 历史性能基线

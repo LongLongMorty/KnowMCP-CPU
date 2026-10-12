@@ -31,12 +31,13 @@
                                                                 │ vectors
                           ┌─────────────────────────────────────▼───────────────────┐
                           │                       VectorStore                       │
-                          │                    (QdrantVectorStore)                  │
-                          └─────────────────────────────────────┬───────────────────┘
-                                                                │
-                          ┌─────────────────────────────────────▼───────────────────┐
-                          │          Qdrant (embedded / in-memory / remote)         │
-                          └─────────────────────────────────────────────────────────┘
+                          │   SqliteVectorStore（默认）    |    QdrantVectorStore     │
+                          └──────────────┬──────────────────────────┬───────────────┘
+                                         │                          │
+                          ┌──────────────▼──────────────┐ ┌─────────▼───────────────┐
+                          │ data/vectors.db（SQLite+FTS5）│ │ Qdrant（内嵌/内存/远程） │
+                          │ + 内存 numpy 矩阵（检索）    │ │ STORE__BACKEND=qdrant   │
+                          └─────────────────────────────┘ └─────────────────────────┘
 
       IndexState (SQLite manifest)  ← 增量判断：file_hash / indexed_at / chunk_count
 ```
@@ -87,9 +88,10 @@ KnowMCP/
 │   │   ├── hashing.py           # 离线/测试用确定性 provider
 │   │   └── cache.py             # 查询向量 LRU 缓存
 │   ├── vectorstore/
-│   │   ├── __init__.py          # build_vector_store
+│   │   ├── __init__.py          # build_vector_store（按 STORE__BACKEND 选择）
 │   │   ├── base.py              # VectorStore 抽象 + SearchMode
-│   │   └── qdrant_store.py      # Qdrant 实现（dense + sparse + RRF）
+│   │   ├── sqlite_store.py      # 默认实现：SQLite 持久化 + numpy 精确检索 + FTS5 + RRF
+│   │   └── qdrant_store.py      # 可选实现：Qdrant（dense + sparse + RRF）
 │   ├── parsers/
 │   │   ├── __init__.py          # ParserRegistry + 二进制扩展名表
 │   │   ├── base.py              # Parser 抽象 + TextBlock + read_text
@@ -195,10 +197,32 @@ class VectorStore(ABC):
     def delete_by_source(self, collection, source_path) -> None: ...
     def count(self, collection) -> int: ...
     def search(self, collection, *, query_dense, query_sparse, limit, mode,
-               search_filter: SearchFilter | None = None) -> list[SearchResult]: ...
+               search_filter: SearchFilter | None = None,
+               query_text: str | None = None) -> list[SearchResult]: ...
 ```
 
-`QdrantVectorStore` 要点：
+`query_text` 是查询原文，供有关键词索引的后端（SQLite FTS5）使用，纯向量后端忽略。
+
+`SqliteVectorStore` 要点（默认后端，`vectorstore/sqlite_store.py`）：
+
+- 为什么不用 qdrant-client 内嵌模式：它用纯 Python 打分、每个点单独提交，10 万点检索约 519ms；
+  同样的向量用 numpy 矩阵乘法只要约 9ms。本项目规模（1e4–1e5 块）下精确暴力检索已经够快，不需要 ANN 索引。
+- 存储：一个 SQLite 文件（默认 `data/vectors.db`，WAL），所有集合共用。
+  - `collections`：集合名、维度、是否有 sparse。
+  - `chunks`：payload、归一化 float32 向量（BLOB）、sparse（JSON）；`(collection, source_path)`、`(collection, content_type)` 建索引。
+  - `chunks_fts`：FTS5，存预切分的文本（拉丁词按词、中文按单字）；查询时中文按相邻二字短语做 OR。
+- 检索：每个集合一个内存 float32 矩阵，首次使用时载入（或在 `App` 后台预热时由 `store.warm()` 载入）；
+  dense 为一次矩阵乘法，`argpartition` 取前 k。
+- 过滤：`content_type`/`sources`/`metadata.*` 用 SQL 筛 rowid 后生成掩码；路径前缀/glob 在结果上过滤，
+  不足 `limit` 时继续往下取，保证返回条数。
+- 混合检索：有 sparse 时 dense + sparse 做 RRF；无 sparse 且 `STORE__KEYWORD_SEARCH=true` 时 dense + FTS5 做 RRF。
+- 写入：每批 upsert 一个事务，提交成功后才改内存矩阵；stale-delete 走索引；删除过多时自动压缩矩阵。
+- 维度不一致直接报错（提示重建集合），避免混入错维度向量。
+- 并发：公开方法共用一把锁；写入很短（embedding 在 upsert 之前完成），检索只要毫秒级。
+- 规模：向量常驻内存约 4KB/块，50 万块约 2GB；更大规模切 `STORE__BACKEND=qdrant` + 远程服务。
+- 迁移：`scripts/migrate_qdrant_to_sqlite.py` 直接复制向量；`App.bootstrap()` 发现 manifest 有记录而 SQLite 缺集合时告警。
+
+`QdrantVectorStore` 要点（`STORE__BACKEND=qdrant`）：
 
 - 命名向量：`dense`（Cosine）+ 可选 `sparse`（Dot）。
 - 混合检索用 Qdrant **Query API**：`prefetch=[dense, sparse]`，`Fusion.RRF`。
@@ -367,7 +391,7 @@ type=markdown,code AND path^=docs/
 source!=build.log AND path~src/**/*.py
 ```
 
-- 服务端下推（Qdrant `must`/`must_not`）：`content_type`、`sources`、`metadata.*`。
+- 服务端下推（SQLite `WHERE` / Qdrant `must`/`must_not`）：`content_type`、`sources`、`metadata.*`。
 - 客户端后置：`path_prefix`(`^=`)、`path_glob`(`~`)、`exclude_path_glob`(`!=`)。
 - 字段别名：`type`→content_type，`lang/kind/heading/symbol/title/meta.<k>`→`metadata.<k>`。
 
@@ -420,7 +444,8 @@ source!=build.log AND path~src/**/*.py
 ### 8.1 Web 控制台（`webui.py`，同进程）
 
 服务启动时在同一进程内以守护线程再起一个 uvicorn（Starlette），监听 `KNOWMCP_UI__HOST:PORT`
-（默认 `127.0.0.1:8002`）。**必须同进程**：内嵌本地 Qdrant 目录单进程独占，多进程会抢锁。
+（默认 `127.0.0.1:8002`）。**必须同进程**：检索用的向量矩阵常驻在进程内存里，另起进程看不到彼此新写入的向量
+（旧的内嵌 Qdrant 目录则是单进程独占，多进程会抢锁）。
 
 - 复用进程内单例 `App`（同一 `pipeline`/`retrieval`/`store`，模型只加载一次）。
 - 路由：`/` 单页；`/api/health`、`/api/collections`(GET/POST)、`/api/collections/{name}`(DELETE)、
@@ -460,7 +485,10 @@ KNOWMCP_UI__ENABLED=true                   # 本地 Web 控制台（同进程）
 KNOWMCP_UI__HOST=127.0.0.1
 KNOWMCP_UI__PORT=8002
 KNOWMCP_UI__API_ON_MCP=true                # REST /api/* 也挂到 MCP 端口
-KNOWMCP_QDRANT__PATH=qdrant_data          # 内嵌本地文件（优先级最高）
+KNOWMCP_STORE__BACKEND=sqlite             # sqlite（默认）| qdrant
+KNOWMCP_STORE__PATH=                      # 空 = <DATA_DIR>/vectors.db
+KNOWMCP_STORE__KEYWORD_SEARCH=false       # hybrid 融合 FTS5 关键词（模型无 sparse 时）
+KNOWMCP_QDRANT__PATH=                     # 以下仅 qdrant 后端：内嵌目录（优先级最高）
 KNOWMCP_QDRANT__LOCATION=                 # 或 :memory:
 KNOWMCP_QDRANT__URL=                      # 或远程 Qdrant 地址
 KNOWMCP_EMBEDDING__PROVIDER=bge-m3        # bge-m3 | hashing
@@ -521,15 +549,17 @@ cp .env.example .env               # 设置 KNOWMCP_EMBEDDING__DEVICE=cpu
 python -m knowmcp.server           # 监听 http://localhost:8001/sse
 ```
 
-向量库默认使用内嵌本地文件（`KNOWMCP_QDRANT__PATH=qdrant_data`，持久化），
-也可切内存模式（`:memory:`）或远程 Qdrant（`KNOWMCP_QDRANT__URL`）。
-`KNOWMCP_DATA_DIR` 存放索引清单 SQLite。
+向量库默认使用内嵌 SQLite（`data/vectors.db`，持久化）；需要时可切 `KNOWMCP_STORE__BACKEND=qdrant`
+并配置内嵌目录、内存模式或远程 Qdrant（`KNOWMCP_QDRANT__URL`）。
+`KNOWMCP_DATA_DIR` 存放索引清单、向量库和各类缓存（均为 SQLite）。
 
 ## 11. 测试
 
 - 单元：chunking / parsers / embeddings(hashing) / state / quality（乱码启发式）。
-- 集成：用 `HashingEmbeddingProvider` + Qdrant `:memory:` 跑通「索引 → 检索」，
+- 集成：用 `HashingEmbeddingProvider` + 临时 SQLite 向量库跑通「索引 → 检索」，
   含单文件不 prune、二进制跳过、过滤表达式、跨库检索。
+- 向量库：`test_sqlite_store.py` 覆盖读写、持久化、过滤、删除与压缩、FTS5、sparse/RRF、并发读写，
+  并与 `QdrantVectorStore` 比对 dense 排序一致。
 - Web：`starlette.testclient` 覆盖上传 / 集合 / 检索 / 路径穿越防护（`test_webui.py`）。
 - 命令：`python -m pytest -q`（无需 GPU/网络）、`python -m ruff check src tests scripts`。
 - 冒烟：`python -m knowmcp.server` + `curl` SSE 端点。
@@ -565,7 +595,7 @@ python -m knowmcp.server           # 监听 http://localhost:8001/sse
 
 - 结构化日志：`KNOWMCP_SERVER__LOG_FORMAT=text|json`（`logging.py`）。
 - Qdrant payload 索引（`content_type` / `source_path` / `metadata.*`），加速过滤；
-  本地嵌入式模式自动跳过并记录。
+  本地嵌入式模式自动跳过并记录。（M10 起默认改用 SQLite 后端，过滤字段由 SQLite 索引承担。）
 - 查询向量 LRU 缓存（`CachedEmbeddingProvider`，`EMBEDDING__CACHE_SIZE`）。
 - 可观测：`search`/`search_across` 返回 `elapsed_ms`；`health` 含 `version`。
 - 优雅关闭：`App.close()` 停止监听、关闭 manifest 与向量库连接。

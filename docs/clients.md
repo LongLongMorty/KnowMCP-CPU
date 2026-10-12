@@ -221,10 +221,11 @@ KNOWMCP_WATCH__TARGETS=[{"path":"D:/code/myproject","collection":"myproject"}]
 | 无外网时首次调用卡住数分钟 | 默认 `LOCAL_FILES_ONLY=true` 已禁止联网；若曾设为 `false` 且无网络，改回 `true` 或先预下载模型 |
 | 分块文本看着像乱码 | 先区分真假：`index_path` 返回的 `low_quality_files` 含该文件才是真·抽取损坏（可确认 `KNOWMCP_OCR__ENABLED=true` 对无文本页走 OCR）；否则多为终端/客户端非 UTF-8 显示问题 |
 | `health` 中 `supports_sparse=false` | 本地无模型快照或未装 FlagEmbedding，混合检索退化为 dense；预下载模型，或设 `KNOWMCP_EMBEDDING__SPARSE=false` 走纯 dense |
-| `health` 返回 `degraded` | 向量库不可达，检查 `KNOWMCP_QDRANT__PATH` / `LOCATION` / `URL` 配置 |
+| `health` 返回 `degraded` | 向量库不可用：默认 SQLite 后端检查 `KNOWMCP_STORE__PATH`（默认 `data/vectors.db`）是否可写；`STORE__BACKEND=qdrant` 时检查 `KNOWMCP_QDRANT__PATH` / `LOCATION` / `URL` |
+| 升级后检索全空、重新索引也全部"跳过" | 旧数据还在内嵌 Qdrant（`qdrant_data`）里，而 manifest 记着"已索引"。停服务后运行 `python scripts/migrate_qdrant_to_sqlite.py`（不重算向量），或对集合 `force=true` 重新索引 |
 | Windows 路径 | JSON/表达式中用正斜杠 `/` 或转义反斜杠 `\\` |
 | 不想下载模型 | 保持 `KNOWMCP_EMBEDDING__DEVICE=cpu`；或先用 `provider=hashing` 验证链路 |
-| 过滤无效果/较慢 | 本地嵌入式 Qdrant 不支持 payload 索引（自动跳过）；生产用 server 模式 |
+| 过滤较慢 | 默认 SQLite 后端在 10 万块时：路径过滤约 11ms，内容类型过滤约 61ms。仍嫌慢或规模超过 50 万块，改用远程 Qdrant（`STORE__BACKEND=qdrant` + `QDRANT__URL`） |
 | 想换模型 | 改 `KNOWMCP_EMBEDDING__PROVIDER/MODEL_NAME`；详见 `docs/design.md` |
 
 ## 7. 工具清单
