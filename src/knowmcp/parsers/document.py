@@ -6,7 +6,7 @@ from pathlib import Path
 from ..logging import get_logger
 from ..models import ContentType
 from ..ocr.base import OcrEngine
-from .base import Parser, TextBlock
+from .base import Parser, TextBlock, image_worth_ocr
 
 logger = get_logger(__name__)
 
@@ -37,6 +37,7 @@ class DocumentParser(Parser):
         embedded_images_min_page_chars: int = 100,
         min_image_pixels: int = 40_000,
         max_image_pixels: int = 16_000_000,
+        max_image_aspect_ratio: float = 8.0,
     ) -> None:
         self._ocr = ocr
         self._ocr_min_chars = ocr_min_chars
@@ -45,6 +46,7 @@ class DocumentParser(Parser):
         self._embedded_images_min_page_chars = embedded_images_min_page_chars
         self._min_image_pixels = min_image_pixels
         self._max_image_pixels = max_image_pixels
+        self._max_image_aspect_ratio = max_image_aspect_ratio
 
     def parse(self, path: Path) -> list[TextBlock]:
         suffix = path.suffix.lower()
@@ -72,10 +74,16 @@ class DocumentParser(Parser):
             from PIL import Image
 
             with Image.open(io.BytesIO(blob)) as image:
-                pixels = image.size[0] * image.size[1]
-            return self._min_image_pixels <= pixels <= self._max_image_pixels
+                width, height = image.size
         except Exception:  # noqa: BLE001
             return True
+        return image_worth_ocr(
+            width,
+            height,
+            min_pixels=self._min_image_pixels,
+            max_pixels=self._max_image_pixels,
+            max_aspect_ratio=self._max_image_aspect_ratio,
+        )
 
     # ------------------------------------------------------------------ PDF
 

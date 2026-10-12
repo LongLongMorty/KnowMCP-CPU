@@ -38,6 +38,43 @@ def _png_bytes(size: tuple[int, int] = (200, 200)) -> bytes:
     return buffer.getvalue()
 
 
+def test_image_worth_ocr_geometry_gate() -> None:
+    from knowmcp.parsers.base import image_worth_ocr
+
+    assert image_worth_ocr(200, 200)
+    assert not image_worth_ocr(1000, 50)  # wide sliver (ratio 20)
+    assert not image_worth_ocr(50, 1000)  # tall sliver
+    assert not image_worth_ocr(100, 100)  # too small (< 40k px)
+    assert image_worth_ocr(100, 100, min_pixels=0)
+    assert image_worth_ocr(4001, 4000) is False  # too large (> 16M px)
+    assert image_worth_ocr(1000, 50, max_aspect_ratio=0)  # ratio check off
+    assert not image_worth_ocr(0, 200)
+
+
+def test_image_parser_skips_sliver(tmp_path) -> None:
+    path = tmp_path / "banner.png"
+    path.write_bytes(_png_bytes((1000, 40)))
+    ocr = _CountingOcr()
+    assert ImageParser(ocr=ocr).parse(path) == []
+    assert ocr.calls == 0
+
+
+def test_pptx_sliver_image_is_not_ocred(tmp_path) -> None:
+    pptx = pytest.importorskip("pptx")
+    image_path = tmp_path / "banner.png"
+    image_path.write_bytes(_png_bytes((1000, 40)))
+
+    presentation = pptx.Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    slide.shapes.add_picture(str(image_path), 0, 0, width=1000000)
+    presentation.save(str(tmp_path / "banner.pptx"))
+
+    ocr = _CountingOcr()
+    blocks = DocumentParser(ocr=ocr).parse(tmp_path / "banner.pptx")
+    assert ocr.calls == 0
+    assert not any(block.metadata.get("kind") == "image" for block in blocks)
+
+
 def test_build_ocr_disabled_returns_none() -> None:
     assert build_ocr(OcrSettings(enabled=False)) is None
     assert build_ocr(OcrSettings(provider="none")) is None

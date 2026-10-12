@@ -27,7 +27,7 @@
 - **多知识库隔离**：一个 collection = 一个知识库。
 - **MCP 双传输 + REST**：同一端口（默认仅本机 `127.0.0.1:8001`）同时提供 HTTP+SSE（`/sse`）、
   Streamable HTTP（`/mcp`）与纯 HTTP REST（`/api/*`），覆盖原生 MCP 到“只能发 HTTP”的各种 agent。
-- **Web 控制台**：内置本地网页（拖拽上传 → 自动增量索引 → 检索测试 + 集合管理），默认 `http://127.0.0.1:8002`。
+- **Web 控制台**：内置本地网页（拖拽上传 → 自动增量索引 → 检索测试 + 集合管理），默认与 MCP 同端口（`http://127.0.0.1:8001/`）。
 
 ## 架构
 
@@ -55,7 +55,7 @@ MCP clients ──SSE──▶ MCP Server ──┬── Indexing Pipeline ─�
 
 可选参数：`.\start.ps1 -NoBrowser`（不自动开浏览器）、`.\start.ps1 -DryRun`（只检查环境）。
 
-启动后：MCP `http://localhost:8001/sse`，Web 控制台 `http://127.0.0.1:8002`。
+启动后：MCP `http://localhost:8001/sse`，Web 控制台 `http://127.0.0.1:8001/`（与 MCP 同端口）。
 
 ### 1. 安装依赖（手动）
 
@@ -175,8 +175,10 @@ python test_cpu.py
 
 ## Web 控制台
 
-服务启动时会**在同一进程**内附带一个本地网页控制台（默认 `http://127.0.0.1:8002`），
-无需额外安装，直接浏览器打开即可：
+服务启动时会**在同一进程**内附带一个本地网页控制台，**默认与 MCP 同端口**：`http://127.0.0.1:8001/`
+（`KNOWMCP_UI__API_ON_MCP=true`，控制台页挂在该端口根路径）。无需额外安装，直接浏览器打开即可：
+
+> 若想用独立端口（如 8002）跑控制台，设 `KNOWMCP_UI__ENABLED=true`（`__HOST`/`__PORT` 见配置表）。
 
 - **上传资料**：拖拽**文件或整个文件夹**（或点按钮选择）→ 进入**待上传列表**（可增删、显示大小）→
   点「开始上传」→ **流式落盘**到 `data/corpus/<collection>/`（大文件不占内存）→ 上传完成后对整个集合
@@ -204,8 +206,8 @@ python test_cpu.py
 | `KNOWMCP_SERVER__ALLOWED_HOSTS` | `["localhost","127.0.0.1","::1"]` | 允许的 Host/Origin（防 DNS-rebinding / CSRF）；绑定 0.0.0.0 时需加入局域网 IP/主机名 |
 | `KNOWMCP_SERVER__TOKEN` | 空 | Bearer 鉴权；空=不鉴权（仅限本机）。绑定非回环地址而无 token 时**拒绝启动** |
 | `KNOWMCP_SERVER__ADD_TEXT_ASYNC_CHARS` | `50000` | `add_text` 超过该字符数转后台（返回 `task_id`）；`add_url` 始终后台 |
-| `KNOWMCP_UI__ENABLED` / `__HOST` / `__PORT` | `true` / `127.0.0.1` / `8002` | Web 控制台开关与监听地址 |
-| `KNOWMCP_UI__API_ON_MCP` | `true` | 是否把 REST API（`/api/*`）也挂到 MCP 端口（8001） |
+| `KNOWMCP_UI__ENABLED` / `__HOST` / `__PORT` | `false` / `127.0.0.1` / `8002` | 是否**额外**起独立控制台服务（默认关闭，控制台挂在 MCP 端口的 `/`） |
+| `KNOWMCP_UI__API_ON_MCP` | `true` | 把控制台页与 REST API（`/api/*`）挂到 MCP 端口（8001） |
 | `KNOWMCP_STORE__BACKEND` | `sqlite` | 向量库后端：`sqlite`（默认）/ `qdrant`（使用下面的 `QDRANT__*`） |
 | `KNOWMCP_STORE__PATH` | 空 | SQLite 文件路径；空 = `<DATA_DIR>/vectors.db` |
 | `KNOWMCP_STORE__KEYWORD_SEARCH` | `false` | hybrid 模式融合 FTS5 关键词结果（模型无 sparse 时生效） |
@@ -242,6 +244,7 @@ python test_cpu.py
 | `KNOWMCP_OCR__EMBEDDED_IMAGES` | `true` | 是否 OCR docx/pptx/pdf 里的嵌入图片 |
 | `KNOWMCP_OCR__EMBEDDED_IMAGES_MIN_PAGE_CHARS` | `100` | PDF 页文本层≥该字符数时跳过嵌入图 OCR（文字版页面冗余；0=总是 OCR） |
 | `KNOWMCP_OCR__MIN_IMAGE_PIXELS` | `40000` | 小于该像素的嵌入图（图标/项目符号）跳过 |
+| `KNOWMCP_OCR__MAX_IMAGE_ASPECT_RATIO` | `8` | 长宽比超过该倍数的图（装饰线/边框/横幅）OCR 前跳过；0=不按比例过滤 |
 | `KNOWMCP_OCR__CACHE_ENABLED` | `true` | 按图片 hash 缓存 OCR 结果 |
 | `KNOWMCP_WATCH__ENABLED` | `false` | 是否启用文件监听 |
 | `KNOWMCP_WATCH__TARGETS` | `[]` | JSON：`[{"path":"D:/corpus","collection":"default"}]` |

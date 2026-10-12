@@ -132,7 +132,9 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         result: dict = {"collection": collection, "path": relative.as_posix(), "bytes": size}
         if do_index:
             result["task_id"] = tasks.submit(
-                lambda: app.pipeline.index_path(collection, str(target)).model_dump(mode="json")
+                lambda: app.pipeline.index_path(
+                    collection, str(target), progress=tasks.report
+                ).model_dump(mode="json")
             )
         return JSONResponse(result)
 
@@ -151,7 +153,7 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         force = bool(payload.get("force", False))
         task_id = tasks.submit(
             lambda: app.pipeline.index_path(
-                collection, str(target), force=force
+                collection, str(target), force=force, progress=tasks.report
             ).model_dump(mode="json")
         )
         logger.info(
@@ -189,7 +191,7 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         force = bool(payload.get("force", False))
         task_id = tasks.submit(
             lambda: app.pipeline.index_path(
-                collection, path, force=force
+                collection, path, force=force, progress=tasks.report
             ).model_dump(mode="json")
         )
         return JSONResponse({"collection": collection, "path": path, "task_id": task_id})
@@ -505,6 +507,12 @@ async function pollTask(taskId, label, onDone) {
     const st = row.querySelector(".st");
     st.textContent = { queued: "排队", running: "索引中", done: "完成", error: "失败" }[t.status] || t.status;
     st.className = "st " + (t.status === "done" ? "done" : t.status === "error" ? "error" : "");
+    if (t.status === "running" && t.progress) {
+      const p = t.progress;
+      const phase = { parse: "解析", embed: "索引" }[p.phase] || "处理";
+      const pct = p.percent != null ? ` · ${p.percent}%` : "";
+      $("msg-" + taskId).textContent = `${phase} ${p.processed}/${p.total}${pct}`;
+    }
     if (t.status === "done") {
       const r = t.result || {};
       const lowq = (r.low_quality_files || []).length;

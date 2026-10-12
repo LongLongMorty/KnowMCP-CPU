@@ -181,7 +181,8 @@ async def index_path(
     """
     app = get_app()
     if get_settings().server.mcp_index_async:
-        task_id = get_task_manager().submit(
+        manager = get_task_manager()
+        task_id = manager.submit(
             lambda: app.pipeline.index_path(
                 collection,
                 path,
@@ -189,6 +190,7 @@ async def index_path(
                 exclude=exclude,
                 content_types=_parse_content_types(content_types),
                 force=force,
+                progress=manager.report,
             ).model_dump(mode="json")
         )
         return {

@@ -443,9 +443,11 @@ source!=build.log AND path~src/**/*.py
 
 ### 8.1 Web 控制台（`webui.py`，同进程）
 
-服务启动时在同一进程内以守护线程再起一个 uvicorn（Starlette），监听 `KNOWMCP_UI__HOST:PORT`
-（默认 `127.0.0.1:8002`）。**必须同进程**：检索用的向量矩阵常驻在进程内存里，另起进程看不到彼此新写入的向量
-（旧的内嵌 Qdrant 目录则是单进程独占，多进程会抢锁）。
+控制台页面与 REST **默认挂在 MCP 端口的 `/`**（`KNOWMCP_UI__API_ON_MCP=true`）：MCP 应用把
+`create_web_app()` 的 Starlette 应用 `Mount("/")`，于是 `http://127.0.0.1:8001/` 是控制台、
+`/api/*` 是 REST，与 MCP 共用同一进程、同一 `TaskManager`，**不额外起端口/进程**。
+若设 `KNOWMCP_UI__ENABLED=true`，另在同一进程内以守护线程起一个独立 uvicorn 监听 `UI__HOST:PORT`
+（默认 `127.0.0.1:8002`）。**必须同进程**：检索用的向量矩阵常驻进程内存，另起进程看不到彼此新写入的向量。
 
 - 复用进程内单例 `App`（同一 `pipeline`/`retrieval`/`store`，模型只加载一次）。
 - 路由：`/` 单页；`/api/health`、`/api/collections`(GET/POST)、`/api/collections/{name}`(DELETE)、
@@ -460,6 +462,7 @@ source!=build.log AND path~src/**/*.py
 - `add_text`：纯文本块直接走 `_write_blocks`；≥ `ADD_TEXT_ASYNC_CHARS` 的走后台任务返回 `task_id`。
 - `add_url`：抓取网页并解析，默认走后台任务（`MCP_INDEX_ASYNC=false` 时同步）。
 - 长任务：单个 worker 的 `TaskManager` 串行执行，返回 `task_id`，前端轮询进度。
+  文件监听（`watcher.py`）产生的索引也**提交到同一个 `TaskManager`**，不与 MCP/Web 任务并发跑 embedding。
 - 阻塞调用通过 `anyio.to_thread.run_sync` 下放，避免阻塞事件循环。
 - 所有 API 响应带 `Cache-Control: no-store`；前端集合列表每 5s 自动刷新。
 - 默认仅监听 `127.0.0.1`。绑定**非回环地址**时**必须**设 `KNOWMCP_SERVER__TOKEN`，否则
@@ -467,9 +470,6 @@ source!=build.log AND path~src/**/*.py
   `Authorization: Bearer <token>`（`http_guards.AuthGuard`，`hmac.compare_digest` 比较）。
 - `HostGuard` 同时加到 MCP 应用与 Web 控制台，按 `KNOWMCP_SERVER__ALLOWED_HOSTS` 校验
   `Host`/`Origin`（防 DNS-rebinding / CSRF）；`allowed_roots` 为空时启动会告警（可索引任意本地文件）。
-- `KNOWMCP_UI__API_ON_MCP=true`（默认）时，同一份 `create_web_app()` 应用也会被
-  `Mount("/")` 到 MCP 端口（8001），于是 `/api/*` 与 MCP 同地址、共享同一个 `TaskManager`；
-  `KNOWMCP_UI__ENABLED` 只控制 8002 上的独立控制台页。
 
 ## 9. 配置（`config.py`）
 
@@ -481,10 +481,10 @@ KNOWMCP_SERVER__PORT=8001
 KNOWMCP_SERVER__TOKEN=                     # Bearer 鉴权；空=仅限本机（绑定非回环地址时必需）
 KNOWMCP_SERVER__ALLOWED_HOSTS=["localhost","127.0.0.1","::1"]   # Host/Origin 白名单（防 rebinding/CSRF）
 KNOWMCP_SERVER__ADD_TEXT_ASYNC_CHARS=50000   # add_text 超此字数转后台；add_url 始终后台
-KNOWMCP_UI__ENABLED=true                   # 本地 Web 控制台（同进程）
-KNOWMCP_UI__HOST=127.0.0.1
+KNOWMCP_UI__ENABLED=false                  # 默认关：控制台挂在 MCP 端口；true 才另起独立控制台
+KNOWMCP_UI__HOST=127.0.0.1                 # 仅 UI__ENABLED=true 时生效
 KNOWMCP_UI__PORT=8002
-KNOWMCP_UI__API_ON_MCP=true                # REST /api/* 也挂到 MCP 端口
+KNOWMCP_UI__API_ON_MCP=true                # 控制台页与 REST /api/* 挂到 MCP 端口
 KNOWMCP_STORE__BACKEND=sqlite             # sqlite（默认）| qdrant
 KNOWMCP_STORE__PATH=                      # 空 = <DATA_DIR>/vectors.db
 KNOWMCP_STORE__KEYWORD_SEARCH=false       # hybrid 融合 FTS5 关键词（模型无 sparse 时）

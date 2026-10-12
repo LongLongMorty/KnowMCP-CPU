@@ -21,21 +21,34 @@ if [ ! -f .env ]; then
   echo "[2/3] 已从 .env.example 生成 .env"
 fi
 
+MCP_HOST="$(grep -E '^\s*KNOWMCP_SERVER__HOST' .env | tail -1 | cut -d= -f2 | tr -d ' \r' || true)"
+MCP_PORT="$(grep -E '^\s*KNOWMCP_SERVER__PORT' .env | tail -1 | cut -d= -f2 | tr -d ' \r' || true)"
+UI_ENABLED="$(grep -E '^\s*KNOWMCP_UI__ENABLED' .env | tail -1 | cut -d= -f2 | tr -d ' \r' || true)"
 UI_HOST="$(grep -E '^\s*KNOWMCP_UI__HOST' .env | tail -1 | cut -d= -f2 | tr -d ' \r' || true)"
 UI_PORT="$(grep -E '^\s*KNOWMCP_UI__PORT' .env | tail -1 | cut -d= -f2 | tr -d ' \r' || true)"
+MCP_HOST="${MCP_HOST:-127.0.0.1}"
+MCP_PORT="${MCP_PORT:-8001}"
+UI_ENABLED="${UI_ENABLED:-false}"
 UI_HOST="${UI_HOST:-127.0.0.1}"
 UI_PORT="${UI_PORT:-8002}"
-UI_URL="http://${UI_HOST}:${UI_PORT}"
+
+# 控制台默认与 MCP 同端口（挂在 MCP 根路径 /）；UI__ENABLED=true 时用独立端口。
+if [ "$UI_ENABLED" = "true" ]; then
+  CONSOLE_URL="http://${UI_HOST}:${UI_PORT}"
+else
+  case "$MCP_HOST" in 0.0.0.0|::|"") BROWSE_HOST="127.0.0.1" ;; *) BROWSE_HOST="$MCP_HOST" ;; esac
+  CONSOLE_URL="http://${BROWSE_HOST}:${MCP_PORT}/"
+fi
 
 echo "[3/3] 启动 KnowMCP（按 Ctrl+C 停止）"
-echo "  MCP : http://localhost:8001/sse"
-echo "  UI  : ${UI_URL}"
+echo "  MCP     : http://localhost:${MCP_PORT}/sse"
+echo "  Console : ${CONSOLE_URL}"
 echo
 
 if command -v xdg-open >/dev/null 2>&1; then
-  ( sleep 3; xdg-open "$UI_URL" >/dev/null 2>&1 || true ) &
+  ( sleep 3; xdg-open "$CONSOLE_URL" >/dev/null 2>&1 || true ) &
 elif command -v open >/dev/null 2>&1; then
-  ( sleep 3; open "$UI_URL" >/dev/null 2>&1 || true ) &
+  ( sleep 3; open "$CONSOLE_URL" >/dev/null 2>&1 || true ) &
 fi
 
 # 分发包内置模型缓存：检测到 models/hf 时离线加载

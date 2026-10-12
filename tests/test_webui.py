@@ -36,7 +36,9 @@ class _FakePipeline:
         base = self.collections.get(name, {"files": 0, "chunks": 0, "vectors": 0})
         return {"collection": name, **base}
 
-    def index_path(self, collection: str, path: str, force: bool = False) -> IndexStats:
+    def index_path(
+        self, collection: str, path: str, force: bool = False, progress=None
+    ) -> IndexStats:
         return IndexStats(
             collection=collection, files_scanned=1, files_indexed=1, chunks_written=2
         )

@@ -35,3 +35,32 @@ def test_watcher_ignores_paths_outside_targets(app, corpus, tmp_path):
     watcher.submit(str(outside))
     watcher.flush()
     assert "watched" not in app.store.list_collections()
+
+
+def test_watcher_defers_to_task_manager(app, corpus):
+    settings = WatchSettings(
+        enabled=True,
+        debounce_seconds=0.05,
+        targets=[WatchTarget(path=str(corpus), collection="watched")],
+    )
+
+    class _SpyTasks:
+        def __init__(self) -> None:
+            self.jobs = []
+
+        def submit(self, fn):
+            self.jobs.append(fn)
+            return "t1"
+
+        def report(self, processed, total, phase=""):
+            return None
+
+    spy = _SpyTasks()
+    watcher = FileWatcher(settings, app.pipeline, tasks=spy)
+
+    watcher.process_paths([str(corpus / "knowmcp.md")])
+    assert len(spy.jobs) == 1
+    assert "watched" not in app.store.list_collections()  # deferred, not run yet
+
+    spy.jobs[0]()
+    assert "watched" in app.store.list_collections()

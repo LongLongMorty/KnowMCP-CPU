@@ -7,6 +7,7 @@ from pathlib import Path
 from .config import WatchSettings, WatchTarget
 from .indexing import IndexPipeline
 from .logging import get_logger
+from .tasks import TaskManager
 
 logger = get_logger(__name__)
 
@@ -48,9 +49,18 @@ class FileWatcher:
     existing files are (re)indexed incrementally, deleted files are removed.
     """
 
-    def __init__(self, settings: WatchSettings, pipeline: IndexPipeline) -> None:
+    def __init__(
+        self,
+        settings: WatchSettings,
+        pipeline: IndexPipeline,
+        tasks: TaskManager | None = None,
+    ) -> None:
         self._settings = settings
         self._pipeline = pipeline
+        # When a TaskManager is provided, watcher work is queued on the same
+        # single worker as MCP/Web indexing, so a burst of file changes never
+        # runs embedding concurrently with (and starves) another index job.
+        self._tasks = tasks
         self._observer = None
         self._lock = threading.Lock()
         self._pending: dict[str, str] = {}
@@ -133,6 +143,18 @@ class FileWatcher:
             self.process_paths(paths)
 
     def process_paths(self, paths: list[str]) -> None:
+        """Apply a batch of changed paths.
+
+        Queued on the shared indexing worker when one is configured (so it never
+        runs concurrently with MCP/Web indexing); otherwise runs inline (tests).
+        """
+        if self._tasks is not None:
+            self._tasks.submit(lambda: self._apply(paths))
+        else:
+            self._apply(paths)
+
+    def _apply(self, paths: list[str]) -> None:
+        progress = self._tasks.report if self._tasks is not None else None
         for raw in paths:
             path = Path(raw)
             target = self._match_target(path)
@@ -146,6 +168,7 @@ class FileWatcher:
                         include=target.include,
                         exclude=target.exclude,
                         base=target.path,
+                        progress=progress,
                     )
                     logger.info("Reindexed %s -> %s", path, target.collection)
                 else:

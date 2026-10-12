@@ -5,7 +5,7 @@ from pathlib import Path
 from ..logging import get_logger
 from ..models import ContentType
 from ..ocr.base import OcrEngine
-from .base import Parser, TextBlock
+from .base import Parser, TextBlock, image_worth_ocr
 
 logger = get_logger(__name__)
 
@@ -20,15 +20,21 @@ class ImageParser(Parser):
     content_type = ContentType.IMAGE
     extensions = IMAGE_EXTENSIONS
 
-    def __init__(self, ocr: OcrEngine | None = None, max_pixels: int = 16_000_000) -> None:
+    def __init__(
+        self,
+        ocr: OcrEngine | None = None,
+        max_pixels: int = 16_000_000,
+        max_aspect_ratio: float = 8.0,
+    ) -> None:
         self._ocr = ocr
         self._max_pixels = max_pixels
+        self._max_aspect_ratio = max_aspect_ratio
 
     def parse(self, path: Path) -> list[TextBlock]:
         if self._ocr is None:
             return []
-        if self._too_large(path):
-            logger.warning("Skipping OCR for %s: image too large", path)
+        if not self._worth_ocr(path):
+            logger.warning("Skipping OCR for %s: image too large or too thin", path)
             return []
         try:
             text = self._ocr.image_to_text(path.read_bytes()).strip()
@@ -44,12 +50,21 @@ class ImageParser(Parser):
             )
         ]
 
-    def _too_large(self, path: Path) -> bool:
+    def _worth_ocr(self, path: Path) -> bool:
         try:
             from PIL import Image
 
             with Image.open(path) as image:
                 width, height = image.size
-            return width * height > self._max_pixels
         except Exception:  # noqa: BLE001
-            return False
+            return True
+        # No lower pixel bound: a standalone image the user added on purpose
+        # should still be OCR'd even if small. Only oversized / sliver images
+        # are skipped.
+        return image_worth_ocr(
+            width,
+            height,
+            min_pixels=0,
+            max_pixels=self._max_pixels,
+            max_aspect_ratio=self._max_aspect_ratio,
+        )

@@ -11,6 +11,7 @@ from .logging import get_logger
 from .models import HealthStatus
 from .rerank import NoopReranker, build_reranker
 from .services import RetrievalService
+from .tasks import get_task_manager
 from .vectorstore import build_vector_store
 from .watcher import FileWatcher
 
@@ -44,7 +45,9 @@ class App:
             max_limit=settings.retrieval.max_limit,
             max_response_chars=settings.retrieval.max_response_chars,
         )
-        self.watcher = FileWatcher(settings.watch, self.pipeline)
+        self.watcher = FileWatcher(
+            settings.watch, self.pipeline, tasks=get_task_manager()
+        )
         self._preload_thread: threading.Thread | None = None
 
     def _warn_unmigrated_qdrant(self) -> None:

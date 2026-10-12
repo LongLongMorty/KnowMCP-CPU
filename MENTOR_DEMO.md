@@ -42,7 +42,7 @@ cp .env.mentor .env
 1. ✅ 在后台线程**预热本地模型**（`microsoft/harrier-oss-v1-0.6b`，本地缓存约 2.3GB，加载约 10–45 秒；**不会自动下载**）
 2. ✅ 创建数据目录（向量库 `data/vectors.db`、清单 `data/manifest.db`）
 3. ✅ 启动 MCP Server (http://localhost:8001)
-4. ✅ 启动 Web 控制台 (http://localhost:8002)
+4. ✅ 启动 Web 控制台（默认与 MCP **同端口**：http://localhost:8001/）
 
 > 模型必须**预先在本地 HF 缓存**中（默认 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true`，禁止联网）。
 > 若尚未缓存：先设 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=false` 联网下载一次再改回。
@@ -52,8 +52,8 @@ cp .env.mentor .env
 [1/3] 创建虚拟环境 .venv
 [2/3] 安装依赖（首次较慢，请耐心等待）
 [3/3] 启动 KnowMCP（按 Ctrl+C 停止）
-  MCP : http://localhost:8001/sse
-  UI  : http://localhost:8002
+  MCP     : http://localhost:8001/sse
+  Console : http://localhost:8001/  （与 MCP 同端口）
 ```
 
 ---
@@ -79,7 +79,7 @@ cp .env.mentor .env
 ### 索引方式
 
 #### 方式 1：Web 控制台（推荐）
-1. 访问 http://localhost:8002
+1. 访问 http://localhost:8001/
 2. 点击"新建知识库"
 3. 输入集合名称（如 `mentor_test`）
 4. 选择文件夹路径
@@ -117,14 +117,14 @@ curl http://localhost:8001/api/health
 ```
 
 ### Web 控制台
-访问 http://localhost:8002 查看实时进度
+访问 http://localhost:8001/ 查看实时进度
 
 ---
 
 ## 5. 测试检索
 
 ### Web 界面测试
-1. 打开 http://localhost:8002
+1. 打开 http://localhost:8001/
 2. 选择集合 `mentor_test`
 3. 输入查询
 4. 查看结果

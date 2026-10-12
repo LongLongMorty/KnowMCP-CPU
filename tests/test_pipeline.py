@@ -58,6 +58,51 @@ def test_force_reindexes(app, corpus):
     assert forced.files_indexed == 2
 
 
+def test_index_path_reports_progress(app, corpus):
+    events: list[tuple[int, int, str]] = []
+    app.pipeline.index_path(
+        "default", corpus, progress=lambda p, t, phase: events.append((p, t, phase))
+    )
+    assert events
+    parses = [e for e in events if e[2] == "parse"]
+    embeds = [e for e in events if e[2] == "embed"]
+    assert parses and parses[-1] == (2, 2, "parse")
+    assert embeds and embeds[-1][0] == embeds[-1][1] > 0
+
+
+def test_task_manager_reports_progress():
+    import time
+
+    from knowmcp.tasks import TaskManager
+
+    manager = TaskManager(max_workers=1)
+
+    def job():
+        manager.report(1, 4, "parse")
+        manager.report(2, 4, "embed")
+        return {"ok": True}
+
+    task_id = manager.submit(job)
+    deadline = time.time() + 5
+    task = manager.get(task_id)
+    while task["status"] not in {"done", "error"} and time.time() < deadline:
+        time.sleep(0.01)
+        task = manager.get(task_id)
+    assert task["status"] == "done"
+    assert task["progress"] == {
+        "phase": "embed",
+        "processed": 2,
+        "total": 4,
+        "percent": 50.0,
+    }
+
+
+def test_task_manager_report_outside_task_is_noop():
+    from knowmcp.tasks import TaskManager
+
+    TaskManager(max_workers=1).report(1, 2, "parse")  # must not raise
+
+
 def test_removed_file_is_pruned(app, corpus):
     app.pipeline.index_path("default", corpus)
     (corpus / "cooking.md").unlink()

@@ -154,11 +154,13 @@ class WatchSettings(BaseModel):
 
 
 class UiSettings(BaseModel):
-    enabled: bool = True
+    # Off by default: the console page and the REST API are served on the MCP
+    # port (see api_on_mcp) at "/" and "/api/*" — no second port/listener.
+    # Enable to additionally run a dedicated console server on ui.host/ui.port.
+    enabled: bool = False
     host: str = "127.0.0.1"
     port: int = 8002
-    # Also mount the REST API (/api/*) on the MCP port so agents that speak
-    # plain HTTP can use it without a second address.
+    # Also mount the REST API (/api/*) and the console page on the MCP port.
     api_on_mcp: bool = True
 
 
@@ -198,6 +200,9 @@ class OcrSettings(BaseModel):
     embedded_images_min_page_chars: int = 100
     # Skip embedded images smaller than this many pixels (icons/bullets).
     min_image_pixels: int = 40_000
+    # Skip images whose long:short side ratio exceeds this many times
+    # (decorative lines, borders, banners) before running OCR. 0 disables.
+    max_image_aspect_ratio: float = 8.0
     # Cache OCR results by image content hash (avoids re-OCR on re-index).
     cache_size: int = 1024
     cache_enabled: bool = True

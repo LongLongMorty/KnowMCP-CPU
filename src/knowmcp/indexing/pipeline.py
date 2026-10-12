@@ -4,7 +4,7 @@ import hashlib
 import os
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from fnmatch import fnmatch
@@ -29,6 +29,9 @@ from .state import IndexState
 logger = get_logger(__name__)
 
 _MATCH_ALL = {"**/*", "**", "*"}
+
+# Progress reporter: (processed, total, phase) — phase is "parse" or "embed".
+ProgressReporter = Callable[[int, int, str], None]
 
 
 @dataclass(slots=True)
@@ -88,6 +91,7 @@ class IndexPipeline:
             embedded_images_min_page_chars=settings.ocr.embedded_images_min_page_chars,
             min_image_pixels=settings.ocr.min_image_pixels,
             max_image_pixels=settings.ocr.max_image_pixels,
+            max_image_aspect_ratio=settings.ocr.max_image_aspect_ratio,
             spreadsheet_rows_per_block=settings.indexing.spreadsheet_rows_per_block,
             spreadsheet_max_blocks=settings.indexing.max_chunks_per_file,
             office_enabled=settings.office.enabled,
@@ -124,6 +128,7 @@ class IndexPipeline:
                 "embedded_images_min_page_chars": settings.ocr.embedded_images_min_page_chars,
                 "min_image_pixels": settings.ocr.min_image_pixels,
                 "max_image_pixels": settings.ocr.max_image_pixels,
+                "max_image_aspect_ratio": settings.ocr.max_image_aspect_ratio,
                 "spreadsheet_rows_per_block": settings.indexing.spreadsheet_rows_per_block,
                 "spreadsheet_max_blocks": settings.indexing.max_chunks_per_file,
                 "office_enabled": settings.office.enabled,
@@ -192,6 +197,7 @@ class IndexPipeline:
         content_types: Sequence[ContentType] | None = None,
         force: bool = False,
         base: str | Path | None = None,
+        progress: ProgressReporter | None = None,
     ) -> IndexStats:
         with self._collection_lock(collection), indexing_priority(
             self._settings.indexing.low_priority
@@ -204,6 +210,7 @@ class IndexPipeline:
                 content_types=content_types,
                 force=force,
                 base=base,
+                progress=progress,
             )
 
     def _index_path(
@@ -216,6 +223,7 @@ class IndexPipeline:
         content_types: Sequence[ContentType] | None = None,
         force: bool = False,
         base: str | Path | None = None,
+        progress: ProgressReporter | None = None,
     ) -> IndexStats:
         started = time.perf_counter()
         scan_root = Path(path).expanduser().resolve()
@@ -263,7 +271,7 @@ class IndexPipeline:
             else:
                 candidates.append(candidate)
 
-        works, errors = self._build_works(collection, base_root, candidates)
+        works, errors = self._build_works(collection, base_root, candidates, progress)
         stats.errors.extend(errors)
         stats.files_indexed = len(works)
         stats.low_quality_files = sorted(
@@ -279,7 +287,7 @@ class IndexPipeline:
         # Parse everything first, then embed. Overlapping the two was measured
         # slower (133s -> 147s on data/corpus): OCR and the embedding model each
         # already use every core, so running them together only adds contention.
-        stats.chunks_written = self._store_works(collection, works)
+        stats.chunks_written = self._store_works(collection, works, progress)
         # Drop any vectors/manifest left for files that were deduped this run
         # (they may have been indexed before the duplicate appeared).
         for path in deduped_paths:
@@ -494,16 +502,25 @@ class IndexPipeline:
         collection: str,
         root: Path,
         candidates: list[_Candidate],
+        progress: ProgressReporter | None = None,
     ) -> tuple[list[_FileWork], list[str]]:
         if not candidates:
+            if progress is not None:
+                progress(0, 0, "parse")
             return [], []
         workers = max(1, self._settings.indexing.max_workers)
         cap = self._settings.indexing.max_chunks_per_file
         works: list[_FileWork] = []
         errors: list[str] = []
+        total_files = len(candidates)
+        parsed = 0
 
         def note(work: _FileWork) -> None:
+            nonlocal parsed
             works.append(work)
+            parsed += 1
+            if progress is not None:
+                progress(parsed, total_files, "parse")
             if work.truncated:
                 logger.warning(
                     "Truncated %s to %d chunks (MAX_CHUNKS_PER_FILE)",
@@ -566,15 +583,30 @@ class IndexPipeline:
                     errors.append(f"{candidate.file_path}: {exc}")
         return works, errors
 
-    def _store_works(self, collection: str, works: list[_FileWork]) -> int:
+    def _store_works(
+        self,
+        collection: str,
+        works: list[_FileWork],
+        progress: ProgressReporter | None = None,
+    ) -> int:
         if not works:
+            if progress is not None:
+                progress(0, 0, "embed")
             return 0
-        total = 0
+        total_chunks = sum(len(work.chunks) for work in works)
+        written = 0
+
+        def tick(count: int) -> None:
+            nonlocal written
+            written += count
+            if progress is not None:
+                progress(written, total_chunks, "embed")
+
         for work in works:
             # Atomic per file: upsert the new points first, then drop stale
             # points for this source (old content hash) — never a window where
             # the file has no vectors — finally record the manifest.
-            self._write_chunks(work.chunks)
+            self._write_chunks(work.chunks, tick)
             self._store.delete_stale_by_source(
                 collection, work.source_path, work.file_hash
             )
@@ -587,8 +619,7 @@ class IndexPipeline:
                 mtime=work.mtime,
                 size=work.size,
             )
-            total += len(work.chunks)
-        return total
+        return written
 
     def _write_blocks(
         self,
@@ -646,7 +677,9 @@ class IndexPipeline:
             )
         return chunks
 
-    def _write_chunks(self, chunks: list[Chunk]) -> None:
+    def _write_chunks(
+        self, chunks: list[Chunk], tick: Callable[[int], None] | None = None
+    ) -> None:
         if not chunks:
             return
         batch_size = self._settings.indexing.batch_size
@@ -655,6 +688,8 @@ class IndexPipeline:
             texts = [chunk.text for chunk in batch]
             dense, sparse = self._embedding.embed_documents_full(texts)
             self._store.upsert(batch, dense, sparse)
+            if tick is not None:
+                tick(len(batch))
 
     def _prune(self, collection: str, root: Path, seen: set[str]) -> int:
         root_str = str(root).rstrip("\\/")

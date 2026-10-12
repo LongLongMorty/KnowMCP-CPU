@@ -12,8 +12,8 @@ KnowMCP 对外提供 MCP，任何支持 MCP 的客户端都可接入。同一端
 
 > 给出 agent 的“系统提示词”见 [`agent-prompt.md`](agent-prompt.md)（管理员配置一次，用户只说人话）。
 
-> 另有一个附带的**本地 Web 控制台**（浏览器上传资料、管理集合、检索测试）：
-> `http://127.0.0.1:8002`，配置项 `KNOWMCP_UI__*`，与 MCP 服务同进程运行。
+> 附带的**本地 Web 控制台**（浏览器上传资料、管理集合、检索测试）默认与 MCP **同端口**：
+> `http://127.0.0.1:8001/`（`KNOWMCP_UI__API_ON_MCP=true`）。如需独立端口（8002），设 `KNOWMCP_UI__ENABLED=true`。
 
 命令行快速调用（可复用，无需每次生成脚本）：
 
@@ -258,6 +258,6 @@ KNOWMCP_WATCH__TARGETS=[{"path":"D:/code/myproject","collection":"myproject"}]
 | 完全不支持 MCP 的 | 任意 HTTP 工具 | 直接调 REST：`GET http://localhost:8001/api/search?collection=default&q=关键词` |
 
 > 跨机访问：设 `KNOWMCP_SERVER__HOST=0.0.0.0`、**必须设 `KNOWMCP_SERVER__TOKEN`**（否则拒绝启动），
-> 放行 8001（MCP+REST）、8002（仅当需要独立控制台时），把该局域网 IP/主机名加入
+> 放行 8001（MCP+REST+控制台）；仅当另设 `UI__ENABLED=true` 时才再加 8002。把该局域网 IP/主机名加入
 > `KNOWMCP_SERVER__ALLOWED_HOSTS`（否则会被 Host 校验返回 403），并在客户端加 `Authorization` 头（见 §2.3）。
 > 注册后**重启客户端**；之后 agent 会把 knowmcp 的工具当原生工具用，**不会再生成临时脚本**。

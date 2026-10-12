@@ -34,20 +34,32 @@ if (-not (Test-Path $envFile)) {
     Write-Host '[2/3] 已从 .env.example 生成 .env'
 }
 
-# 读取端口（默认值）
+# 读取端口 / 控制台地址（默认值）
+$mcpHost = '127.0.0.1'
 $mcpPort = 8001
 $uiHost = '127.0.0.1'
 $uiPort = 8002
+$uiEnabled = $false
 Get-Content $envFile | ForEach-Object {
-    if ($_ -match '^\s*KNOWMCP_SERVER__PORT\s*=\s*(\d+)') { $mcpPort = [int]$Matches[1] }
+    if ($_ -match '^\s*KNOWMCP_SERVER__HOST\s*=\s*(\S+)') { $mcpHost = $Matches[1].Trim() }
+    elseif ($_ -match '^\s*KNOWMCP_SERVER__PORT\s*=\s*(\d+)') { $mcpPort = [int]$Matches[1] }
+    elseif ($_ -match '^\s*KNOWMCP_UI__ENABLED\s*=\s*(true|false)') { $uiEnabled = ($Matches[1] -eq 'true') }
     elseif ($_ -match '^\s*KNOWMCP_UI__HOST\s*=\s*(\S+)') { $uiHost = $Matches[1].Trim() }
     elseif ($_ -match '^\s*KNOWMCP_UI__PORT\s*=\s*(\d+)') { $uiPort = [int]$Matches[1] }
 }
-$uiUrl = "http://${uiHost}:${uiPort}"
+# 控制台默认与 MCP 同端口（API_ON_MCP 把控制台挂在 MCP 根路径 /）；UI__ENABLED=true 时用独立端口。
+if ($uiEnabled) {
+    $consoleUrl = "http://${uiHost}:${uiPort}"
+    $consoleLabel = $consoleUrl
+} else {
+    $browseHost = if ($mcpHost -in @('0.0.0.0', '::', '')) { '127.0.0.1' } else { $mcpHost }
+    $consoleUrl = "http://${browseHost}:${mcpPort}/"
+    $consoleLabel = "$consoleUrl  （与 MCP 同端口）"
+}
 
 Write-Host '[3/3] 启动 KnowMCP（按 Ctrl+C 停止）'
-Write-Host "  MCP : http://localhost:$mcpPort/sse"
-Write-Host "  UI  : $uiUrl"
+Write-Host "  MCP     : http://localhost:$mcpPort/sse"
+Write-Host "  Console : $consoleLabel"
 Write-Host ''
 
 if ($DryRun) {
@@ -59,7 +71,7 @@ $running = $null
 try { $running = Get-NetTCPConnection -LocalPort $mcpPort -State Listen -ErrorAction SilentlyContinue } catch { }
 if ($running) {
     Write-Host "检测到服务已在运行（端口 $mcpPort）。直接打开控制台，不重复启动。"
-    if (-not $NoBrowser) { Start-Process $uiUrl }
+    if (-not $NoBrowser) { Start-Process $consoleUrl }
     exit 0
 }
 
@@ -73,7 +85,7 @@ if (Test-Path $bundledHf) {
 
 if (-not $NoBrowser) {
     Start-Process powershell -WindowStyle Hidden -ArgumentList `
-        '-NoProfile', '-Command', "Start-Sleep -Seconds 3; Start-Process '$uiUrl'"
+        '-NoProfile', '-Command', "Start-Sleep -Seconds 3; Start-Process '$consoleUrl'"
 }
 
 & $py -m knowmcp.server

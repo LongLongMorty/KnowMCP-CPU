@@ -41,6 +41,7 @@ class ParserRegistry:
         embedded_images_min_page_chars: int = 100,
         min_image_pixels: int = 40_000,
         max_image_pixels: int = 16_000_000,
+        max_image_aspect_ratio: float = 8.0,
         spreadsheet_rows_per_block: int = 40,
         spreadsheet_max_blocks: int = 0,
         office_enabled: bool = True,
@@ -56,6 +57,7 @@ class ParserRegistry:
             embedded_images_min_page_chars=embedded_images_min_page_chars,
             min_image_pixels=min_image_pixels,
             max_image_pixels=max_image_pixels,
+            max_image_aspect_ratio=max_image_aspect_ratio,
         )
         self._parsers = parsers or [
             MarkdownParser(),
@@ -71,7 +73,11 @@ class ParserRegistry:
                 timeout=office_timeout,
                 enabled=office_enabled,
             ),
-            ImageParser(ocr=ocr, max_pixels=max_image_pixels),
+            ImageParser(
+                ocr=ocr,
+                max_pixels=max_image_pixels,
+                max_aspect_ratio=max_image_aspect_ratio,
+            ),
             CodeParser(),
             TextParser(),
         ]
