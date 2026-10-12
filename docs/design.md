@@ -1,0 +1,607 @@
+# KnowMCP 详细设计文档（v0.2）
+
+> 配套 `requirements.md`。本文档描述架构、模块接口、数据模型、关键流程、配置与部署
+> （覆盖 M1–M6：纯 CPU 本地版，含 Web 控制台与本地优先离线加载）。
+
+## 1. 总体架构
+
+```
+                  ┌──────────────────────────────────────────────────────┐
+                  │                      MCP Clients                     │
+                  │      Claude Desktop / Cursor / opencode / 自研 agent  │
+                  └───────────────────────────┬──────────────────────────┘
+                                              │  SSE (HTTP)
+                  ┌───────────────────────────▼──────────────────────────┐
+                  │                    MCP Server (FastMCP)              │
+                  │  tools: search / index_path / add_text / ...         │
+                  └───────────────────────────┬──────────────────────────┘
+                                              │
+              ┌───────────────────────────────┼───────────────────────────────┐
+              ▼                               ▼                               ▼
+      ┌───────────────┐              ┌─────────────────┐             ┌────────────────┐
+      │  Indexing     │              │   Retrieval     │             │  Collections   │
+      │  Pipeline     │              │   Service       │             │  Manager       │
+      └───────┬───────┘              └────────┬────────┘             └───────┬────────┘
+              │                               │                              │
+              ▼                               ▼                              ▼
+      ┌───────────────┐   ┌───────────────┐   ┌────────────────────────────────────┐
+      │   Parsers     │──▶│   Chunking    │──▶│            EmbeddingProvider        │
+      │ md/code/text  │   │   Splitter    │   │   (BGE-M3 | Hashing | Qwen...)     │
+      └───────────────┘   └───────────────┘   └────────────────┬───────────────────┘
+                                                                │ vectors
+                          ┌─────────────────────────────────────▼───────────────────┐
+                          │                       VectorStore                       │
+                          │                    (QdrantVectorStore)                  │
+                          └─────────────────────────────────────┬───────────────────┘
+                                                                │
+                          ┌─────────────────────────────────────▼───────────────────┐
+                          │          Qdrant (embedded / in-memory / remote)         │
+                          └─────────────────────────────────────────────────────────┘
+
+      IndexState (SQLite manifest)  ← 增量判断：file_hash / indexed_at / chunk_count
+```
+
+设计原则：
+
+1. **接口化**：`Parser`、`EmbeddingProvider`、`VectorStore`、`ChunkSplitter` 均为抽象基类，
+   具体实现通过工厂按配置装配。
+2. **可降级**：重型依赖（torch/sentence-transformers/tree-sitter 语法）全部惰性加载；
+   缺失时自动退化为轻量实现，保证服务可启动、可测试。
+3. **幂等**：chunk id 由 `collection + source + 内容 hash + 序号` 决定，重复索引结果一致。
+
+## 2. 目录结构
+
+```
+KnowMCP/
+├── pyproject.toml
+├── requirements.txt / requirements-full.txt / requirements-dev.txt
+├── .env.example
+├── start.cmd / start.ps1        # Windows 一键启动
+├── start-cpu.sh                 # Linux / macOS 一键启动
+├── opencode.json                # 项目级 opencode MCP 配置（开箱即用）
+├── .mcp/servers.json            # 通用 MCP 配置样例（非标准位置，仅供参考）
+├── test_cpu.py                  # MCP 冒烟
+├── docs/
+│   ├── requirements.md
+│   ├── design.md
+│   ├── clients.md               # 各客户端接入 + 配置速查
+│   └── agent-prompt.md          # 给 agent 的系统提示词
+├── scripts/                     # mcp_call / smoke_client / index_pdf / force_index ...
+├── src/knowmcp/
+│   ├── __init__.py
+│   ├── __main__.py              # python -m knowmcp
+│   ├── app.py                   # App 装配（provider/store/state/pipeline/reranker/watcher）
+│   ├── config.py                # pydantic-settings 配置
+│   ├── logging.py               # 结构化日志（text/json）
+│   ├── models.py                # Chunk / SearchResult / SearchFilter / IndexStats / HealthStatus
+│   ├── quality.py               # 抽取质量自检（乱码启发式）
+│   ├── filters.py               # 过滤表达式解析 + 合并
+│   ├── text.py                  # 轻量中英文分词
+│   ├── watcher.py               # watchdog 文件监听（防抖 + 删除同步）
+│   ├── server.py                # MCP Server (SSE) + tools
+│   ├── webui.py                 # 本地 Web 控制台（同进程：上传/集合/检索）
+│   ├── embeddings/
+│   │   ├── __init__.py          # build_embedding_provider（注册表）
+│   │   ├── base.py              # EmbeddingProvider 抽象
+│   │   ├── bge.py               # BGE-M3（dense + 单模型 sparse）
+│   │   ├── hashing.py           # 离线/测试用确定性 provider
+│   │   └── cache.py             # 查询向量 LRU 缓存
+│   ├── vectorstore/
+│   │   ├── __init__.py          # build_vector_store
+│   │   ├── base.py              # VectorStore 抽象 + SearchMode
+│   │   └── qdrant_store.py      # Qdrant 实现（dense + sparse + RRF）
+│   ├── parsers/
+│   │   ├── __init__.py          # ParserRegistry + 二进制扩展名表
+│   │   ├── base.py              # Parser 抽象 + TextBlock + read_text
+│   │   ├── markdown.py / text.py / code.py / document.py / html.py / image.py
+│   │   ├── spreadsheet.py        # Excel（.xlsx/.xls，表头随块重复）
+│   │   └── office_legacy.py      # .doc/.ppt（LibreOffice 转换）
+│   ├── ocr/                     # 本地 OCR（RapidOCR）
+│   │   ├── __init__.py          # build_ocr（按配置装配，不可用则 None）
+│   │   ├── base.py              # OcrEngine 抽象
+│   │   ├── rapidocr.py          # RapidOCR 实现（懒加载）
+│   │   └── cache.py             # CachingOcrEngine（LRU + SQLite 持久化）
+│   ├── chunking/
+│   │   └── splitter.py
+│   ├── indexing/
+│   │   ├── state.py             # SQLite manifest（增量判断）
+│   │   └── pipeline.py          # 索引管线
+│   ├── rerank/
+│   │   ├── base.py / lexical.py / cross_encoder.py
+│   └── services/
+│       ├── retrieval.py         # 检索服务
+│       └── web.py               # 网页抓取
+└── tests/
+    ├── conftest.py
+    ├── test_chunking.py / test_parsers.py / test_embeddings.py
+    ├── test_pipeline.py / test_quality.py / test_webui.py
+```
+
+## 3. 数据模型（`models.py`）
+
+```python
+class ContentType(str, Enum):
+    MARKDOWN = "markdown"
+    TEXT = "text"
+    CODE = "code"
+    DOCUMENT = "document"
+    WEB = "web"
+
+@dataclass(slots=True)
+class SourceFile:
+    path: str            # 规范化绝对路径
+    relative_path: str
+    content_type: ContentType
+    file_hash: str       # sha256(content)
+    mtime: float
+    size: int
+
+@dataclass(slots=True)
+class Chunk:
+    id: str              # uuid5(namespace, f"{collection}:{source}:{hash}:{index}")
+    text: str
+    collection: str
+    source_path: str
+    relative_path: str
+    content_type: ContentType
+    chunk_index: int
+    file_hash: str
+    metadata: dict       # heading / breadcrumb / symbol / start_line / end_line / lang ...
+```
+
+`SearchResult`：`chunk`（含 payload）+ `score` + `matched_by`（dense/sparse/hybrid）。
+
+## 4. 核心接口
+
+### 4.1 EmbeddingProvider（`embeddings/base.py`）
+
+```python
+class EmbeddingProvider(ABC):
+    @property
+    def model_name(self) -> str: ...
+    @property
+    def dimension(self) -> int: ...
+    @property
+    def supports_sparse(self) -> bool: ...
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]: ...
+    def embed_query(self, text: str) -> list[float]: ...
+    def embed_sparse(self, texts: Sequence[str]) -> list[SparseVector] | None: ...
+    # 索引时一次拿到 dense (+ sparse)，可单次前向完成的 provider 覆写以避免跑两遍
+    def embed_documents_full(
+        self, texts: Sequence[str]
+    ) -> tuple[list[list[float]], list[SparseVector] | None]: ...
+    def health(self) -> dict: ...
+```
+
+- `BgeM3EmbeddingProvider`：默认实现，本地优先（`LOCAL_FILES_ONLY=true` 时不联网）。
+  - `SPARSE=true`：用 `FlagEmbedding` 的 `BGEM3FlagModel`，从本地快照目录加载，
+    **单个模型实例一次前向同时产出 dense + sparse**（无额外内存/无需 ONNX）。
+  - `SPARSE=false`：dense 走 `sentence-transformers`。
+  - 缓存缺失或 FlagEmbedding 不可用时 `supports_sparse=False`，检索自动退化为纯 dense。
+- `HashingEmbeddingProvider`：确定性哈希向量 + BM25 风格稀疏权重，
+  无需模型下载，用于单测与离线冒烟（`KNOWMCP_EMBEDDING__PROVIDER=hashing`）。
+- 切换 Qwen 系列：实现一个新的 `EmbeddingProvider` 子类并注册到工厂，
+  或直接改 `KNOWMCP_EMBEDDING__MODEL_NAME`（当实现兼容 sentence-transformers 接口时）。
+
+### 4.2 VectorStore（`vectorstore/base.py`）
+
+```python
+class VectorStore(ABC):
+    def ensure_collection(self, name, *, dense_dim, sparse=False, recreate=False) -> None: ...
+    def list_collections(self) -> list[str]: ...
+    def delete_collection(self, name) -> None: ...
+    def upsert(self, chunks, dense_vectors, sparse_vectors=None) -> int: ...
+    def delete_by_source(self, collection, source_path) -> None: ...
+    def count(self, collection) -> int: ...
+    def search(self, collection, *, query_dense, query_sparse, limit, mode,
+               search_filter: SearchFilter | None = None) -> list[SearchResult]: ...
+```
+
+`QdrantVectorStore` 要点：
+
+- 命名向量：`dense`（Cosine）+ 可选 `sparse`（Dot）。
+- 混合检索用 Qdrant **Query API**：`prefetch=[dense, sparse]`，`Fusion.RRF`。
+- 过滤：服务端下推 `content_type`/`source_path`/`metadata.*`；路径前缀/glob 在客户端后置过滤。
+- 检索降级：**hybrid 或 sparse 查询失败时自动回退 dense**（例如集合未启用稀疏向量），不报错。
+- `upsert` 使用 `wait=True` 保证一致性。
+
+### 4.3 Parser（`parsers/base.py`）
+
+```python
+class Parser(ABC):
+    content_type: ContentType
+    extensions: frozenset[str]
+
+    def can_parse(self, path: Path) -> bool: ...
+    def parse(self, path: Path) -> list[TextBlock]: ...
+
+@dataclass(slots=True)
+class TextBlock:
+    text: str
+    metadata: dict          # heading/breadcrumb/symbol/start_line/end_line/lang
+```
+
+- `MarkdownParser`：解析 ATX 标题构建 `breadcrumb`，按标题切块并保留层级。
+- `TextParser`：纯文本按空行段落聚合。
+- `CodeParser`：tree-sitter 加载 `tree_sitter_python/go/cpp`，输出三类块——
+  `file_context`（imports/includes，提供文件级语境）、`class`（类/类型声明头部）、
+  `function`（函数/方法体，带 `# file | lang | symbol` 上下文头，Go 方法用接收者类型
+  作为 enclosing）。语法包缺失时退化为整文件单块，交由分块器处理。
+- `DocumentParser`：PDF（`pymupdf`，按页；文本为空/少于 `OCR__MIN_TEXT_CHARS` 且有 OCR 时，
+  对该页渲染图做 OCR）、Word `.docx`（`python-docx`，段落 + 表格，Heading 作为 heading）、
+  PowerPoint `.pptx`（`python-pptx`，每张幻灯片一块，含文本/表格/备注）；后端缺失时抛清晰错误，
+  由索引管线记录而不中断整体任务。开启 `OCR__EMBEDDED_IMAGES` 时，docx/pptx/pdf 内**嵌入的
+  图片**（图表/截图）也会 OCR 成独立块；小于 `OCR__MIN_IMAGE_PIXELS` 的图（图标/项目符号）跳过，
+  扫描页（整页已 OCR）不再重复 OCR 其页面图。
+- `SpreadsheetParser`：Excel（`.xlsx/.xlsm` 用 openpyxl、`.xls` 用 xlrd），内容类型 `spreadsheet`；
+  **按行分块且每块重复表头**（`SPREADSHEET_ROWS_PER_BLOCK`），保留列上下文，元数据 `kind=sheet/sheet/start_row/end_row`。
+- `LegacyOfficeParser`：旧版 `.doc/.ppt` 无法被 python 库直接读取 → 调用 **LibreOffice** `soffice --headless --convert-to`
+  转成 `.docx/.pptx` 后委托 `DocumentParser`；未安装时抛清晰错误（管线记录并跳过）。`OFFICE__SOFFICE_PATH` 可指定路径。
+- `ImageParser`：图片（`.png/.jpg/.jpeg/.bmp/.tif/.tiff/.webp`）经**本地 OCR** 转文本，
+  内容类型 `image`；OCR 关闭或不可用时返回空（跳过）；超过 `MAX_IMAGE_PIXELS` 的图跳过。
+- `HtmlParser`：`beautifulsoup4` 清洗（剥离 script/style/nav 等）后，**优先 `markdownify` 转 Markdown**
+  再交给 `MarkdownParser`（保留表格/列表/代码/链接与标题层级）——`PARSERS__HTML_TO_MARKDOWN`；
+  未装 markdownify/关闭时回退 DOM 纯文本抽取，无 bs4 时正则降级；同时用于 `add_url`。
+- 注册表按扩展名路由；未知扩展名走 `TextParser`。
+
+### 4.4 ChunkSplitter（`chunking/splitter.py`）
+
+在 `TextBlock` 内部按字符长度切分，带重叠（默认 `chunk_size=1200`、`overlap=200`），
+优先在段落/空行边界断开，避免破坏语义。`kind=function` 的代码块配额翻倍（2×chunk_size），
+超过才继续切分。
+
+### 4.5 OCR（`ocr/`）
+
+- `OcrEngine` 抽象：`image_to_text(bytes) -> str`；`build_ocr()` 按 `OCR__*` 装配，
+  未安装/禁用时返回 `None`（调用方跳过，不影响其它类型）。
+- `RapidOcrEngine`：`rapidocr-onnxruntime`（ONNX + pip 自带 PP-OCR 模型），纯 CPU、离线，首次懒加载。
+- `CachingOcrEngine`：按图片 `sha256` 做内存 LRU + `data/ocr_cache.db`（SQLite）持久化缓存，
+  重复图片只识别一次；`App.close()` 时关闭连接。
+- 使用点：`ImageParser`（独立图片）、`DocumentParser`（无文本 PDF 页 + 嵌入图片）。
+
+## 5. 索引管线（`indexing/pipeline.py`）
+
+```
+index_path(collection, path, globs, content_types, force, base):
+  1. ensure_collection(collection)
+  2. discover files (rglob + include/exclude globs + extension 白名单)
+  3. prepare: hash = sha256(content); 跳过未变更/超限/类型不符的文件
+  4. 阶段一（并发）：线程池 parse + split 每个变更文件 -> _FileWork(chunks)
+  5. 阶段二（串行）：收集全部 chunk，按 BATCH_SIZE 批量 embedding
+       delete_by_source（全部来源）-> upsert（批量）-> state.record
+  6. 仅当扫描的是目录时：清理 base 下已删除文件对应的向量（单文件索引不 prune）
+  7. 返回 IndexStats(files_scanned, files_indexed, files_skipped, files_removed,
+                     chunks_written, elapsed, low_quality_files)
+```
+
+**单文件 vs 目录**：`index_path` 可作用在单个文件或整个目录。
+
+- **目录**：会做 prune（删除已从目录中移除的文件的向量，保持与目录一致）。
+- **单文件**：**不 prune**，只替换该文件自身的向量——保证「逐个上传多个文件互不影响」，
+  也避免文件监听重索引单个文件时误删同目录其它文件。
+- 二进制文件（按扩展名）在两种模式下都会跳过；大小超过 `MAX_FILE_BYTES` 的先用 `stat` 判掉再读取。
+
+**抽取质量自检**：解析后对整份文件的文本调用 `quality.assess_text()`，统计替换符
+（`U+FFFD`）与异常脚本字符（IPA / 印度系 / 藏文 / 阿拉伯等）占比，命中阈值即计入
+`IndexStats.low_quality_files` 并告警——用于识别字体缺 ToUnicode 的 PDF（真·抽取损坏），
+仅提示不丢弃数据；可保持 `KNOWMCP_OCR__ENABLED=true` 对这类 PDF（无文本页）走 OCR 回退。
+
+**大文件流式（防 OOM）**：`.xlsx/.xls` **逐行流式**读取（不再用 `list(iter_rows(...))` 整表物化），
+每 `SPREADSHEET_ROWS_PER_BLOCK` 行成一块（表头重复），产出块数达到 `MAX_CHUNKS_PER_FILE` 即停止；
+`.csv/.tsv/.txt` 等按行流式读取（`parsers/base.py:iter_text_lines`，编码探测顺序与 `read_text` 一致）。
+
+**并发策略**：解析/分块是纯 CPU 且线程安全，用 `ThreadPoolExecutor`
+（`KNOWMCP_INDEXING__MAX_WORKERS`，默认 4）并行；`CodeParser` 的 tree-sitter
+`Parser` 为线程局部实例，避免共享状态。embedding 阶段串行执行，以保证本地模型
+与批处理的安全与效率。`base` 用于确定 `relative_path`（监听场景下传入监视根目录）。
+
+**解析隔离（P0 健壮性）**：`KNOWMCP_INDEXING__PARSE_IN_SUBPROCESS=true`（分发的 `.env` 默认开）
+时，解析改在**子进程池**（`indexing/parser_pool.py`，`multiprocessing` spawn）里执行：
+
+- 每个文件有超时预算 `PARSE_TIMEOUT + PARSE_TIMEOUT_PER_MB × 文件大小(MB)`；超时即
+  `terminate` 并回收池，该文件记入 `IndexStats.errors`，其余文件继续。
+- 原生库（pymupdf / openpyxl / onnxruntime / lxml）崩溃只终止该 worker，不影响主进程；
+  池随即重建继续。
+- 子进程按 `PARSE_MAX_TASKS_PER_CHILD` 定期回收，把内存归还 OS；OCR 模型每 worker 只加载一次。
+- 分块/质检仍在主进程（`_assemble_work`），embedding 仍在主进程串行执行。
+- 关闭该开关（默认 `false`，测试/库用法）或注入自定义 `ParserRegistry` 时，回退到进程内线程池。
+
+**宿主友好（P1）**：`KNOWMCP_INDEXING__LOW_PRIORITY=true` 时，整次 `index_path` 期间把本进程
+CPU 优先级降到低档（Windows `BELOW_NORMAL_PRIORITY_CLASS`；POSIX `nice=10`），结束后尽力恢复
+（引用计数，多个库并发索引时最后一个结束才恢复）。系统空闲时优先级无影响、照样吃满核，前台
+一要算力就让出来。不依赖 `psutil`（`indexing/cpu_priority.py`）。解析子进程同样降级。
+
+**文件监听（`watcher.py`）**：
+
+- 基于 `watchdog` 监视 `KNOWMCP_WATCH__TARGETS` 配置的目录（path → collection）。
+- 事件去抖（`DEBOUNCE_SECONDS`）并合并，随后：存在文件走增量 `index_path`，
+  删除文件走 `delete_document`。
+- 事件路径先 `resolve()` 规范化，保证删除时能匹配 manifest 中记录的 `source_path`
+  （否则会残留向量）。
+- 未安装 watchdog 或目标不存在时记录日志并自动禁用，不影响服务启动。
+- 在 MCP Server 启动时挂载，关闭时停止。
+
+## 6. 增量状态（`indexing/state.py`）
+
+SQLite `manifest` 表：
+
+| 列 | 说明 |
+|---|---|
+| collection | 知识库 |
+| source_path | 文件绝对路径 |
+| file_hash | 内容 sha256 |
+| chunk_count | 写入块数 |
+| content_type | 类型 |
+| indexed_at | 时间戳 |
+| mtime / size | 辅助判断 |
+
+DB 默认位于 `KNOWMCP_DATA_DIR/manifest.db`。`unchanged()` 仅比较 `file_hash`。
+
+## 7. 检索服务（`services/retrieval.py`）
+
+```python
+search(collection, query, *, limit, mode, content_types, path_prefix,
+       search_filter, filter_expr, rerank) -> list[SearchResult]
+search_many(collections, query, *, ...) -> list[SearchResult]
+```
+
+- `mode=dense`：仅 dense。
+- `mode=sparse`：仅 sparse（若 provider 不支持则退化为 dense）。
+- `mode=hybrid`：dense + sparse + RRF（默认）。
+- 查询向量由 provider 计算，与索引侧同一 provider，保证向量空间一致。
+
+**结果预算（`RETRIEVAL__*`）**：返回前统一收敛，避免撑爆 agent 上下文：
+
+- `MAX_LIMIT`（默认 20）：对客户端 `limit` 取 `min(limit, MAX_LIMIT)`（0=不限）。
+- `MAX_RESPONSE_CHARS`（默认 12000）：按排名累加 `text` 长度，超出预算的**结果直接丢弃**；
+  跨界的那条**截断**并置 `SearchResult.truncated=true`。MCP/REST 响应顶层另带 `truncated` 汇总字段。
+- 另有 `MIN_SCORE`（低于该分不返回）与 `MAX_PER_SOURCE`（每来源片段上限）。
+
+**过滤（`filters.py`）**：`SearchFilter` 为结构化过滤模型，可由
+`filter_expr` 字符串解析而来，也可与显式参数合并：
+
+```
+type=code AND lang=python
+type=markdown,code AND path^=docs/
+source!=build.log AND path~src/**/*.py
+```
+
+- 服务端下推（Qdrant `must`/`must_not`）：`content_type`、`sources`、`metadata.*`。
+- 客户端后置：`path_prefix`(`^=`)、`path_glob`(`~`)、`exclude_path_glob`(`!=`)。
+- 字段别名：`type`→content_type，`lang/kind/heading/symbol/title/meta.<k>`→`metadata.<k>`。
+
+**重排（`rerank/`）**：`Reranker` 抽象。
+
+- `LexicalReranker`（默认，无依赖）：`alpha * 归一化检索分 + (1-alpha) * 查询词覆盖率`。
+- `CrossEncoderReranker`：sentence-transformers 交叉编码器（如 `BAAI/bge-reranker-v2-m3`），惰性加载。
+- 检索时先取 `limit * candidate_multiplier` 个候选，再重排取 `limit`；分数写入 `rerank_score`。
+
+**跨库检索**：`search_many` 对各 collection 分别检索后合并、统一重排，结果保留 `collection` 字段。
+
+## 8. MCP Server（`server.py`）
+
+基于官方 `mcp` SDK 的 `FastMCP`，SSE 传输。
+
+| Tool | 参数 | 说明 |
+|---|---|---|
+| `search` | collection, query, limit=5, mode=hybrid, content_types, path_prefix, filter, rerank | 返回片段+分数+元数据+重排分 |
+| `search_across` | collections, query, limit=5, mode, content_types, path_prefix, filter, rerank | 跨库检索并合并 |
+| `index_path` | collection, path, include, exclude, content_types, force | 异步：返回 `task_id`（`SERVER__MCP_INDEX_ASYNC=false` 时同步返回统计） |
+| `task_status` | task_id | 查询异步索引任务状态/结果 |
+| `add_text` | collection, text, source, metadata | 直接写入一段文本 |
+| `add_url` | collection, url, metadata | 抓取网页并索引正文 |
+| `list_collections` | — | 列出集合及点数，返回 `{count, collections[]}` |
+| `create_collection` | name, recreate | 建集合 |
+| `delete_collection` | name | 删集合 |
+| `delete_document` | collection, source | 按来源删除 |
+| `collection_stats` | collection | 文件数/chunk 数 |
+| `health` | — | 各组件健康状态 |
+
+启动：`python -m knowmcp.server`；`KNOWMCP_SERVER__HOST/PORT` 控制监听地址（默认仅本机 `127.0.0.1:8001`；需局域网访问再设 `0.0.0.0`，
+服务无认证，请自行评估风险）。
+**同一端口同时提供** HTTP+SSE（`/sse` + `/messages/`）、Streamable HTTP（`/mcp`），以及可选的
+纯 HTTP REST（`/api/*`）。`build_mcp_app(rest_app)` 把 `sse_app()` 与 `streamable_http_app()`
+（后者带 session-manager lifespan）路由合并，并把 `rest_app` 以 `Mount("/")` 挂在最末以便同端口兜底。
+命令行客户端：`scripts/mcp_call.py`（`--transport sse|http`）。接入配置速查见 `docs/clients.md`，
+给 agent 的系统提示词见 `docs/agent-prompt.md`；本仓库内置项目级 `opencode.json`
+（`mcp.knowmcp` → `http://localhost:8001/mcp`），opencode 重启即可用。
+
+**安全（本地无认证服务）**：
+- 默认仅监听 `127.0.0.1`；所有 HTTP 请求经 `_HostGuard`（**纯 ASGI 中间件**，不缓冲、兼容 SSE）
+  校验 `Host` 及存在的 `Origin` 是否在 `SERVER__ALLOWED_HOSTS` 内，否则 403——缓解 DNS-rebinding / CSRF。
+- `index_path` 可用 `INDEXING__ALLOWED_ROOTS` 限制可索引根目录；REST `/api/index` 未配置白名单时
+  **默认仅允许 `data/` 目录**，避免通过 HTTP 索引任意本地文件后检索。
+- 索引写入按 collection 加锁串行化（MCP 工具 / Web 任务 / 文件监听并发时的数据一致性）。
+
+> 说明：MCP 工具若返回顶层 `list`，会被拆成多个 content block（客户端只取第一个）；
+> 因此所有工具统一返回**对象**（如 `list_collections` 用 `{count, collections}`）。
+
+### 8.1 Web 控制台（`webui.py`，同进程）
+
+服务启动时在同一进程内以守护线程再起一个 uvicorn（Starlette），监听 `KNOWMCP_UI__HOST:PORT`
+（默认 `127.0.0.1:8002`）。**必须同进程**：内嵌本地 Qdrant 目录单进程独占，多进程会抢锁。
+
+- 复用进程内单例 `App`（同一 `pipeline`/`retrieval`/`store`，模型只加载一次）。
+- 路由：`/` 单页；`/api/health`、`/api/collections`(GET/POST)、`/api/collections/{name}`(DELETE)、
+  `/api/collections/{name}/stats`、`/api/upload`(POST raw body)、`/api/index`(POST)、
+  `/api/tasks/{id}`、`/api/search`。
+- 上传：**流式落盘**到 `data/corpus/<collection>/<relative>`（分块写入 `.part` 再 `replace`，
+  内存有界；`_safe_relative` 过滤 `..`/盘符/ADS 并校验 resolve 后仍在目标目录内）。
+  `?index=0` 只落盘不建索引；上传完成后由 `/api/reindex` 对**整个集合目录**做一次批量索引
+  （增量 + prune，避免逐文件开销）。
+- 前端上传区：拖拽 / 选择（**支持拖入文件夹**，经 `webkitGetAsEntry` 递归展开）→ 进入待上传列表
+  （可增删、显示大小）→「开始上传」逐个流式上传，全部完成后触发一次目录级索引并显示进度。
+- `add_text`：纯文本块直接走 `_write_blocks`；≥ `ADD_TEXT_ASYNC_CHARS` 的走后台任务返回 `task_id`。
+- `add_url`：抓取网页并解析，默认走后台任务（`MCP_INDEX_ASYNC=false` 时同步）。
+- 长任务：单个 worker 的 `TaskManager` 串行执行，返回 `task_id`，前端轮询进度。
+- 阻塞调用通过 `anyio.to_thread.run_sync` 下放，避免阻塞事件循环。
+- 所有 API 响应带 `Cache-Control: no-store`；前端集合列表每 5s 自动刷新。
+- 默认仅监听 `127.0.0.1`。绑定**非回环地址**时**必须**设 `KNOWMCP_SERVER__TOKEN`，否则
+  `validate_binding()` 直接 `SystemExit` 拒绝启动；此时所有 HTTP 请求需带
+  `Authorization: Bearer <token>`（`http_guards.AuthGuard`，`hmac.compare_digest` 比较）。
+- `HostGuard` 同时加到 MCP 应用与 Web 控制台，按 `KNOWMCP_SERVER__ALLOWED_HOSTS` 校验
+  `Host`/`Origin`（防 DNS-rebinding / CSRF）；`allowed_roots` 为空时启动会告警（可索引任意本地文件）。
+- `KNOWMCP_UI__API_ON_MCP=true`（默认）时，同一份 `create_web_app()` 应用也会被
+  `Mount("/")` 到 MCP 端口（8001），于是 `/api/*` 与 MCP 同地址、共享同一个 `TaskManager`；
+  `KNOWMCP_UI__ENABLED` 只控制 8002 上的独立控制台页。
+
+## 9. 配置（`config.py`）
+
+`pydantic-settings`，前缀 `KNOWMCP_`，嵌套用 `__`，例如：
+
+```
+KNOWMCP_SERVER__HOST=127.0.0.1              # 仅本机；局域网改 0.0.0.0 并必须设 TOKEN
+KNOWMCP_SERVER__PORT=8001
+KNOWMCP_SERVER__TOKEN=                     # Bearer 鉴权；空=仅限本机（绑定非回环地址时必需）
+KNOWMCP_SERVER__ALLOWED_HOSTS=["localhost","127.0.0.1","::1"]   # Host/Origin 白名单（防 rebinding/CSRF）
+KNOWMCP_SERVER__ADD_TEXT_ASYNC_CHARS=50000   # add_text 超此字数转后台；add_url 始终后台
+KNOWMCP_UI__ENABLED=true                   # 本地 Web 控制台（同进程）
+KNOWMCP_UI__HOST=127.0.0.1
+KNOWMCP_UI__PORT=8002
+KNOWMCP_UI__API_ON_MCP=true                # REST /api/* 也挂到 MCP 端口
+KNOWMCP_QDRANT__PATH=qdrant_data          # 内嵌本地文件（优先级最高）
+KNOWMCP_QDRANT__LOCATION=                 # 或 :memory:
+KNOWMCP_QDRANT__URL=                      # 或远程 Qdrant 地址
+KNOWMCP_EMBEDDING__PROVIDER=bge-m3        # bge-m3 | hashing
+KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-m3
+KNOWMCP_EMBEDDING__DEVICE=cpu
+KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true    # 仅用本地模型缓存，禁止联网下载
+KNOWMCP_EMBEDDING__PRELOAD=true             # 启动后台线程预热模型（不阻塞启动）
+KNOWMCP_EMBEDDING__NORMALIZE_TEXT=true      # 去 Emoji/折叠空白后再 embedding
+KNOWMCP_EMBEDDING__SPARSE=true
+KNOWMCP_INDEXING__CHUNK_SIZE=1000
+KNOWMCP_INDEXING__CHUNK_OVERLAP=166
+KNOWMCP_INDEXING__BATCH_SIZE=32
+KNOWMCP_INDEXING__MAX_WORKERS=4
+KNOWMCP_INDEXING__MAX_FILE_BYTES=2000000     # 单文件上限（.env.example 建议 100MB）
+KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE=20000  # 单文件分块上限（0=不限；超出截断+告警）
+KNOWMCP_INDEXING__PARSE_IN_SUBPROCESS=true    # 子进程解析：超时可杀、崩溃不带走服务
+KNOWMCP_INDEXING__PARSE_TIMEOUT=120           # 每文件超时 = 此值 + PER_MB × 大小(MB)
+KNOWMCP_INDEXING__PARSE_TIMEOUT_PER_MB=10
+KNOWMCP_INDEXING__PARSE_MAX_TASKS_PER_CHILD=50
+KNOWMCP_INDEXING__LOW_PRIORITY=true          # 索引期间降本进程 CPU 优先级（宿主不卡）
+KNOWMCP_INDEXING__DEDUP_BY_CONTENT=true      # 同库相同内容只入库一份
+KNOWMCP_INDEXING__ALLOWED_ROOTS=[]           # 限制可索引根目录（空=不限制）
+KNOWMCP_INDEXING__SPREADSHEET_ROWS_PER_BLOCK=40
+KNOWMCP_OFFICE__ENABLED=true                 # 旧版 .doc/.ppt 经 LibreOffice 转换
+KNOWMCP_OFFICE__SOFFICE_PATH=                # soffice(.exe)；留空自动探测
+KNOWMCP_OCR__ENABLED=true                    # 本地 OCR（图片 / 扫描 PDF 页）
+KNOWMCP_OCR__PROVIDER=rapidocr               # rapidocr | none
+KNOWMCP_OCR__MIN_TEXT_CHARS=20               # PDF 页文本低于此值触发 OCR
+KNOWMCP_OCR__PDF_DPI=150
+KNOWMCP_OCR__EMBEDDED_IMAGES=true            # OCR docx/pptx/pdf 里的嵌入图片
+KNOWMCP_OCR__EMBEDDED_IMAGES_MIN_PAGE_CHARS=100  # 页文本层≥该值则跳过嵌入图 OCR（0=总是 OCR）
+KNOWMCP_OCR__MIN_IMAGE_PIXELS=40000          # 小于此像素的嵌入图跳过
+KNOWMCP_OCR__CACHE_ENABLED=true              # 按图片 hash 缓存 OCR 结果
+KNOWMCP_WATCH__ENABLED=false
+KNOWMCP_WATCH__TARGETS=[]                   # [{"path":"D:/corpus","collection":"default"}]
+KNOWMCP_PARSERS__HTML_TO_MARKDOWN=true       # HTML→Markdown（无 markdownify 自动回退）
+KNOWMCP_RETRIEVAL__MIN_SCORE=0              # 低于该相似度不返回（dense/sparse）
+KNOWMCP_RETRIEVAL__MAX_PER_SOURCE=0         # 每来源最多片数（0=不限）
+KNOWMCP_RETRIEVAL__MAX_LIMIT=20             # 单次返回条数硬上限（0=不限）
+KNOWMCP_RETRIEVAL__MAX_RESPONSE_CHARS=12000 # 单次响应文本字符预算（0=不限）
+KNOWMCP_RERANK__ENABLED=true
+KNOWMCP_RERANK__PROVIDER=lexical          # none | lexical | cross-encoder
+KNOWMCP_RERANK__CANDIDATE_MULTIPLIER=4
+KNOWMCP_WEB__TIMEOUT=20
+KNOWMCP_WEB__MAX_BYTES=5000000
+KNOWMCP_DATA_DIR=./data
+```
+
+## 10. 部署（纯 CPU 本地）
+
+不涉及容器：在本地 Python 3.11+ 环境直接运行。
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -e ".[all]"
+cp .env.example .env               # 设置 KNOWMCP_EMBEDDING__DEVICE=cpu
+python -m knowmcp.server           # 监听 http://localhost:8001/sse
+```
+
+向量库默认使用内嵌本地文件（`KNOWMCP_QDRANT__PATH=qdrant_data`，持久化），
+也可切内存模式（`:memory:`）或远程 Qdrant（`KNOWMCP_QDRANT__URL`）。
+`KNOWMCP_DATA_DIR` 存放索引清单 SQLite。
+
+## 11. 测试
+
+- 单元：chunking / parsers / embeddings(hashing) / state / quality（乱码启发式）。
+- 集成：用 `HashingEmbeddingProvider` + Qdrant `:memory:` 跑通「索引 → 检索」，
+  含单文件不 prune、二进制跳过、过滤表达式、跨库检索。
+- Web：`starlette.testclient` 覆盖上传 / 集合 / 检索 / 路径穿越防护（`test_webui.py`）。
+- 命令：`python -m pytest -q`（无需 GPU/网络）、`python -m ruff check src tests scripts`。
+- 冒烟：`python -m knowmcp.server` + `curl` SSE 端点。
+
+## 12. 范围与后续
+
+**M1 交付**：核心模块，Markdown/Text 完整、Code 为 tree-sitter 骨架（可用，
+语法包缺失自动降级）、混合检索、增量索引、集合管理、测试。
+
+**M2 交付（已完成）**：
+
+- `CodeParser` 完善：`file_context` / `class` 头部 / `function` 分离，Python/Go/C++
+  精准定义捕获，Go 方法与接收者类型关联。
+- 新增 `DocumentParser`（PDF via pymupdf、Word via python-docx）与可选 OCR 钩子。
+- 新增 `HtmlParser`（bs4 + 正则降级）与 `add_url` 工具（httpx 抓取 + 正文抽取）。
+- 依赖分层 extra：`code` / `docs`，缺失即降级，不影响主流程。
+
+**M3 交付（已完成）**：
+
+- 过滤表达式：`SearchFilter` + `filters.py` 解析器（`type/source/path/lang/kind/meta.*`，
+  支持 `=`、`!=`、`~`、`^=`，AND 组合，逗号表示 any-of）。
+- 重排：`Reranker` 抽象 + `LexicalReranker`（默认，无依赖）与 `CrossEncoderReranker`（可选）。
+- 跨库检索：`RetrievalService.search_many` 与 MCP 工具 `search_across`。
+
+**M4 交付（已完成）**：
+
+- 并发索引：两阶段管线（解析/分块并行 + embedding 串行批量），
+  `KNOWMCP_INDEXING__MAX_WORKERS`；`CodeParser` 线程局部 parser 保证安全。
+- 文件监听：`watcher.py`（watchdog + 防抖 + 删除同步），启动时挂载；
+  `index_path` 新增 `base` 以保证监听场景下 `relative_path` 一致。
+
+**M5 交付（已完成）**：
+
+- 结构化日志：`KNOWMCP_SERVER__LOG_FORMAT=text|json`（`logging.py`）。
+- Qdrant payload 索引（`content_type` / `source_path` / `metadata.*`），加速过滤；
+  本地嵌入式模式自动跳过并记录。
+- 查询向量 LRU 缓存（`CachedEmbeddingProvider`，`EMBEDDING__CACHE_SIZE`）。
+- 可观测：`search`/`search_across` 返回 `elapsed_ms`；`health` 含 `version`。
+- 优雅关闭：`App.close()` 停止监听、关闭 manifest 与向量库连接。
+- 客户端接入文档：`docs/clients.md`（Cursor / opencode / Claude Desktop / 通用）。
+
+**M6 交付（已完成）**：
+
+- 本地 Web 控制台（`webui.py`，同进程）：拖拽/文件夹上传、集合管理、检索测试、
+  后台任务与进度、`no-store` + 自动刷新、上传路径穿越防护。
+- 本地优先离线加载：`LOCAL_FILES_ONLY`（默认 true）→ 设 `HF_HUB_OFFLINE` 并把
+  `local_files_only` 传给 sentence-transformers，避免无外网时连接重试卡死。
+- BGE-M3 稀疏改用 `FlagEmbedding.BGEM3FlagModel`，**单模型一次前向产出 dense+sparse**，
+  从本地快照目录加载（无需 ONNX）；`embed_documents_full` 让索引阶段一次算完。
+- 抽取质量自检（`quality.py`）：`IndexStats.low_quality_files`，并可保持 `KNOWMCP_OCR__ENABLED=true` 走 OCR 回退。
+- 修复：单文件索引不再 prune 同级（Web 逐个上传 / 监听单文件重索引安全）；
+  `list_collections` 返回对象；sparse 检索失败回退 dense；监听路径规范化。
+- 一键启动：`start.cmd` / `start.ps1`（含“已在运行则不再启动”防呆）/ `start-cpu.sh`。
+
+**M7 交付（已完成）**：
+
+- 本地 OCR 抽象（`ocr/`，`OcrSettings`）：`rapidocr`（ONNX + 自带 PP-OCR 模型，纯 CPU 离线）/
+  `none`；不可用自动降级并告警。
+- `.pptx` 解析（`python-pptx`，逐幻灯片，含表格/备注）；`ContentType.IMAGE` 新增。
+- `ImageParser`：图片 OCR 入库；`DocumentParser`：无文本/低文本 PDF 页自动 OCR 回退。
+- 二进制黑名单调整：移出图片扩展名与 `.pptx`（其余仍跳过）；OCR 结果与页面/图片一并入库并标记 `metadata.ocr`。
+
+**M8 交付（已完成）**：
+
+- docx/pptx/pdf 内**嵌入图片** OCR（`OCR__EMBEDDED_IMAGES`，按 `MIN_IMAGE_PIXELS` 过滤图标噪声，
+  扫描页不重复 OCR）。
+- OCR 结果缓存：`CachingOcrEngine`（内存 LRU + `data/ocr_cache.db` 持久化），按图片 hash 去重；
+  `App.close()` 关闭连接。
+
+**M9 交付（已完成）**：
+
+- Excel：`SpreadsheetParser`（openpyxl/xlrd），`ContentType.SPREADSHEET`，**按行分块 + 每块重复表头**。
+- 旧版 Office：`LegacyOfficeParser` 经 LibreOffice 转换 `.doc/.ppt` → `.docx/.pptx` 后解析；
+  `OFFICE__SOFFICE_PATH` 可配置，未安装时跳过并记录错误。
+- 二进制黑名单移出 `.doc/.xls/.xlsx/.ppt`。

@@ -1,0 +1,41 @@
+[
+  {"query": "引入消息队列会带来哪些缺点", "file": "消息队列.docx", "text": ["可用性", "开发复杂性"]},
+  {"query": "消息被重复消费了怎么处理", "file": "消息队列.docx", "text": ["重复消费", "幂等"]},
+  {"query": "如何保证接口的幂等写", "file": "消息队列.docx", "text": ["幂等写", "幂等性是指"]},
+  {"query": "MQ 里积压了大量消息怎么快速消费掉", "file": "消息队列.docx", "text": ["积压", "临时 queue"]},
+  {"query": "Kafka 在什么配置下可能丢消息", "file": "消息队列.docx", "text": ["acks=all", "unclean"]},
+  {"query": "RocketMQ 为什么不算真正的零拷贝", "file": "消息队列.docx", "text": ["mmap", "零拷贝"]},
+  {"query": "需要延迟队列和事务消息选哪个中间件", "file": "消息队列.docx", "text": ["延迟队列", "RocketMQ"]},
+  {"query": "秒杀场景下怎么削峰", "file": "消息队列.docx", "text": ["削峰"]},
+  {"query": "decouple systems async processing peak shaving with MQ", "file": "消息队列.docx", "text": ["解耦"]},
+
+  {"query": "美团 AI 全栈实习的办公地点在哪", "file": "职位.docx", "text": ["望京"]},
+  {"query": "快手全栈研发实习生是哪个业务部门", "file": "职位.docx", "text": ["生活服务"]},
+  {"query": "实习岗位要求每周实习几天", "file": "职位.docx", "text": ["4 天"]},
+  {"query": "哪个岗位要求了解 LangChain", "file": "职位.docx", "text": ["LangChain"]},
+  {"query": "Agent 评测体系搭建", "file": "职位.docx", "text": ["评测体系"]},
+
+  {"query": "讯飞音色转换支持什么采样率的输入", "file": "技术调研报告.html", "text": ["16 kHz"]},
+  {"query": "哪家公司的合成能力提到了悄悄话", "file": "技术调研报告.html", "text": ["悄悄话"]},
+  {"query": "MA600D 矩阵麦克风扩声增益是多少", "file": "技术调研报告.html", "text": ["18 dB"]},
+  {"query": "思必驰声音复刻对环境噪声有什么要求", "file": "技术调研报告.html", "text": ["50 dB"]},
+  {"query": "自助训练音色模型需要多少小时音频", "file": "技术调研报告.html", "text": ["2–20 小时"]},
+  {"query": "耳语转正常语音效果最好的公开方法", "file": "技术调研报告.html", "text": ["WhisperVC"]},
+  {"query": "中文耳语配对语音数据集", "file": "技术调研报告.html", "text": ["AISHELL6-Whisper"]},
+  {"query": "全国首例 AI 声音侵权案判赔多少", "file": "技术调研报告.html", "text": ["25 万元"]},
+  {"query": "whisper to normal speech zero-shot self-supervised", "file": "技术调研报告.html", "text": ["WESPER"]},
+
+  {"query": "中国猪育种为什么长期依赖引种", "file": "20050Z1141.pdf", "text": ["引种", "再引种"]},
+  {"query": "加拿大种猪遗传评估由哪个机构负责", "file": "20050Z1141.pdf", "text": ["CCSI"]},
+  {"query": "丹麦猪育种计划联合了多少家种猪场", "file": "20050Z1141.pdf", "text": ["42"]},
+  {"query": "公猪性能指数 SPI 怎么计算", "file": "20050Z1141.pdf", "text": ["SPI", "BLUP"]},
+  {"query": "场间遗传联系", "file": "20050Z1141.pdf"},
+
+  {"query": "2024 年草鱼产量是多少", "file": "jfc.20251015189", "text": ["616"]},
+  {"query": "哪种淡水鱼蛋白编码基因最多", "file": "jfc.20251015189", "text": ["52 610", "52610"]},
+  {"query": "用 CRISPR 培育无肌间刺鱼", "file": "jfc.20251015189", "text": ["肌间刺"]},
+  {"query": "全基因组选择在罗非鱼上的应用", "file": "jfc.20251015189", "text": ["罗非鱼"]},
+  {"query": "四大家鱼基因组大小", "file": "jfc.20251015189", "text": ["Mb"]},
+
+  {"query": "沙哑声音恢复方案的成本优势", "file": "沙哑声音恢复方案.pptx"}
+]

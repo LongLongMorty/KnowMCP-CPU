@@ -1,0 +1,334 @@
+# KnowMCP（CPU 本地版）
+
+本地优先（local-first）的**多源知识库检索服务**，统一以 **MCP Server（SSE）** 对外，
+供多个 agent（Claude Desktop / Cursor / opencode / 自研 agent 等）接入复用。
+
+> 本仓库是 **纯 CPU 本地版本**：**不需要 GPU**，也不需要任何外部服务，
+> 使用本地模型 + 内嵌（或内存）向量库即可跑通全链路。
+>
+> 核心链路：多源内容 → 分类解析 → 分块 → 向量化 → 统一索引 → 混合检索（只返回片段，不生成答案）。
+> 详细设计见 [`docs/design.md`](docs/design.md)，需求分析见 [`docs/requirements.md`](docs/requirements.md)。
+
+## 特性
+
+- **纯 CPU 运行**：默认本地 `BAAI/bge-m3`，通过 `EmbeddingProvider` 抽象可切 Qwen 系列；无模型时可用内置 `hashing` provider 降级。
+- **存储灵活**：内嵌本地文件（持久化）/ 内存（零配置）/ 远程 Qdrant，三种模式随 `.env` 一行切换。
+- **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel(`.xlsx/.xls`，表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
+- **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
+  （RapidOCR，ONNX Runtime + 自带模型，纯 CPU 离线）；结果按图片内容 hash 缓存（`data/ocr_cache.db`），
+  重复索引不重复识别；不可用时自动跳过，不影响其它类型。
+- **混合检索**：稠密语义 + 稀疏关键词，Qdrant RRF 融合。
+- **过滤表达式**：`type=code AND lang=python AND path^=src/`，支持类型/语言/路径/source/元数据。
+- **结果重排**：默认词法重排（无依赖），可切换交叉编码器 `bge-reranker-v2-m3`；支持跨库检索。
+- **增量索引 + 去重**：基于内容 hash，仅重索引变更文件，删除同步清理；**同集合内相同内容的文件只入库一份**（副本/改名），**检索结果也按内容去重**（含跨库）。
+- **抽取质量自检**：索引时统计替换符/异常脚本字符比例，疑似乱码的文件会在 `index_path` 返回的
+  `low_quality_files` 中列出并告警（区分「真·抽取损坏」与「显示乱码」），可对扫描/CNKI 类 PDF 开 OCR。
+- **文件监听**：watchdog 监听目录，变更防抖后自动增量更新（可配置 path→collection）。
+- **多知识库隔离**：一个 collection = 一个知识库。
+- **MCP 双传输 + REST**：同一端口（默认仅本机 `127.0.0.1:8001`）同时提供 HTTP+SSE（`/sse`）、
+  Streamable HTTP（`/mcp`）与纯 HTTP REST（`/api/*`），覆盖原生 MCP 到“只能发 HTTP”的各种 agent。
+- **Web 控制台**：内置本地网页（拖拽上传 → 自动增量索引 → 检索测试 + 集合管理），默认 `http://127.0.0.1:8002`。
+
+## 架构
+
+```
+MCP clients ──SSE──▶ MCP Server ──┬── Indexing Pipeline ──▶ Parsers ──▶ Chunking
+                                  │                              │
+                                  └── Retrieval Service ──▶ EmbeddingProvider (BGE-M3 / Hashing)
+                                                                 │
+                                                        VectorStore (Qdrant: 内嵌 / 内存 / 远程)
+```
+
+## 快速开始（CPU 本地）
+
+### 环境要求
+
+- **Python 3.11+**
+- 建议 16GB+ 内存、多核 CPU、SSD（首次索引较慢）
+- **无需 GPU、无需外部服务**
+
+### 一键启动（快捷脚本）
+
+- **Windows**：双击 `start.cmd`，或在该目录执行 `.\start.ps1`
+  （自动建 venv、装依赖、生成 `.env`、启动服务并打开控制台）。
+- **Linux / macOS**：`bash start-cpu.sh`。
+
+可选参数：`.\start.ps1 -NoBrowser`（不自动开浏览器）、`.\start.ps1 -DryRun`（只检查环境）。
+
+启动后：MCP `http://localhost:8001/sse`，Web 控制台 `http://127.0.0.1:8002`。
+
+### 1. 安装依赖（手动）
+
+```powershell
+# Windows PowerShell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[all]"
+```
+
+```bash
+# Linux / macOS
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[all]"
+```
+
+> 也可只装基础依赖再补全：`pip install -e .` + `pip install -r requirements-full.txt`。
+
+### 2. 配置 `.env`
+
+```bash
+cp .env.example .env
+```
+
+CPU 版本的关键配置（完整项见 [`.env.example`](.env.example)）：
+
+```env
+# 本地 CPU 模型
+KNOWMCP_EMBEDDING__PROVIDER=bge-m3
+KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-m3
+KNOWMCP_EMBEDDING__DEVICE=cpu
+
+# 服务地址（安全默认仅本机；局域网访问再改为 0.0.0.0，服务无认证，慎用）
+KNOWMCP_SERVER__HOST=127.0.0.1
+KNOWMCP_SERVER__PORT=8001
+
+# 存储：内嵌本地文件（持久化，默认）
+KNOWMCP_QDRANT__PATH=qdrant_data
+KNOWMCP_QDRANT__LOCATION=
+```
+
+存储的三种选择见下文「[存储](#存储)」。
+
+### 3. 启动服务
+
+```bash
+python -m knowmcp.server
+```
+
+服务监听 `http://localhost:8001/sse`（端口由 `KNOWMCP_SERVER__PORT` 决定）。
+
+> **离线 / 本地优先**：默认 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true`，模型只从本地缓存加载、
+> 不访问网络（保证无外网时不卡在连接重试）。请确保 `BAAI/bge-m3` 已缓存；若需首次联网下载模型，
+> 设 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=false`。
+
+### 4. 冒烟测试
+
+```bash
+python scripts/smoke_client.py http://127.0.0.1:8001/sse
+```
+
+脚本会依次调用 `list_tools` / `health` / `add_text` / `search` / `search_across` / `collection_stats`。
+
+### 5. 索引与检索
+
+推荐通过 MCP 工具完成：
+
+```
+index_path(collection="myproject", path="D:/code/myproject")
+search(collection="myproject", query="混合检索是如何实现的", mode="hybrid")
+```
+
+查看集合统计：
+
+```bash
+python test_cpu.py
+```
+
+## MCP 工具
+
+| Tool | 说明 |
+|---|---|
+| `search` | 检索片段，返回 `{count, results[]}`（含来源、分数、命中方式、重排分）；支持 `filter` 表达式与 `rerank` |
+| `search_across` | 跨多个集合检索并合并结果 |
+| `index_path` | 索引入口文件/目录，增量、可 `force`；**异步返回 `task_id`**（`MCP_INDEX_ASYNC=false` 时同步返回统计） |
+| `task_status` | 查询异步索引任务的状态与结果（IndexStats） |
+| `add_text` | 直接写入一段文本；超过 `ADD_TEXT_ASYNC_CHARS`（默认 50000 字）**转后台返回 `task_id`**，小文本同步返回 |
+| `add_url` | 抓取网页并索引正文；**默认后台执行返回 `task_id`**（`MCP_INDEX_ASYNC=false` 时同步） |
+| `list_collections` | 列出所有集合，返回 `{count, collections[]}` |
+| `collection_stats` | 单个集合的文件 / 分块 / 向量统计 |
+| `create_collection` / `delete_collection` | 创建/删除知识库 |
+| `delete_document` | 按来源删除单个文档 |
+| `health` | 组件健康状态 |
+
+## 客户端接入
+
+同一端口支持三种接入：**HTTP+SSE** `http://localhost:8001/sse`、**Streamable HTTP** `http://localhost:8001/mcp`、
+**REST 兜底** `http://localhost:8001/api/*`。各客户端配置速查表与 MCP 配置见 [`docs/clients.md`](docs/clients.md)，
+给 agent 的系统提示词见 [`docs/agent-prompt.md`](docs/agent-prompt.md)；命令行可用
+`python scripts/mcp_call.py --list`（`--transport sse|http`）。
+本仓库已内置项目级 [`opencode.json`](opencode.json)（opencode 重启即用）与 `.mcp/servers.json`（通用样例）。
+
+```json
+{
+  "mcpServers": {
+    "knowmcp": {
+      "url": "http://localhost:8001/sse"
+    }
+  }
+}
+```
+
+典型用法：
+
+1. `index_path(collection="myproject", path="D:/code/myproject")`
+2. `search(collection="myproject", query="...", mode="hybrid")`
+
+## Web 控制台
+
+服务启动时会**在同一进程**内附带一个本地网页控制台（默认 `http://127.0.0.1:8002`），
+无需额外安装，直接浏览器打开即可：
+
+- **上传资料**：拖拽**文件或整个文件夹**（或点按钮选择）→ 进入**待上传列表**（可增删、显示大小）→
+  点「开始上传」→ **流式落盘**到 `data/corpus/<collection>/`（大文件不占内存）→ 上传完成后对整个集合
+  目录做**一次批量索引**（增量、可 prune，避免逐文件开销），下方显示进度/结果。
+  目标集合用**下拉框选择**（或选「＋ 新建集合…」输入新名字）；不存在会自动创建。
+- **集合管理**：创建 / 删除集合，查看文件、分块、向量数量；列表每 5 秒自动刷新。
+- **检索测试**：下拉选集合、输入查询，切换 `hybrid / dense / sparse`，查看命中片段、来源、`matched_by` 与 `rerank_score`。
+
+多个文件可一次拖入，逐个增量索引且**互不影响**（每次只替换该文件自身的向量）。重复上传同一文件因内容 hash
+不变会被自动跳过。接口响应带 `Cache-Control: no-store`，新建集合后无需手动刷新即可见。
+
+> 控制台与 MCP 服务共用同一进程和同一个内嵌 Qdrant（本地文件模式单进程独占），因此
+> **不要**再单独启动多个实例指向同一个 `qdrant_data`。默认仅监听 `127.0.0.1`；如需局域网访问，
+> 改 `KNOWMCP_UI__HOST` 并自行评估风险（无认证）。
+
+## 配置
+
+所有配置通过环境变量（前缀 `KNOWMCP_`，嵌套用 `__`）或 `.env` 设置，详见 [`.env.example`](.env.example)。
+
+常用项：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `KNOWMCP_SERVER__HOST` / `__PORT` | `127.0.0.1` / `8000`（CPU `.env` 用 `8001`） | 监听地址；局域网访问设 `0.0.0.0`（无认证，慎用） |
+| `KNOWMCP_SERVER__ALLOWED_HOSTS` | `["localhost","127.0.0.1","::1"]` | 允许的 Host/Origin（防 DNS-rebinding / CSRF）；绑定 0.0.0.0 时需加入局域网 IP/主机名 |
+| `KNOWMCP_SERVER__TOKEN` | 空 | Bearer 鉴权；空=不鉴权（仅限本机）。绑定非回环地址而无 token 时**拒绝启动** |
+| `KNOWMCP_SERVER__ADD_TEXT_ASYNC_CHARS` | `50000` | `add_text` 超过该字符数转后台（返回 `task_id`）；`add_url` 始终后台 |
+| `KNOWMCP_UI__ENABLED` / `__HOST` / `__PORT` | `true` / `127.0.0.1` / `8002` | Web 控制台开关与监听地址 |
+| `KNOWMCP_UI__API_ON_MCP` | `true` | 是否把 REST API（`/api/*`）也挂到 MCP 端口（8001） |
+| `KNOWMCP_QDRANT__PATH` | 空 | 内嵌本地文件存储目录（持久化） |
+| `KNOWMCP_QDRANT__LOCATION` | 空 | 本地路径或 `:memory:`（远程请用 `URL`） |
+| `KNOWMCP_QDRANT__URL` | `http://localhost:6333` | 远程 Qdrant 地址（未用 PATH/LOCATION 时生效） |
+| `KNOWMCP_EMBEDDING__PROVIDER` | `bge-m3` | `bge-m3` 或 `hashing` |
+| `KNOWMCP_EMBEDDING__MODEL_NAME` | `BAAI/bge-m3` | 切换模型只改此项 |
+| `KNOWMCP_EMBEDDING__DEVICE` | `cpu` | `cpu` / `cuda` |
+| `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY` | `true` | 只用本地模型缓存，禁止联网下载 |
+| `KNOWMCP_EMBEDDING__PRELOAD` | `true` | 启动时在**后台线程**预热模型（不阻塞启动，首个检索不再等模型加载） |
+| `KNOWMCP_EMBEDDING__NORMALIZE_TEXT` | `true` | embedding 前归一化（去 Emoji、折叠空白），文档与查询统一 |
+| `KNOWMCP_EMBEDDING__DISK_CACHE` | `true` | 文档向量磁盘缓存（`data/embedding_cache.db`）；文本未变即复用，文件小改只重嵌变化的块 |
+| `KNOWMCP_EMBEDDING__DISK_CACHE_SIZE` | `0` | 向量缓存条目上限（0=不限） |
+| `KNOWMCP_EMBEDDING__SPARSE` | `true` | 启用稀疏向量（FlagEmbedding 单模型一次产出 dense+sparse） |
+| `KNOWMCP_DATA_DIR` | `./data` | 数据目录（清单 SQLite + 上传落盘的 `corpus/`） |
+| `KNOWMCP_INDEXING__ALLOWED_ROOTS` | `[]` | 限制 `index_path` 可索引的根目录（空=不限制；REST `/api/index` 默认仅允许 data 目录） |
+| `KNOWMCP_INDEXING__SPREADSHEET_ROWS_PER_BLOCK` | `40` |  Excel 每块行数（表头在每块重复，保留列上下文） |
+| `KNOWMCP_OFFICE__ENABLED` / `__SOFFICE_PATH` / `__TIMEOUT` | `true` / 空(自动探测) / `120` | 旧版 `.doc/.ppt` 经 LibreOffice 转换（需本机装 LibreOffice） |
+| `KNOWMCP_INDEXING__CHUNK_SIZE` | `1200` | 分块长度（字符） |
+| `KNOWMCP_INDEXING__CHUNK_OVERLAP` | `200` | 分块重叠（字符） |
+| `KNOWMCP_INDEXING__MAX_WORKERS` | `4` | 并行解析线程数（CPU 内存紧张时调小） |
+| `KNOWMCP_INDEXING__MAX_FILE_BYTES` | `2000000`（`.env.example` 用 `104857600`=100MB） | 单文件大小上限（字节）；越大越慢，见 [`瓶颈.md`](瓶颈.md) |
+| `KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE` | `20000` | 单文件最大分块数（0=不限）；超出截断并告警，兜底超大文档耗时 |
+| `KNOWMCP_INDEXING__PARSE_IN_SUBPROCESS` | `false`（`.env.example`/`.env` 用 `true`） | 每个文件在子进程解析：卡死可超时强杀、原生库崩溃不带走服务（P0 健壮性） |
+| `KNOWMCP_INDEXING__PARSE_TIMEOUT` / `__PARSE_TIMEOUT_PER_MB` | `120` / `10` | 每文件解析超时 = 前者 + 后者 × 文件大小(MB) |
+| `KNOWMCP_INDEXING__PARSE_MAX_TASKS_PER_CHILD` | `50` | 解析子进程每 N 个文件回收一次（归还内存、缩小崩溃影响面） |
+| `KNOWMCP_INDEXING__LOW_PRIORITY` | `false`（`.env.example`/`.env` 用 `true`） | 索引期间降低本进程 CPU 优先级，建库时前台不卡（空闲时仍吃满核） |
+| `KNOWMCP_INDEXING__DEDUP_BY_CONTENT` | `true` | 同集合内内容相同的文件只入库一份（副本/改名；`force` 时忽略） |
+| `KNOWMCP_OCR__ENABLED` | `true` | 图片 / 扫描 PDF 页 OCR（RapidOCR，本地离线） |
+| `KNOWMCP_OCR__PROVIDER` | `rapidocr` | `rapidocr` / `none` |
+| `KNOWMCP_OCR__MIN_TEXT_CHARS` | `20` | PDF 页文本少于该值即触发 OCR |
+| `KNOWMCP_OCR__PDF_DPI` | `150` | 渲染 PDF 页做 OCR 的 DPI |
+| `KNOWMCP_OCR__EMBEDDED_IMAGES` | `true` | 是否 OCR docx/pptx/pdf 里的嵌入图片 |
+| `KNOWMCP_OCR__EMBEDDED_IMAGES_MIN_PAGE_CHARS` | `100` | PDF 页文本层≥该字符数时跳过嵌入图 OCR（文字版页面冗余；0=总是 OCR） |
+| `KNOWMCP_OCR__MIN_IMAGE_PIXELS` | `40000` | 小于该像素的嵌入图（图标/项目符号）跳过 |
+| `KNOWMCP_OCR__CACHE_ENABLED` | `true` | 按图片 hash 缓存 OCR 结果 |
+| `KNOWMCP_WATCH__ENABLED` | `false` | 是否启用文件监听 |
+| `KNOWMCP_WATCH__TARGETS` | `[]` | JSON：`[{"path":"D:/corpus","collection":"default"}]` |
+| `KNOWMCP_RERANK__ENABLED` | `true` | 是否启用重排 |
+| `KNOWMCP_RERANK__PROVIDER` | `lexical` | `none` / `lexical` / `cross-encoder` |
+| `KNOWMCP_RERANK__MODEL_NAME` | `BAAI/bge-reranker-v2-m3` | cross-encoder 模型 |
+| `KNOWMCP_RERANK__CANDIDATE_MULTIPLIER` | `4` | 重排候选倍数 |
+| `KNOWMCP_PARSERS__HTML_TO_MARKDOWN` | `true` | HTML 先转 Markdown（保留表格/列表/代码）；无 markdownify 自动回退纯文本 |
+| `KNOWMCP_RETRIEVAL__MIN_SCORE` | `0` | 丢弃原始相似度低于阈值的片段（仅 dense/sparse；0=关） |
+| `KNOWMCP_RETRIEVAL__MAX_PER_SOURCE` | `0` | 每个来源最多返回片段数（0=不限）；提升结果多样性 |
+| `KNOWMCP_RETRIEVAL__MAX_LIMIT` | `20` | 单次检索返回条数硬上限（0=不限）；防 agent 传超大 `limit` |
+| `KNOWMCP_RETRIEVAL__MAX_RESPONSE_CHARS` | `12000` | 单次响应文本总字符预算（0=不限）；超出丢弃，跨界片段截断并标 `truncated` |
+
+> **稀疏向量 / 混合检索**：`KNOWMCP_EMBEDDING__SPARSE=true`（默认）时使用 `FlagEmbedding` 的
+> `BGEM3FlagModel`——**同一个模型实例一次前向同时产出 dense + sparse**，不会额外再占一份内存；
+> 直接从本地快照目录加载，**无需 ONNX 文件、无需联网**。若缓存缺失或 FlagEmbedding 不可用，
+> 会自动禁用稀疏（`health.supports_sparse=false`），`mode=hybrid` 退化为纯 dense，服务不受影响。
+> 设 `SPARSE=false` 则走更轻量的 sentence-transformers 纯 dense 模式。
+
+### 切换到 Qwen Embedding
+
+`EmbeddingProvider` 已解耦。只需两步，不影响主流程：
+
+1. 在 `src/knowmcp/embeddings/` 下实现新 Provider（继承 `EmbeddingProvider`）。
+2. 在 `embeddings/__init__.py` 的 `_REGISTRY` 注册，并设置
+   `KNOWMCP_EMBEDDING__PROVIDER` / `KNOWMCP_EMBEDDING__MODEL_NAME`。
+
+## 存储
+
+向量库支持三种模式，优先级 `PATH` > `LOCATION` > `URL`；切换时请确保只有一个生效项，其余留空。
+
+| 模式 | 配置 | 特点 |
+|---|---|---|
+| 内嵌本地文件（默认，推荐） | `KNOWMCP_QDRANT__PATH=qdrant_data` | 持久化、零外部依赖；单进程独占该目录 |
+| 内存 | `KNOWMCP_QDRANT__LOCATION=:memory:` | 零配置，进程退出数据丢失，适合冒烟测试 |
+| 远程 Qdrant | `KNOWMCP_QDRANT__URL=http://localhost:6333` | 可共享/大规模、支持 payload 索引；需另起 Qdrant 服务 |
+
+```env
+# 内嵌本地文件（默认）
+KNOWMCP_QDRANT__PATH=qdrant_data
+KNOWMCP_QDRANT__LOCATION=
+KNOWMCP_QDRANT__URL=
+```
+
+## 测试
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q       # 使用 hashing provider + 内存 Qdrant，无需 GPU
+python -m ruff check src tests scripts
+```
+
+## 性能
+
+在 16 核 CPU、`BAAI/bge-m3`、内嵌 Qdrant 下实测：
+
+- **首次调用**：加载模型约 12–15s。
+- **检索**：dense-only 单次 `search` 约 50–80ms；`hybrid`（含稀疏）约 150–200ms。
+- **索引**：`docs/meituan.pdf` 130 个 chunk，dense-only 约 69s。
+- 适合小规模知识库（< 10k chunks）；更大规模建议使用远程 Qdrant 服务。
+- `SPARSE=true` 时 dense 也由 FlagEmbedding 产出，**只加载一份模型**；`SPARSE=false` 时走
+  sentence-transformers，内存占用相同量级。
+- 各环节瓶颈与调优建议详见 [`瓶颈.md`](瓶颈.md)。
+
+## 状态与里程碑
+
+- **M1（已完成）**：MCP Server(SSE) + Qdrant + `EmbeddingProvider` 抽象 + BGE-M3 +
+  Markdown/文本/代码基础解析 + 增量索引 + 混合检索 + 集合管理。
+- **M2（已完成）**：tree-sitter 精准定义捕获（class/function/imports，Go 接收者关联）；
+  PDF（pymupdf）/ Word（python-docx）/ HTML（bs4）解析与 `add_url` 网页抓取。
+- **M3（已完成）**：过滤表达式、结果重排（lexical / cross-encoder）、跨库检索。
+- **M4（已完成）**：文件监听自动增量（watchdog + 防抖 + 删除同步）、并发索引
+  （解析并行 + embedding 串行批量）。
+- **M5（已完成）**：结构化日志（text/json）、Qdrant payload 索引、查询向量 LRU 缓存、
+  响应耗时指标、优雅关闭、客户端接入文档（`docs/clients.md`）。
+- **M6（已完成）**：本地 Web 控制台（同进程：上传 / 集合管理 / 检索）；本地优先离线加载
+  （`LOCAL_FILES_ONLY`）；BGE-M3 稀疏改用单模型一次产出 dense+sparse（本地快照，无需 ONNX）；
+  抽取质量自检（`low_quality_files` + 本地 `OCR`）；一键启动脚本（`start.cmd` / `start.ps1` / `start-cpu.sh`）。
+- **M7（已完成）**：本地 OCR 与 Office 扩展——`.pptx` 解析（python-pptx）、图片 OCR（RapidOCR：
+  `.png/.jpg/.jpeg/.bmp/.tif/.tiff/.webp`）、扫描/无文本 PDF 页自动 OCR 回退；新增 `ContentType.IMAGE`。
+- **M8（已完成）**：docx/pptx/pdf **嵌入图片 OCR**（按最小像素过滤图标噪声）；OCR 结果按图片 hash
+  缓存（内存 LRU + `data/ocr_cache.db` 持久化），重复索引不重复识别。
+- **M9（已完成）**：Office 全格式——Excel `.xlsx/.xls`（openpyxl/xlrd，**表头随块重复**、`ContentType.SPREADSHEET`）；
+  旧版 `.doc/.ppt` 经 **LibreOffice** 转换后解析（可配 `soffice` 路径，未装则跳过并记录错误）。
+
+## 参考的开源项目
+
+- qdrant-mcp（GitHub）
+- mcp-rag-server（kwanLeeFrmVi / Daniel-Barta）
+- knowledge-mcp（olafgeibig/knowledge-mcp）
+- knowledge-base-mcp-server（jeanibarz/knowledge-base-mcp-server）— 面向本地 Markdown 笔记的 MCP 检索服务
+- github_repo_rag（GitHub Repo RAG MCP Server）— 基于 AST 代码解析 + 向量检索的代码库 MCP 工具

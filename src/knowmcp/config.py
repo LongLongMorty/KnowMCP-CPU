@@ -1,0 +1,301 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ServerSettings(BaseModel):
+    name: str = "knowmcp"
+    # Local-only by default. Use "0.0.0.0" explicitly to expose on the LAN.
+    host: str = "127.0.0.1"
+    port: int = 8000
+    log_level: str = "INFO"
+    log_format: str = "text"
+    # Requests whose Host (and Origin, if present) is not in this list are
+    # rejected with 403 — mitigates DNS-rebinding / CSRF against the local
+    # service. Add your LAN IP/hostname here when binding to 0.0.0.0.
+    allowed_hosts: list[str] = Field(
+        default_factory=lambda: ["localhost", "127.0.0.1", "::1"]
+    )
+    # MCP index_path returns a task_id immediately (async) instead of blocking
+    # for the whole (CPU-heavy) indexing run. Set false for the old sync behavior.
+    mcp_index_async: bool = True
+    # Bearer token required for every HTTP request when set. Empty = no auth
+    # (safe because the default host is loopback-only). Binding to a non-loopback
+    # host without a token is refused at startup.
+    token: str = ""
+    # `add_text` of at least this many characters runs in the background (returns
+    # a task_id) so a huge paste cannot exceed the client's tool-call timeout.
+    # `add_url` always runs in the background (fetch + embed can be slow).
+    add_text_async_chars: int = 50_000
+    instructions: str = (
+        "Local knowledge base. Use `search` to retrieve relevant chunks from an "
+        "indexed collection, and `index_path` to add local files."
+    )
+
+
+class StoreSettings(BaseModel):
+    """Vector store backend selection."""
+
+    # sqlite: embedded SQLite + in-memory numpy matrix (default, no service).
+    # qdrant: use the qdrant settings below (local path / :memory: / remote URL).
+    backend: str = "sqlite"
+    # SQLite file; empty = <data_dir>/vectors.db. ":memory:" for tests.
+    path: str = ""
+    # Fuse dense results with SQLite FTS5 keyword results (RRF) in hybrid mode
+    # when the embedding model has no sparse vectors.
+    keyword_search: bool = False
+    # RRF constant: score = sum(1 / (rrf_k + rank)).
+    rrf_k: int = 60
+
+
+class QdrantSettings(BaseModel):
+    url: str = "http://localhost:6333"
+    api_key: str | None = None
+    prefer_grpc: bool = False
+    location: str | None = None
+    path: str | None = None
+    timeout: float = 30.0
+
+
+class EmbeddingSettings(BaseModel):
+    provider: str = "bge-m3"
+    model_name: str = "BAAI/bge-m3"
+    device: str = "cpu"
+    batch_size: int = 32
+    # Priority scheduling: prevent indexing from blocking queries.
+    priority_scheduling: bool = True
+    index_sub_batch: int = 8
+    normalize: bool = True
+    sparse: bool = True
+    max_length: int = 8192
+    dimension: int | None = None
+    hash_dimension: int = 512
+    cache_size: int = 256
+    trust_remote_code: bool = False
+    local_files_only: bool = True
+    # Instruction prefix for *queries* (documents are never prefixed).
+    # "auto": use the model's own query prompt if it defines one (e.g. harrier's
+    # "web_search_query"); "none": no prefix; otherwise the name of a prompt in
+    # the model's config_sentence_transformers.json.
+    query_prompt_name: str = "auto"
+    # Literal prefix text; overrides query_prompt_name when non-empty.
+    query_prompt: str = ""
+    # Cap torch compute threads (0 = leave the default). Prevents CPU
+    # oversubscription when indexing + search + OCR run concurrently.
+    num_threads: int = 0
+    # Lightweight normalization before embedding (drop emoji, collapse
+    # whitespace), applied to both documents and queries.
+    normalize_text: bool = True
+    # Load the model at startup instead of on the first request (warmed in a
+    # background thread, so startup is not blocked and the first query is fast).
+    preload: bool = True
+    # Persist document embeddings to disk (data/embedding_cache.db) so unchanged
+    # text is not re-embedded on re-index. Cache keys include a config
+    # fingerprint (model/dim/sparse/normalize), so switching models just misses.
+    disk_cache: bool = True
+    # Max cached entries (0 = unlimited). Eviction is by least-recently-written.
+    disk_cache_size: int = 0
+
+
+class RerankSettings(BaseModel):
+    enabled: bool = True
+    provider: str = "lexical"
+    model_name: str = "BAAI/bge-reranker-v2-m3"
+    device: str = "cpu"
+    batch_size: int = 16
+    alpha: float = 0.5
+    candidate_multiplier: int = 4
+    local_files_only: bool = True
+
+
+class ParsersSettings(BaseModel):
+    # Convert HTML to Markdown (keeps tables/lists/code/links) before chunking.
+    # Requires `markdownify`; falls back to plain-text extraction if missing.
+    html_to_markdown: bool = True
+
+
+class RetrievalSettings(BaseModel):
+    """Lightweight retrieval-quality knobs."""
+
+    # Drop chunks whose raw score is below this (dense/sparse modes only; 0 = off).
+    min_score: float = 0.0
+    # Max chunks returned per source document (0 = unlimited) — keeps results diverse.
+    max_per_source: int = 0
+    # Hard cap on results per query, regardless of the client's `limit` (0 = no cap).
+    # Protects agent context from a runaway `limit`.
+    max_limit: int = 20
+    # Total character budget across returned chunk texts (0 = unlimited). Results
+    # past the budget are dropped; a partially-fitting chunk is clipped and flagged
+    # `truncated=True`.
+    max_response_chars: int = 12_000
+
+
+class WebSettings(BaseModel):
+    timeout: float = 20.0
+    max_bytes: int = 5_000_000
+    user_agent: str = "KnowMCP/0.1 (+local-knowledge-base)"
+
+
+class WatchTarget(BaseModel):
+    path: str
+    collection: str = "default"
+    include: list[str] | None = None
+    exclude: list[str] | None = None
+
+
+class WatchSettings(BaseModel):
+    enabled: bool = False
+    debounce_seconds: float = 2.0
+    targets: list[WatchTarget] = Field(default_factory=list)
+
+
+class UiSettings(BaseModel):
+    enabled: bool = True
+    host: str = "127.0.0.1"
+    port: int = 8002
+    # Also mount the REST API (/api/*) on the MCP port so agents that speak
+    # plain HTTP can use it without a second address.
+    api_on_mcp: bool = True
+
+
+class OfficeSettings(BaseModel):
+    """Legacy Office (.doc/.ppt) support via LibreOffice headless conversion."""
+
+    enabled: bool = True
+    # Path to soffice(.exe); empty = auto-detect (PATH / common install dirs).
+    soffice_path: str = ""
+    timeout: float = 120.0
+
+
+class OcrSettings(BaseModel):
+    """Local OCR used for images and text-less / low-quality PDF pages."""
+
+    enabled: bool = True
+    # rapidocr | tesseract | none
+    provider: str = "rapidocr"
+    lang: str = "ch"
+    # Pages/images shorter than this trigger OCR (for PDF pages).
+    min_text_chars: int = 20
+    # Render DPI when rasterising PDF pages for OCR. Measured on dense slide
+    # decks: order-insensitive char recall vs the text layer is ~0.91 at 150 vs
+    # ~0.86 at 110, and plateaus above 150 (scripts/bench_ocr_accuracy.py).
+    pdf_dpi: int = 150
+    # RapidOCR 180-degree text-line classifier. Rarely needed for documents/slides;
+    # off saves ~10% per page (scripts/bench_ocr_knobs.py).
+    angle_cls: bool = False
+    # Skip OCR on images larger than this many pixels.
+    max_image_pixels: int = 16_000_000
+    # Also OCR images embedded in docx/pptx/pdf (figures, screenshots).
+    embedded_images: bool = True
+    # Skip embedded-image OCR on PDF pages whose text layer already has at least
+    # this many characters: text-based pages (e.g. PPT exported to PDF) already
+    # carry the figure text in the layer, so OCR there is redundant and slow.
+    # 0 = always OCR embedded images (old behavior).
+    embedded_images_min_page_chars: int = 100
+    # Skip embedded images smaller than this many pixels (icons/bullets).
+    min_image_pixels: int = 40_000
+    # Cache OCR results by image content hash (avoids re-OCR on re-index).
+    cache_size: int = 1024
+    cache_enabled: bool = True
+    # Cap ONNX Runtime compute threads for OCR (0 = default). Applied via
+    # OMP_NUM_THREADS before the OCR engine imports onnxruntime.
+    num_threads: int = 0
+
+
+class IndexingSettings(BaseModel):
+    chunk_size: int = 1000
+    chunk_overlap: int = 166
+    batch_size: int = 32
+    max_workers: int = 4
+    max_file_bytes: int = 2_000_000
+    # Safety cap on chunks produced by a single file (0 = unlimited). Bounds the
+    # CPU/time cost of very large documents; extra chunks are dropped with a warning.
+    max_chunks_per_file: int = 20_000
+    # Skip files whose content (sha256) already exists in the same collection
+    # under a different path (dedupe copies/renames). Ignored when force=True.
+    dedup_by_content: bool = True
+    # Rows per chunk when indexing spreadsheets (header is repeated in each).
+    spreadsheet_rows_per_block: int = 40
+    # When set, index_path is restricted to these roots (empty = no restriction).
+    allowed_roots: list[str] = Field(default_factory=list)
+    include: list[str] = Field(default_factory=lambda: ["**/*"])
+    exclude: list[str] = Field(
+        default_factory=lambda: [
+            "**/.git/**",
+            "**/.venv/**",
+            "**/venv/**",
+            "**/node_modules/**",
+            "**/__pycache__/**",
+            "**/dist/**",
+            "**/build/**",
+            "**/data/**",
+        ]
+    )
+    default_collection: str = "default"
+    # SQLite WAL mode for manifest: readers don't block writers, better concurrency.
+    wal_mode: bool = True
+    # Parse each file in a subprocess so a hung/crashing native parser (pymupdf,
+    # openpyxl, onnxruntime, lxml) can be timed out and killed instead of
+    # freezing the whole index run or taking the server down. Off by default
+    # (tests / library use stay in-process); the shipped .env enables it.
+    parse_in_subprocess: bool = False
+    # Per-file parse timeout budget: `parse_timeout` seconds plus
+    # `parse_timeout_per_mb` seconds for every MB of file size.
+    parse_timeout: float = 120.0
+    parse_timeout_per_mb: float = 10.0
+    # Recycle parser worker processes after this many files (returns memory to
+    # the OS and bounds the blast radius of a leaky native library).
+    parse_max_tasks_per_child: int = 50
+    # Lower this process's CPU priority while indexing, so the host's foreground
+    # apps stay responsive during multi-hour builds (the machine still uses all
+    # cores when idle). Off by default in code; the shipped .env enables it.
+    low_priority: bool = False
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="KNOWMCP_",
+        env_nested_delimiter="__",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    server: ServerSettings = Field(default_factory=ServerSettings)
+    store: StoreSettings = Field(default_factory=StoreSettings)
+    qdrant: QdrantSettings = Field(default_factory=QdrantSettings)
+    embedding: EmbeddingSettings = Field(default_factory=EmbeddingSettings)
+    indexing: IndexingSettings = Field(default_factory=IndexingSettings)
+    rerank: RerankSettings = Field(default_factory=RerankSettings)
+    web: WebSettings = Field(default_factory=WebSettings)
+    parsers: ParsersSettings = Field(default_factory=ParsersSettings)
+    retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
+    watch: WatchSettings = Field(default_factory=WatchSettings)
+    ui: UiSettings = Field(default_factory=UiSettings)
+    ocr: OcrSettings = Field(default_factory=OcrSettings)
+    office: OfficeSettings = Field(default_factory=OfficeSettings)
+    data_dir: Path = Path("./data")
+
+    @property
+    def corpus_dir(self) -> Path:
+        return self.data_dir / "corpus"
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.data_dir / "manifest.db"
+
+    @property
+    def vector_db_path(self) -> str:
+        """SQLite vector store location (``:memory:`` passes through)."""
+        return self.store.path or str(self.data_dir / "vectors.db")
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    return settings

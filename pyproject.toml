@@ -1,0 +1,94 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "knowmcp"
+version = "0.1.0"
+description = "Local-first, multi-source knowledge base exposed over MCP (SSE)"
+readme = "readme.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.2.0,<2.0.0",
+    "qdrant-client>=1.10.0",
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "httpx>=0.27",
+    "starlette>=0.37",
+    "uvicorn>=0.27",
+]
+
+[project.optional-dependencies]
+bge = [
+    "sentence-transformers>=2.7.0",
+    "FlagEmbedding>=1.2.10",
+]
+code = [
+    "tree-sitter>=0.23.0",
+    "tree-sitter-python>=0.23.0",
+    "tree-sitter-go>=0.23.0",
+    "tree-sitter-cpp>=0.23.0",
+]
+docs = [
+    "pymupdf>=1.24.0",
+    "python-docx>=1.1.0",
+    "python-pptx>=0.6.21",
+    "openpyxl>=3.1.0",
+    "xlrd>=2.0.1",
+    "beautifulsoup4>=4.12.0",
+    "markdownify>=0.11.0",
+]
+ocr = [
+    "rapidocr-onnxruntime>=1.3.0",
+    "pillow>=10.0",
+]
+watch = [
+    "watchdog>=4.0.0",
+]
+all = [
+    "sentence-transformers>=2.7.0",
+    "FlagEmbedding>=1.2.10",
+    "tree-sitter>=0.23.0",
+    "tree-sitter-python>=0.23.0",
+    "tree-sitter-go>=0.23.0",
+    "tree-sitter-cpp>=0.23.0",
+    "pymupdf>=1.24.0",
+    "python-docx>=1.1.0",
+    "python-pptx>=0.6.21",
+    "openpyxl>=3.1.0",
+    "xlrd>=2.0.1",
+    "beautifulsoup4>=4.12.0",
+    "markdownify>=0.11.0",
+    "rapidocr-onnxruntime>=1.3.0",
+    "pillow>=10.0",
+    "watchdog>=4.0.0",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.5.0",
+    "mypy>=1.10.0",
+    "xlwt>=1.3.0",
+]
+
+[project.scripts]
+knowmcp = "knowmcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true

@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from knowmcp.embeddings.base import SparseVector
+from knowmcp.models import Chunk, ContentType, SearchFilter
+from knowmcp.vectorstore import QdrantVectorStore, SearchMode, SqliteVectorStore
+from knowmcp.vectorstore.sqlite_store import fts_query
+
+DIM = 16
+
+
+def _chunk(i, *, source="a.md", rel=None, text=None, file_hash="h1", ct=ContentType.MARKDOWN, meta=None):
+    return Chunk(
+        id=Chunk.make_id("c", source, file_hash, i),
+        text=text or f"chunk number {i}",
+        collection="c",
+        source_path=source,
+        relative_path=rel or source,
+        content_type=ct,
+        chunk_index=i,
+        file_hash=file_hash,
+        metadata=meta or {},
+    )
+
+
+def _vec(seed):
+    return np.random.default_rng(seed).standard_normal(DIM).tolist()
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = SqliteVectorStore(tmp_path / "v.db")
+    s.ensure_collection("c", dense_dim=DIM)
+    yield s
+    s.close()
+
+
+def _search(store, seed, limit=5, **kw):
+    return store.search("c", query_dense=_vec(seed), query_sparse=None, limit=limit, mode=SearchMode.DENSE, **kw)
+
+
+def test_roundtrip_and_ordering(store):
+    chunks = [_chunk(i, meta={"lang": "py", "n": i}) for i in range(10)]
+    store.upsert(chunks, [_vec(i) for i in range(10)])
+    assert store.count("c") == 10
+    top = _search(store, 3, limit=3)
+    assert top[0].chunk_index == 3 and top[0].score == pytest.approx(1.0, abs=1e-5)
+    assert top[0].metadata == {"lang": "py", "n": 3}
+    assert top[0].content_type is ContentType.MARKDOWN
+    assert [r.score for r in top] == sorted((r.score for r in top), reverse=True)
+
+
+def test_upsert_same_id_updates_in_place(store):
+    store.upsert([_chunk(0, text="old")], [_vec(0)])
+    store.upsert([_chunk(0, text="new")], [_vec(1)])
+    assert store.count("c") == 1
+    assert _search(store, 1, limit=1)[0].text == "new"
+
+
+def test_stale_and_source_deletes(store):
+    store.upsert([_chunk(i, file_hash="old") for i in range(3)], [_vec(i) for i in range(3)])
+    store.upsert([_chunk(i, file_hash="new") for i in range(2)], [_vec(10 + i) for i in range(2)])
+    store.delete_stale_by_source("c", "a.md", "new")
+    assert store.count("c") == 2
+    assert {r.chunk_index for r in _search(store, 0, limit=10)} == {0, 1}
+    store.delete_by_source("c", "a.md")
+    assert store.count("c") == 0 and _search(store, 0) == []
+
+
+def test_persists_across_reopen(tmp_path):
+    first = SqliteVectorStore(tmp_path / "v.db")
+    first.ensure_collection("c", dense_dim=DIM)
+    first.upsert([_chunk(i) for i in range(5)], [_vec(i) for i in range(5)])
+    expected = [r.id for r in _search(first, 2)]
+    first.close()
+    again = SqliteVectorStore(tmp_path / "v.db")
+    assert again.list_collections() == ["c"]
+    assert [r.id for r in _search(again, 2)] == expected
+    again.close()
+
+
+def test_dimension_mismatch_is_rejected(store):
+    with pytest.raises(ValueError, match="dim"):
+        store.ensure_collection("c", dense_dim=DIM * 2)
+    store.ensure_collection("c", dense_dim=DIM * 2, recreate=True)
+    assert store.count("c") == 0
+
+
+def test_delete_collection(store):
+    store.upsert([_chunk(0)], [_vec(0)])
+    store.delete_collection("c")
+    assert store.list_collections() == []
+    with pytest.raises(ValueError):
+        store.count("c")
+
+
+def test_server_filters(store):
+    chunks = [
+        _chunk(0, source="a.py", ct=ContentType.CODE, meta={"lang": "python"}),
+        _chunk(1, source="b.go", ct=ContentType.CODE, meta={"lang": "go"}),
+        _chunk(2, source="c.md", ct=ContentType.MARKDOWN),
+    ]
+    store.upsert(chunks, [_vec(i) for i in range(3)])
+    code = _search(store, 0, limit=10, search_filter=SearchFilter(content_types=[ContentType.CODE]))
+    assert {r.source_path for r in code} == {"a.py", "b.go"}
+    py = _search(store, 0, limit=10, search_filter=SearchFilter(metadata={"lang": "python"}))
+    assert [r.source_path for r in py] == ["a.py"]
+    not_go = _search(store, 0, limit=10, search_filter=SearchFilter(metadata_exclude={"lang": "go"}))
+    assert {r.source_path for r in not_go} == {"a.py", "c.md"}  # missing field passes
+    excl = _search(store, 0, limit=10, search_filter=SearchFilter(exclude_sources=["a.py"]))
+    assert "a.py" not in {r.source_path for r in excl}
+
+
+def test_path_filter_still_fills_limit(store):
+    # 300 chunks under docs/, 5 under src/ ranked last: Qdrant's fetch x4 would miss them.
+    q = np.asarray(_vec(999))
+    near = [(q + 0.01 * np.asarray(_vec(i))).tolist() for i in range(300)]
+    far = [(-q).tolist()] * 5
+    chunks = [_chunk(i, source=f"docs/{i}.md") for i in range(300)]
+    chunks += [_chunk(i, source=f"src/{i}.py") for i in range(300, 305)]
+    store.upsert(chunks, near + far)
+    hits = _search(store, 999, limit=5, search_filter=SearchFilter(path_prefix="src/"))
+    assert len(hits) == 5 and all(h.relative_path.startswith("src/") for h in hits)
+
+
+def test_fts_query_uses_cjk_bigrams():
+    assert fts_query("草鱼产量 SPI") == '"草 鱼" OR "鱼 产" OR "产 量" OR "spi"'
+    assert fts_query("鱼") == '"鱼"'
+    assert fts_query("  !!  ") is None
+
+
+def test_keyword_fusion_finds_exact_term(tmp_path):
+    s = SqliteVectorStore(tmp_path / "v.db", keyword_search=True)
+    s.ensure_collection("c", dense_dim=DIM)
+    texts = [f"无关内容 {i}" for i in range(20)] + ["2024 年草鱼产量为 616 万吨"]
+    s.upsert([_chunk(i, text=t) for i, t in enumerate(texts)], [_vec(i) for i in range(21)])
+    hits = s.search("c", query_dense=_vec(0), query_sparse=None, limit=3,
+                    mode=SearchMode.HYBRID, query_text="草鱼产量")
+    assert any("草鱼" in h.text for h in hits)
+    assert {h.matched_by for h in hits} <= {"dense", "keyword", "hybrid"}
+    # Dense mode ignores keywords.
+    dense = s.search("c", query_dense=_vec(0), query_sparse=None, limit=3,
+                     mode=SearchMode.DENSE, query_text="草鱼产量")
+    assert all(h.matched_by == "dense" for h in dense)
+    s.close()
+
+
+def test_sparse_search_and_hybrid_rrf(store):
+    sparse = [SparseVector([i, 100], [1.0, 0.1]) for i in range(5)]
+    store.upsert([_chunk(i) for i in range(5)], [_vec(i) for i in range(5)], sparse)
+    only = store.search("c", query_dense=None, query_sparse=SparseVector([3], [1.0]),
+                        limit=2, mode=SearchMode.SPARSE)
+    assert only[0].chunk_index == 3 and only[0].matched_by == "sparse"
+    both = store.search("c", query_dense=_vec(3), query_sparse=SparseVector([3], [1.0]),
+                        limit=2, mode=SearchMode.HYBRID)
+    assert both[0].chunk_index == 3 and both[0].matched_by == "hybrid"
+
+
+def test_compaction_after_many_deletes(store):
+    for f in range(30):
+        store.upsert([_chunk(i, source=f"f{f}.md") for i in range(50)],
+                     [_vec(f * 100 + i) for i in range(50)])
+    for f in range(25):
+        store.delete_by_source("c", f"f{f}.md")
+    assert store.count("c") == 250
+    hits = _search(store, 2900 + 7, limit=1)
+    assert hits[0].source_path == "f29.md" and hits[0].chunk_index == 7
+
+
+def test_dense_ranking_matches_qdrant(tmp_path):
+    sq = SqliteVectorStore(tmp_path / "v.db")
+    qd = QdrantVectorStore(location=":memory:")
+    chunks = [_chunk(i, source=f"s{i % 7}.md") for i in range(200)]
+    vectors = [_vec(i) for i in range(200)]
+    for s in (sq, qd):
+        s.ensure_collection("c", dense_dim=DIM)
+        s.upsert(chunks, vectors)
+    for seed in (1000, 1001, 1002):
+        a = [r.id for r in _search(sq, seed, limit=10)]
+        b = [r.id for r in _search(qd, seed, limit=10)]
+        assert a == b
+    sq.close()
+    qd.close()
+
+
+def test_concurrent_search_during_writes(store):
+    import threading
+
+    store.upsert([_chunk(i, source="base.md") for i in range(50)], [_vec(i) for i in range(50)])
+    errors: list[BaseException] = []
+    done = threading.Event()
+
+    def writer():
+        try:
+            for f in range(40):
+                store.upsert([_chunk(i, source=f"w{f}.md") for i in range(10)],
+                             [_vec(5000 + f * 10 + i) for i in range(10)])
+                if f % 3 == 0:
+                    store.delete_by_source("c", f"w{f}.md")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            done.set()
+
+    def reader():
+        try:
+            while not done.is_set():
+                assert len(_search(store, 1, limit=5)) == 5
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert not errors
+    assert store.count("c") == 50 + 40 * 10 - 14 * 10
+
+
+def test_warm_loads_all_collections(tmp_path):
+    first = SqliteVectorStore(tmp_path / "v.db")
+    for name in ("x", "y"):
+        first.ensure_collection(name, dense_dim=DIM)
+        first.upsert([_chunk(0).model_copy(update={"collection": name})], [_vec(0)])
+    first.close()
+    again = SqliteVectorStore(tmp_path / "v.db")
+    again.warm()
+    assert again.health()["loaded_vectors"] == {"x": 1, "y": 1}
+    again.close()
+
+
+def test_app_warns_when_manifest_has_unmigrated_collections(tmp_path, caplog):
+    from knowmcp.app import App
+    from knowmcp.config import EmbeddingSettings, OcrSettings, QdrantSettings, Settings
+
+    legacy = tmp_path / "qdrant_data"
+    legacy.mkdir()
+    settings = Settings(
+        _env_file=None, data_dir=tmp_path / "data", qdrant=QdrantSettings(path=str(legacy)),
+        embedding=EmbeddingSettings(provider="hashing", hash_dimension=32), ocr=OcrSettings(enabled=False),
+    )
+    app = App(settings)
+    try:
+        app.state.record("old", "a.md", "h", chunk_count=1, content_type=ContentType.TEXT, mtime=0, size=1)
+        with caplog.at_level("WARNING"):
+            app.bootstrap()
+        assert "migrate_qdrant_to_sqlite" in caplog.text and "old" in caplog.text
+    finally:
+        app.close()

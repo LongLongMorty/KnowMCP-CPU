@@ -1,0 +1,217 @@
+# 性能优化指南
+
+本文档提供 KnowMCP-CPU 的性能调优建议和最佳实践。
+
+## 📊 当前性能基线
+
+**测试环境：** 16 核 CPU，BAAI/bge-m3，内嵌 Qdrant
+
+| 操作 | 耗时 | 备注 |
+|------|------|------|
+| 首次启动（模型加载） | 12-15 秒 | 可用 `EMBEDDING__PRELOAD=true` 预热 |
+| Dense 检索 | 50-80ms | 单次 search |
+| Hybrid 检索 | 80-100ms | 已优化（之前 150-200ms） |
+| 索引速度 | ~2 块/秒 | 130 块 PDF ≈ 69 秒 |
+
+## ⚡ 快速优化（不修改代码）
+
+### 1. 启用预热（消除首次查询延迟）
+
+```env
+KNOWMCP_EMBEDDING__PRELOAD=true
+```
+
+启动时主动加载模型，避免首次查询等待 12-15 秒。
+
+### 2. 调整线程数（避免 CPU 超订）
+
+```env
+# 总线程数 ≈ CPU 核心数
+KNOWMCP_EMBEDDING__NUM_THREADS=6        # 模型推理线程
+KNOWMCP_OCR__NUM_THREADS=4              # OCR 线程
+KNOWMCP_INDEXING__MAX_WORKERS=2         # 解析并发数
+```
+
+**经验值：**
+- 8 核：`NUM_THREADS=4-6, MAX_WORKERS=2`
+- 16 核：`NUM_THREADS=8-12, MAX_WORKERS=4`
+- 32 核：`NUM_THREADS=16-24, MAX_WORKERS=6`
+
+### 3. 减少分块大小（降低单次计算量）
+
+```env
+KNOWMCP_INDEXING__CHUNK_SIZE=800        # 从 1200 降到 800
+KNOWMCP_INDEXING__CHUNK_OVERLAP=100     # 从 200 降到 100
+```
+
+**效果：** 索引速度提升 30-50%，检索质量略降（需评估）。
+
+### 4. 关闭嵌入图 OCR（文字资料为主时）
+
+```env
+KNOWMCP_OCR__EMBEDDED_IMAGES=false      # 跳过 docx/pdf 里的图片
+KNOWMCP_OCR__MIN_IMAGE_PIXELS=100000    # 或提高像素阈值
+```
+
+**效果：** 索引速度提升 2-5x（含大量插图的文档）。
+
+### 5. 限制单文件大小（避免超长耗时）
+
+```env
+KNOWMCP_INDEXING__MAX_FILE_BYTES=10485760      # 10MB
+KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE=5000     # 最多 5000 块
+```
+
+**说明：** 100MB 文件可能需要数小时索引，设置上限兜底。
+
+### 6. 切换 Dense-only 模式（放弃稀疏向量）
+
+```env
+KNOWMCP_EMBEDDING__SPARSE=false
+```
+
+**效果：** 
+- 索引速度提升 10-20%
+- Hybrid 检索退化为 Dense（准确率略降）
+- 内存占用不变（单模型）
+
+### 7. 切换到远程 Qdrant（>10k chunks）
+
+```bash
+docker run -d -p 6333:6333 -v ./qdrant_storage:/qdrant/storage qdrant/qdrant
+```
+
+```env
+KNOWMCP_QDRANT__PATH=
+KNOWMCP_QDRANT__URL=http://localhost:6333
+```
+
+**效果：**
+- 支持 HNSW 索引（检索从 O(N) → O(log N)）
+- 支持并发写入
+- 内存由 Qdrant 管理（不受 Python 限制）
+
+## 🔧 进阶优化（需修改代码）
+
+详见 [`docs/performance-roadmap.md`](docs/performance-roadmap.md)。
+
+**推荐优先级：**
+1. ✅ **Hybrid 单次前向**（已完成，提速 50%）
+2. **动态批处理**（索引期间检索不卡顿）
+3. **ONNX Runtime 量化**（2-4x 提速）
+4. **流式索引**（降低内存，可恢复）
+
+## 📈 性能监控
+
+### 查看健康状态
+
+```bash
+curl http://localhost:8001/api/health
+```
+
+```json
+{
+  "embedding": {
+    "loaded": true,
+    "backend": "flagembedding",
+    "device": "cpu",
+    "cache": {"dense_entries": 42, "sparse_entries": 38}
+  },
+  "ocr": {"enabled": true, "cache_hit_rate": 0.73}
+}
+```
+
+### 评估检索质量
+
+```bash
+python scripts/eval_retrieval.py
+```
+
+修改配置后运行此脚本，对比 `hit@1`, `Recall@5`, `MRR` 指标。
+
+## ⚠️ 常见性能问题
+
+### 问题 1：索引时检索变得很慢
+
+**原因：** 索引和检索共享模型，索引大批量占满 CPU。
+
+**临时方案：** 调小索引批量
+```env
+KNOWMCP_EMBEDDING__BATCH_SIZE=8    # 从 32 降到 8
+```
+
+**根本方案：** 实现优先级队列或双实例（见 roadmap）。
+
+### 问题 2：大文件卡很久
+
+**原因：** 100MB 文件 ≈ 3 万块 ≈ 4-5 小时。
+
+**方案：**
+```env
+KNOWMCP_INDEXING__MAX_FILE_BYTES=10485760      # 限制 10MB
+KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE=5000     # 超出截断
+```
+
+### 问题 3：内存占用过高
+
+**排查：**
+- BGE-M3 模型：~2.3GB（固定）
+- Reranker（如启用）：~2GB
+- Qdrant 内嵌：每万个点 ~100-200MB
+- 解析缓存：文件越大越高
+
+**方案：**
+1. 关闭 reranker：`RERANK__PROVIDER=lexical`
+2. 切换远程 Qdrant
+3. 降低 `MAX_WORKERS`
+
+### 问题 4：首次索引很慢
+
+**正常现象：** CPU embedding 本身就慢，首次无缓存。
+
+**加速方案（按效果排序）：**
+1. ONNX Runtime 量化（2-4x）
+2. 更小的模型（2-3x，质量略降）
+3. 减少 chunk 大小（30-50%）
+4. 关闭不必要功能（OCR、sparse）
+
+## 🎯 推荐配置
+
+### 个人笔记（< 1k 文档）
+
+```env
+# 快速 + 轻量
+KNOWMCP_EMBEDDING__SPARSE=false
+KNOWMCP_OCR__EMBEDDED_IMAGES=false
+KNOWMCP_INDEXING__CHUNK_SIZE=800
+KNOWMCP_INDEXING__MAX_FILE_BYTES=10485760
+KNOWMCP_QDRANT__LOCATION=:memory:          # 内存模式
+```
+
+### 代码项目（< 5k 文件）
+
+```env
+# 精准 + 结构化
+KNOWMCP_INDEXING__CHUNK_SIZE=1200
+KNOWMCP_OCR__ENABLED=false                 # 代码无需 OCR
+KNOWMCP_PARSERS__CODE_ENABLED=true
+KNOWMCP_QDRANT__PATH=qdrant_data           # 持久化
+```
+
+### 企业文档库（> 10k 文档）
+
+```env
+# 完整功能 + 远程存储
+KNOWMCP_EMBEDDING__PRELOAD=true
+KNOWMCP_EMBEDDING__NUM_THREADS=12
+KNOWMCP_OCR__ENABLED=true
+KNOWMCP_QDRANT__URL=http://localhost:6333  # Docker Qdrant
+KNOWMCP_INDEXING__MAX_FILE_BYTES=52428800  # 50MB
+```
+
+## 📚 参考资料
+
+- [瓶颈分析](瓶颈.md) - 详细的性能瓶颈分析
+- [优化路线图](docs/performance-roadmap.md) - 代码级优化方案
+- [评估脚本](scripts/eval_retrieval.py) - 检索质量评估
+- [基线数据](C:\Users\Legion Y9000P IAX10H\.claude\projects\D--workspace-KnowMCP-CPU\memory\retrieval-eval-baseline.md) - 历史性能基线

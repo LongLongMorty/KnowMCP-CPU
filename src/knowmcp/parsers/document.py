@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+from ..logging import get_logger
+from ..models import ContentType
+from ..ocr.base import OcrEngine
+from .base import Parser, TextBlock
+
+logger = get_logger(__name__)
+
+PDF_EXTENSIONS = frozenset({".pdf"})
+DOCX_EXTENSIONS = frozenset({".docx"})
+PPTX_EXTENSIONS = frozenset({".pptx"})
+
+
+class DocumentParser(Parser):
+    """PDF / Word (.docx) / PowerPoint (.pptx) parser.
+
+    Backed by optional dependencies: `pymupdf`, `python-docx`, `python-pptx`.
+    When an OCR engine is supplied:
+
+    - text-less / low-text PDF pages are rasterised and OCR'd;
+    - images embedded in docx/pptx/pdf (figures, screenshots) are OCR'd too.
+    """
+
+    content_type = ContentType.DOCUMENT
+    extensions = PDF_EXTENSIONS | DOCX_EXTENSIONS | PPTX_EXTENSIONS
+
+    def __init__(
+        self,
+        ocr: OcrEngine | None = None,
+        ocr_min_chars: int = 20,
+        pdf_dpi: int = 150,
+        embedded_images: bool = True,
+        embedded_images_min_page_chars: int = 100,
+        min_image_pixels: int = 40_000,
+        max_image_pixels: int = 16_000_000,
+    ) -> None:
+        self._ocr = ocr
+        self._ocr_min_chars = ocr_min_chars
+        self._pdf_dpi = pdf_dpi
+        self._embedded_images = embedded_images
+        self._embedded_images_min_page_chars = embedded_images_min_page_chars
+        self._min_image_pixels = min_image_pixels
+        self._max_image_pixels = max_image_pixels
+
+    def parse(self, path: Path) -> list[TextBlock]:
+        suffix = path.suffix.lower()
+        if suffix in PDF_EXTENSIONS:
+            return self._parse_pdf(path)
+        if suffix in DOCX_EXTENSIONS:
+            return self._parse_docx(path)
+        if suffix in PPTX_EXTENSIONS:
+            return self._parse_pptx(path)
+        return []
+
+    # ------------------------------------------------------------------ OCR helpers
+
+    def _ocr_image_bytes(self, blob: bytes) -> str:
+        if self._ocr is None or not blob or not self._pixel_ok(blob):
+            return ""
+        try:
+            return self._ocr.image_to_text(blob).strip()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("OCR failed for embedded image: %s", exc)
+            return ""
+
+    def _pixel_ok(self, blob: bytes) -> bool:
+        try:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(blob)) as image:
+                pixels = image.size[0] * image.size[1]
+            return self._min_image_pixels <= pixels <= self._max_image_pixels
+        except Exception:  # noqa: BLE001
+            return True
+
+    # ------------------------------------------------------------------ PDF
+
+    def _parse_pdf(self, path: Path) -> list[TextBlock]:
+        try:
+            import pymupdf
+        except ImportError as exc:  # pragma: no cover
+            raise ImportError(
+                "PDF support requires 'pymupdf'. Install with: pip install pymupdf"
+            ) from exc
+
+        blocks: list[TextBlock] = []
+        seen_images: set[int] = set()
+        with pymupdf.open(path) as document:
+            for page_index, page in enumerate(document, start=1):
+                text = page.get_text().strip()
+                raw_len = len(text)
+                used_ocr = False
+                if raw_len < self._ocr_min_chars and self._ocr is not None:
+                    ocr_text = self._ocr_pdf_page(page)
+                    if ocr_text:
+                        text = f"{text}\n{ocr_text}".strip() if text else ocr_text
+                        used_ocr = True
+                if text:
+                    metadata: dict = {
+                        "kind": "page",
+                        "page": page_index,
+                        "start_line": page_index,
+                        "end_line": page_index,
+                    }
+                    if used_ocr:
+                        metadata["ocr"] = True
+                    blocks.append(TextBlock(text=text, metadata=metadata))
+                # Embedded figures only when the page is not text-rich (its text
+                # is already in the layer) and was not OCR'd as a whole (a scanned
+                # page image would otherwise be OCR'd twice).
+                if (
+                    self._embedded_images
+                    and not used_ocr
+                    and not self._page_text_rich(raw_len)
+                ):
+                    blocks.extend(
+                        self._pdf_embedded_images(document, page, page_index, seen_images)
+                    )
+        return blocks
+
+    def _page_text_rich(self, chars: int) -> bool:
+        limit = self._embedded_images_min_page_chars
+        return limit > 0 and chars >= limit
+
+    def _pdf_embedded_images(
+        self, document, page, page_index: int, seen: set[int]
+    ) -> list[TextBlock]:
+        if self._ocr is None:
+            return []
+        found: list[TextBlock] = []
+        try:
+            images = page.get_images(full=True)
+        except Exception:  # noqa: BLE001
+            return []
+        for entry in images:
+            xref = entry[0]
+            if xref in seen:
+                continue
+            seen.add(xref)
+            try:
+                blob = document.extract_image(xref).get("image")
+            except Exception:  # noqa: BLE001
+                continue
+            text = self._ocr_image_bytes(blob or b"")
+            if text:
+                found.append(
+                    TextBlock(
+                        text=text,
+                        metadata={
+                            "kind": "image",
+                            "page": page_index,
+                            "start_line": page_index,
+                            "end_line": page_index,
+                            "ocr": True,
+                        },
+                    )
+                )
+        return found
+
+    def _ocr_pdf_page(self, page) -> str:
+        if self._ocr is None:
+            return ""
+        try:
+            pixmap = page.get_pixmap(dpi=self._pdf_dpi)
+            return self._ocr.image_to_text(pixmap.tobytes("png")).strip()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("OCR failed for page %s: %s", getattr(page, "number", "?"), exc)
+            return ""
+
+    # ------------------------------------------------------------------ DOCX
+
+    def _parse_docx(self, path: Path) -> list[TextBlock]:
+        try:
+            import docx
+        except ImportError as exc:  # pragma: no cover
+            raise ImportError(
+                "Word support requires 'python-docx'. Install with: pip install python-docx"
+            ) from exc
+
+        document = docx.Document(str(path))
+        blocks: list[TextBlock] = []
+        buffer: list[str] = []
+        heading: str | None = None
+
+        def flush() -> None:
+            nonlocal buffer
+            text = "\n".join(buffer).strip()
+            if text:
+                blocks.append(
+                    TextBlock(
+                        text=text,
+                        metadata={"kind": "paragraph", "heading": heading},
+                    )
+                )
+            buffer = []
+
+        for paragraph in document.paragraphs:
+            content = paragraph.text.strip()
+            if not content:
+                continue
+            style = (paragraph.style.name or "") if paragraph.style else ""
+            if style.startswith("Heading"):
+                flush()
+                heading = content
+            buffer.append(content)
+        flush()
+
+        for table_index, table in enumerate(document.tables, start=1):
+            rows = [
+                " | ".join(cell.text.strip() for cell in row.cells)
+                for row in table.rows
+            ]
+            text = "\n".join(row for row in rows if row.strip())
+            if text:
+                blocks.append(
+                    TextBlock(
+                        text=text,
+                        metadata={"kind": "table", "table": table_index},
+                    )
+                )
+
+        if self._embedded_images:
+            for image_index, blob in enumerate(self._docx_images(document), start=1):
+                text = self._ocr_image_bytes(blob)
+                if text:
+                    blocks.append(
+                        TextBlock(
+                            text=text,
+                            metadata={"kind": "image", "image": image_index, "ocr": True},
+                        )
+                    )
+        return blocks
+
+    @staticmethod
+    def _docx_images(document):
+        for rel in document.part.rels.values():
+            try:
+                if getattr(rel, "is_external", False):
+                    continue
+                if rel.reltype.rsplit("/", 1)[-1] != "image":
+                    continue
+                yield rel.target_part.blob
+            except Exception:  # noqa: BLE001
+                continue
+
+    # ------------------------------------------------------------------ PPTX
+
+    def _parse_pptx(self, path: Path) -> list[TextBlock]:
+        try:
+            from pptx import Presentation
+            from pptx.enum.shapes import MSO_SHAPE_TYPE
+        except ImportError as exc:  # pragma: no cover
+            raise ImportError(
+                "PowerPoint support requires 'python-pptx'. "
+                "Install with: pip install python-pptx"
+            ) from exc
+
+        presentation = Presentation(str(path))
+        blocks: list[TextBlock] = []
+        for slide_index, slide in enumerate(presentation.slides, start=1):
+            parts: list[str] = []
+            image_parts: list[str] = []
+            for shape in slide.shapes:
+                if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
+                    text = shape.text_frame.text.strip()
+                    if text:
+                        parts.append(text)
+                if getattr(shape, "has_table", False) and shape.has_table:
+                    for row in shape.table.rows:
+                        line = " | ".join(cell.text.strip() for cell in row.cells)
+                        if line.strip(" |"):
+                            parts.append(line)
+                if self._embedded_images and shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                    try:
+                        text = self._ocr_image_bytes(shape.image.blob)
+                    except Exception:  # noqa: BLE001
+                        text = ""
+                    if text:
+                        image_parts.append(text)
+            notes = self._pptx_notes(slide)
+            if notes:
+                parts.append(notes)
+            text = "\n".join(parts + image_parts).strip()
+            if text:
+                metadata: dict = {
+                    "kind": "slide",
+                    "slide": slide_index,
+                    "start_line": slide_index,
+                    "end_line": slide_index,
+                }
+                if image_parts:
+                    metadata["ocr"] = True
+                blocks.append(TextBlock(text=text, metadata=metadata))
+        return blocks
+
+    @staticmethod
+    def _pptx_notes(slide) -> str:
+        try:
+            if slide.has_notes_slide:
+                frame = slide.notes_slide.notes_text_frame
+                return frame.text.strip() if frame is not None else ""
+        except Exception:  # noqa: BLE001
+            return ""
+        return ""

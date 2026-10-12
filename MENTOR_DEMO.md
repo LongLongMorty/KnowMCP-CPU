@@ -1,0 +1,233 @@
+# Mentor 演示准备清单
+
+## 1. 环境准备
+
+### 系统要求
+- ✅ Python 3.11+
+- ✅ 8 核 CPU（最低 4 核）
+- ✅ 16GB 内存（最低 8GB）
+- ✅ 10GB 可用磁盘空间
+
+### 安装步骤
+```bash
+# 1. 克隆/解压项目
+cd KnowMCP-CPU
+
+# 2. 创建虚拟环境
+python -m venv .venv
+# Windows: .\.venv\Scripts\activate
+# Linux/Mac: source .venv/bin/activate
+
+# 3. 安装依赖
+pip install -e ".[all]"
+
+# 4. 配置
+cp .env.mentor .env
+# 或手动编辑 .env
+```
+
+---
+
+## 2. 首次启动（重要！）
+
+```bash
+# Windows
+.\start.ps1
+
+# Linux/Mac
+./start-cpu.sh
+```
+
+**首次启动会发生：**
+1. ✅ 自动下载模型（~600MB，需 5-10 分钟）
+2. ✅ 创建数据目录
+3. ✅ 启动 MCP Server (http://localhost:8001)
+4. ✅ 启动 Web 控制台 (http://localhost:8002)
+
+**预期输出：**
+```
+[1/3] 创建虚拟环境 .venv
+[2/3] 安装依赖（首次较慢，请耐心等待）
+[3/3] 启动 KnowMCP（按 Ctrl+C 停止）
+  MCP : http://localhost:8001/sse
+  UI  : http://localhost:8002
+```
+
+---
+
+## 3. 索引 1000 文件（预计耗时）
+
+### 性能预估
+**配置：** harrier-0.6b, 4 并发, OCR 关闭
+
+| 文件数 | 平均大小 | 预计耗时 |
+|--------|---------|---------|
+| 100 | 100KB | ~5 分钟 |
+| 500 | 100KB | ~25 分钟 |
+| 1000 | 100KB | **~50 分钟** |
+| 1000 | 1MB | **~2-3 小时** |
+
+### 索引方式
+
+#### 方式 1：Web 控制台（推荐）
+1. 访问 http://localhost:8002
+2. 点击"新建知识库"
+3. 输入集合名称（如 `mentor_test`）
+4. 选择文件夹路径
+5. 点击"开始索引"
+6. 实时查看进度
+
+#### 方式 2：命令行
+```bash
+python -c "
+from knowmcp.app import get_app
+app = get_app()
+stats = app.pipeline.index_path(
+    collection='mentor_test',
+    root='D:/path/to/1000-files',
+    force=True
+)
+print(f'完成：{stats.files_indexed} 文件，{stats.chunks_written} 块')
+"
+```
+
+---
+
+## 4. 监控索引进度
+
+### 查看日志
+```bash
+tail -f data/knowmcp.log
+```
+
+### 健康检查
+```bash
+curl http://localhost:8001/api/health
+```
+
+### Web 控制台
+访问 http://localhost:8002 查看实时进度
+
+---
+
+## 5. 测试检索
+
+### Web 界面测试
+1. 打开 http://localhost:8002
+2. 选择集合 `mentor_test`
+3. 输入查询
+4. 查看结果
+
+### 命令行测试
+```bash
+python scripts/smoke_client.py
+```
+
+---
+
+## 6. 可能遇到的问题
+
+### 问题 1：索引卡住不动
+**原因：** 遇到超大文件（> 50MB）
+**解决：**
+1. 查看日志：`tail -f data/knowmcp.log`
+2. 确认是否有 `Skipping large file` 警告
+3. 如需索引，调整 `MAX_FILE_BYTES=104857600` (100MB)
+
+### 问题 2：内存占用过高
+**原因：** 并发数太高或文件太大
+**解决：**
+```env
+KNOWMCP_INDEXING__MAX_WORKERS=2  # 降低并发
+KNOWMCP_EMBEDDING__BATCH_SIZE=16 # 降低批量
+```
+
+### 问题 3：某些文件跳过
+**原因：** 文件类型不支持或在排除列表
+**确认：**
+1. 检查文件扩展名是否支持（见支持列表）
+2. 检查是否在 `.git/`, `node_modules/` 等排除目录
+3. 查看日志中的 `Skipped` 信息
+
+### 问题 4：.doc/.ppt 文件失败
+**原因：** 需要 LibreOffice
+**解决：**
+1. 安装 LibreOffice: https://www.libreoffice.org/
+2. 确认 `soffice` 在 PATH 中
+3. 或在 .env 中指定路径：
+   ```env
+   KNOWMCP_OFFICE__SOFFICE_PATH=C:/Program Files/LibreOffice/program/soffice.exe
+   ```
+
+---
+
+## 7. 性能优化建议
+
+### 如果索引太慢
+1. ✅ 关闭 OCR（已在 .env.mentor 中关闭）
+2. ✅ 提高并发数（根据 CPU 核数）
+   ```env
+   KNOWMCP_INDEXING__MAX_WORKERS=8
+   ```
+3. ✅ 排除不需要的文件类型
+4. ✅ 预先清理超大文件
+
+### 如果内存不足
+1. ✅ 降低并发和批量
+2. ✅ 限制文件大小
+   ```env
+   KNOWMCP_INDEXING__MAX_FILE_BYTES=10485760  # 10MB
+   ```
+
+### 如果检索慢
+1. ✅ 检查索引期间是否在查询（优先级调度会自动优化）
+2. ✅ 等待索引完成后再测试
+3. ✅ 考虑切换远程 Qdrant（>10k chunks）
+
+---
+
+## 8. 演示要点
+
+### 展示功能
+1. ✅ **多格式支持**：展示 PDF、Word、Excel、代码等不同文件的索引
+2. ✅ **检索准确性**：用具体问题测试，展示前 5 个结果
+3. ✅ **性能指标**：展示查询延迟（~70ms）、索引速度
+4. ✅ **并发能力**：索引期间进行检索，展示优先级调度效果
+5. ✅ **Web 控制台**：展示可视化界面和操作便利性
+
+### 准备话术
+- "这是纯 CPU 版本，不需要 GPU，模型大小 600MB"
+- "索引速度约 2 块/秒，1000 文件预计 50 分钟"
+- "检索延迟 70ms，支持实时检索"
+- "支持 20+ 种文件格式，自动跳过不支持的二进制文件"
+- "数据完全本地，不依赖外部服务"
+
+---
+
+## 9. 故障排查快速命令
+
+```bash
+# 检查服务状态
+curl http://localhost:8001/api/health
+
+# 查看最近日志
+tail -20 data/knowmcp.log
+
+# 重启服务
+# Ctrl+C 停止，然后重新运行 start.ps1
+
+# 清空数据重新索引
+rm -rf qdrant_data/* data/manifest.db*
+```
+
+---
+
+## 10. 完成后清理（可选）
+
+```bash
+# 删除索引数据（保留代码）
+rm -rf qdrant_data data/manifest.db* data/embedding_cache.db data/ocr_cache.db
+
+# 删除模型缓存（释放 ~2GB）
+rm -rf ~/.cache/huggingface/hub/models--microsoft--harrier-oss-v1-0.6b
+```

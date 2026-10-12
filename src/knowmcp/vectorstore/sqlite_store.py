@@ -1,0 +1,648 @@
+"""Embedded vector store: SQLite for durability + numpy matrix for search.
+
+Why not qdrant-client's local mode: it scores in Python and commits each point
+separately; measured 645 ms/query at 100k points vs ~6 ms for a numpy matrix
+product over the same vectors. At this project's scale (1e4-1e5 chunks on one
+PC) exact brute force is fast enough, so no ANN index is needed.
+
+Layout (one SQLite file, all collections):
+- ``chunks``: payload, normalized float32 dense vector (BLOB), sparse (JSON).
+- ``chunks_fts``: FTS5 keyword index over pre-tokenized text (CJK per char).
+- In memory: per collection, a float32 matrix of alive vectors, loaded lazily.
+
+All public methods take one lock: writes are short (embedding happens before
+``upsert``), and a 100k-vector search is a few milliseconds.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import threading
+import time
+from collections.abc import Iterable, Sequence
+from fnmatch import fnmatch
+from pathlib import Path
+
+import numpy as np
+
+from ..embeddings.base import SparseVector
+from ..logging import get_logger
+from ..models import Chunk, ContentType, SearchFilter, SearchResult
+from .base import SearchMode, VectorStore
+
+logger = get_logger(__name__)
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS collections (
+    name       TEXT PRIMARY KEY,
+    dim        INTEGER NOT NULL,
+    sparse     INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chunks (
+    rowid         INTEGER PRIMARY KEY,
+    id            TEXT NOT NULL,
+    collection    TEXT NOT NULL,
+    source_path   TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
+    content_type  TEXT NOT NULL,
+    chunk_index   INTEGER NOT NULL,
+    file_hash     TEXT NOT NULL,
+    text          TEXT NOT NULL,
+    metadata      TEXT NOT NULL,
+    dense         BLOB NOT NULL,
+    sparse        TEXT,
+    UNIQUE (collection, id)
+);
+CREATE INDEX IF NOT EXISTS ix_chunks_source ON chunks (collection, source_path);
+CREATE INDEX IF NOT EXISTS ix_chunks_type ON chunks (collection, content_type);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5 (tokens);
+"""
+
+_ROW_COLUMNS = (
+    "rowid, id, collection, source_path, relative_path, content_type, "
+    "chunk_index, metadata, text"
+)
+
+# Same token classes as knowmcp.text.tokenize: Latin words and single CJK chars.
+_FTS_TOKEN_RE = re.compile(r"[a-z0-9]+|[一-鿿]")
+_CJK_RE = re.compile(r"[一-鿿]")
+
+
+def fts_tokens(text: str) -> str:
+    """Space-separated tokens stored in FTS5 (CJK split into characters, so
+    the default unicode61 tokenizer can match Chinese)."""
+    return " ".join(_FTS_TOKEN_RE.findall((text or "").lower()))
+
+
+def fts_query(text: str) -> str | None:
+    """FTS5 MATCH expression: OR of Latin words and CJK character bigrams
+    (bigrams as phrases, so "草鱼" must appear adjacent, not as 草 ... 鱼)."""
+    terms: list[str] = []
+    run: list[str] = []
+
+    def flush_run() -> None:
+        if len(run) == 1:
+            terms.append(f'"{run[0]}"')
+        terms.extend(f'"{a} {b}"' for a, b in zip(run, run[1:], strict=False))
+        run.clear()
+
+    for token in _FTS_TOKEN_RE.findall((text or "").lower()):
+        if _CJK_RE.fullmatch(token):
+            run.append(token)
+            continue
+        flush_run()
+        terms.append(f'"{token}"')
+    flush_run()
+    unique = list(dict.fromkeys(terms))
+    return " OR ".join(unique) if unique else None
+
+
+def _filter_sql(collection: str, search_filter: SearchFilter | None) -> tuple[str, list]:
+    """WHERE clause (on alias ``c``) for the server-side part of a filter.
+    Path prefix/globs stay client-side (fnmatch semantics, see _passes_path)."""
+    where = ["c.collection = ?"]
+    params: list = [collection]
+    f = search_filter
+    if f is None:
+        return " AND ".join(where), params
+    if f.content_types:
+        where.append(f"c.content_type IN ({','.join('?' * len(f.content_types))})")
+        params.extend(ct.value for ct in f.content_types)
+    if f.sources:
+        where.append(f"c.source_path IN ({','.join('?' * len(f.sources))})")
+        params.extend(f.sources)
+    if f.exclude_sources:
+        where.append(f"c.source_path NOT IN ({','.join('?' * len(f.exclude_sources))})")
+        params.extend(f.exclude_sources)
+    for key, value in (f.metadata or {}).items():
+        where.append("json_extract(c.metadata, ?) = ?")
+        params.extend([f"$.{key}", value])
+    for key, value in (f.metadata_exclude or {}).items():
+        # Like Qdrant must_not: a missing field does not match, so it passes.
+        where.append("(json_extract(c.metadata, ?) IS NULL OR json_extract(c.metadata, ?) != ?)")
+        params.extend([f"$.{key}", f"$.{key}", value])
+    return " AND ".join(where), params
+
+
+def _has_server_filter(f: SearchFilter | None) -> bool:
+    return bool(
+        f
+        and (f.content_types or f.sources or f.exclude_sources or f.metadata or f.metadata_exclude)
+    )
+
+
+def _passes_path(relative_path: str, f: SearchFilter | None) -> bool:
+    if f is None:
+        return True
+    if f.path_prefix and not relative_path.startswith(f.path_prefix):
+        return False
+    if f.path_glob and not fnmatch(relative_path, f.path_glob):
+        return False
+    if f.exclude_path_glob and fnmatch(relative_path, f.exclude_path_glob):
+        return False
+    return True
+
+
+class _Matrix:
+    """Alive dense vectors of one collection, addressable by SQLite rowid."""
+
+    def __init__(self, dim: int) -> None:
+        self.dim = dim
+        self.vectors = np.zeros((0, dim), dtype=np.float32)
+        self.rowids = np.zeros(0, dtype=np.int64)
+        self.alive = np.zeros(0, dtype=bool)
+        self.size = 0
+        self.dead = 0
+        self.pos: dict[int, int] = {}
+        self.sparse: dict[int, tuple[np.ndarray, np.ndarray]] = {}  # rowid -> (idx, val)
+        self._inverted: dict[int, tuple[np.ndarray, np.ndarray]] | None = None
+
+    def _grow(self, needed: int) -> None:
+        capacity = len(self.rowids)
+        if needed <= capacity:
+            return
+        new_cap = max(needed, capacity * 2, 1024)
+        vectors = np.zeros((new_cap, self.dim), dtype=np.float32)
+        vectors[: self.size] = self.vectors[: self.size]
+        rowids = np.zeros(new_cap, dtype=np.int64)
+        rowids[: self.size] = self.rowids[: self.size]
+        alive = np.zeros(new_cap, dtype=bool)
+        alive[: self.size] = self.alive[: self.size]
+        self.vectors, self.rowids, self.alive = vectors, rowids, alive
+
+    def put(self, rowid: int, vector: np.ndarray, sparse) -> None:
+        position = self.pos.get(rowid)
+        if position is None:
+            self._grow(self.size + 1)
+            position = self.size
+            self.size += 1
+            self.pos[rowid] = position
+            self.rowids[position] = rowid
+            self.alive[position] = True
+        self.vectors[position] = vector
+        if sparse is not None:
+            self.sparse[rowid] = sparse
+        else:
+            self.sparse.pop(rowid, None)
+        self._inverted = None
+
+    def remove(self, rowids: Iterable[int]) -> None:
+        for rowid in rowids:
+            position = self.pos.pop(rowid, None)
+            if position is not None and self.alive[position]:
+                self.alive[position] = False
+                self.dead += 1
+            self.sparse.pop(rowid, None)
+        self._inverted = None
+        if self.dead > 1000 and self.dead * 4 > self.size:
+            self._compact()
+
+    def _compact(self) -> None:
+        keep = np.flatnonzero(self.alive[: self.size])
+        self.vectors = self.vectors[keep].copy()
+        self.rowids = self.rowids[keep].copy()
+        self.alive = np.ones(len(keep), dtype=bool)
+        self.size = len(keep)
+        self.dead = 0
+        self.pos = {int(r): i for i, r in enumerate(self.rowids)}
+
+    def sparse_scores(self, query: SparseVector) -> np.ndarray:
+        """Dot product of the query with every stored sparse vector."""
+        if self._inverted is None:
+            postings: dict[int, tuple[list[int], list[float]]] = {}
+            for rowid, (indices, values) in self.sparse.items():
+                position = self.pos.get(rowid)
+                if position is None:
+                    continue
+                for token, weight in zip(indices.tolist(), values.tolist(), strict=False):
+                    entry = postings.setdefault(token, ([], []))
+                    entry[0].append(position)
+                    entry[1].append(weight)
+            self._inverted = {
+                token: (np.asarray(p, dtype=np.int64), np.asarray(w, dtype=np.float32))
+                for token, (p, w) in postings.items()
+            }
+        scores = np.zeros(self.size, dtype=np.float32)
+        for token, weight in zip(query.indices, query.values, strict=False):
+            posting = self._inverted.get(int(token))
+            if posting is not None:
+                np.add.at(scores, posting[0], posting[1] * float(weight))
+        return scores
+
+
+class _Ranking:
+    """Scores of allowed vectors; ``top(k)`` sorts only the best k (argpartition)."""
+
+    def __init__(self, rowids: np.ndarray, scores: np.ndarray, mask: np.ndarray, *, positive=False):
+        valid = mask & (scores > 0) if positive else mask
+        positions = np.flatnonzero(valid)
+        self._rowids = rowids[positions]
+        self._scores = scores[positions]
+
+    def __len__(self) -> int:
+        return len(self._scores)
+
+    def top(self, k: int) -> tuple[np.ndarray, np.ndarray]:
+        k = min(k, len(self._scores))
+        if k <= 0:
+            return self._rowids[:0], self._scores[:0]
+        if k < len(self._scores):
+            idx = np.argpartition(-self._scores, k - 1)[:k]
+        else:
+            idx = np.arange(len(self._scores))
+        idx = idx[np.argsort(-self._scores[idx], kind="stable")]
+        return self._rowids[idx], self._scores[idx]
+
+
+def _normalize(vector: Sequence[float]) -> np.ndarray:
+    array = np.asarray(vector, dtype=np.float32)
+    norm = float(np.linalg.norm(array))
+    return array / norm if norm > 0 else array
+
+
+def _sparse_from_json(raw: str | None):
+    if not raw:
+        return None
+    data = json.loads(raw)
+    return np.asarray(data["i"], dtype=np.int64), np.asarray(data["v"], dtype=np.float32)
+
+
+class SqliteVectorStore(VectorStore):
+    def __init__(self, path: str | Path, *, keyword_search: bool = False, rrf_k: int = 60) -> None:
+        self._path = str(path)
+        if self._path != ":memory:":
+            Path(self._path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self._path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        if self._path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._conn.executescript(_SCHEMA)
+        self._conn.commit()
+        self._lock = threading.RLock()
+        self._keyword = keyword_search
+        self._rrf_k = max(1, rrf_k)
+        self._matrices: dict[str, _Matrix] = {}
+
+    # ------------------------------------------------------------ collections
+
+    def _dim(self, name: str) -> int | None:
+        row = self._conn.execute("SELECT dim FROM collections WHERE name = ?", (name,)).fetchone()
+        return int(row["dim"]) if row else None
+
+    def ensure_collection(
+        self, name: str, *, dense_dim: int, sparse: bool = False, recreate: bool = False
+    ) -> None:
+        with self._lock:
+            if recreate:
+                self._drop(name)
+            existing = self._dim(name)
+            if existing is None:
+                self._conn.execute(
+                    "INSERT INTO collections (name, dim, sparse, created_at) VALUES (?, ?, ?, ?)",
+                    (name, dense_dim, int(sparse), time.time()),
+                )
+                self._conn.commit()
+                logger.info("Created collection '%s' (dense_dim=%d, sparse=%s)", name, dense_dim, sparse)
+            elif existing != dense_dim:
+                raise ValueError(
+                    f"Collection '{name}' stores {existing}-dim vectors but the embedding "
+                    f"model produces {dense_dim}. Recreate the collection and re-index "
+                    "after switching models."
+                )
+
+    def _drop(self, name: str) -> None:
+        self._conn.execute(
+            "DELETE FROM chunks_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE collection = ?)",
+            (name,),
+        )
+        self._conn.execute("DELETE FROM chunks WHERE collection = ?", (name,))
+        self._conn.execute("DELETE FROM collections WHERE name = ?", (name,))
+        self._conn.commit()
+        self._matrices.pop(name, None)
+
+    def list_collections(self) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT name FROM collections ORDER BY name").fetchall()
+        return [row["name"] for row in rows]
+
+    def delete_collection(self, name: str) -> None:
+        with self._lock:
+            self._drop(name)
+        logger.info("Deleted collection '%s'", name)
+
+    def _matrix(self, name: str) -> _Matrix:
+        """In-memory vectors of a collection, loaded from SQLite on first use."""
+        matrix = self._matrices.get(name)
+        if matrix is not None:
+            return matrix
+        dim = self._dim(name)
+        if dim is None:
+            raise ValueError(f"Collection '{name}' does not exist")
+        started = time.perf_counter()
+        matrix = _Matrix(dim)
+        rows = self._conn.execute(
+            "SELECT rowid, dense, sparse FROM chunks WHERE collection = ? ORDER BY rowid", (name,)
+        ).fetchall()
+        if rows:
+            # Bulk build: one join + frombuffer instead of a Python loop per vector.
+            matrix.vectors = np.frombuffer(
+                b"".join(row["dense"] for row in rows), dtype=np.float32
+            ).reshape(len(rows), dim).copy()
+            matrix.rowids = np.fromiter((row["rowid"] for row in rows), np.int64, len(rows))
+            matrix.alive = np.ones(len(rows), dtype=bool)
+            matrix.size = len(rows)
+            matrix.pos = {int(r): i for i, r in enumerate(matrix.rowids)}
+            for row in rows:
+                if row["sparse"]:
+                    matrix.sparse[int(row["rowid"])] = _sparse_from_json(row["sparse"])
+        self._matrices[name] = matrix
+        if matrix.size:
+            logger.info(
+                "Loaded %d vectors for '%s' in %.2fs", matrix.size, name, time.perf_counter() - started
+            )
+        return matrix
+
+    # ------------------------------------------------------------ writes
+
+    def upsert(
+        self,
+        chunks: Sequence[Chunk],
+        dense_vectors: Sequence[Sequence[float]],
+        sparse_vectors: Sequence[SparseVector] | None = None,
+    ) -> int:
+        if not chunks:
+            return 0
+        collection = chunks[0].collection
+        with self._lock:
+            matrix = self._matrix(collection)
+            staged = []
+            with self._conn:  # one transaction per batch
+                for position, chunk in enumerate(chunks):
+                    vector = _normalize(dense_vectors[position])
+                    if vector.shape[0] != matrix.dim:
+                        raise ValueError(
+                            f"vector dim {vector.shape[0]} != collection dim {matrix.dim}"
+                        )
+                    sparse = None
+                    if sparse_vectors is not None and position < len(sparse_vectors):
+                        sv = sparse_vectors[position]
+                        if sv.indices:
+                            sparse = (np.asarray(sv.indices, np.int64), np.asarray(sv.values, np.float32))
+                    sparse_json = (
+                        json.dumps({"i": sparse[0].tolist(), "v": sparse[1].tolist()}) if sparse else None
+                    )
+                    values = (
+                        chunk.source_path, chunk.relative_path, chunk.content_type.value,
+                        chunk.chunk_index, chunk.file_hash, chunk.text,
+                        json.dumps(chunk.metadata, ensure_ascii=False), vector.tobytes(), sparse_json,
+                    )
+                    row = self._conn.execute(
+                        "SELECT rowid FROM chunks WHERE collection = ? AND id = ?", (collection, chunk.id)
+                    ).fetchone()
+                    if row is None:
+                        rowid = self._conn.execute(
+                            "INSERT INTO chunks (source_path, relative_path, content_type, chunk_index, "
+                            "file_hash, text, metadata, dense, sparse, id, collection) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (*values, chunk.id, collection),
+                        ).lastrowid
+                    else:
+                        rowid = int(row["rowid"])
+                        self._conn.execute(
+                            "UPDATE chunks SET source_path = ?, relative_path = ?, content_type = ?, "
+                            "chunk_index = ?, file_hash = ?, text = ?, metadata = ?, dense = ?, "
+                            "sparse = ? WHERE rowid = ?",
+                            (*values, rowid),
+                        )
+                        self._conn.execute("DELETE FROM chunks_fts WHERE rowid = ?", (rowid,))
+                    self._conn.execute(
+                        "INSERT INTO chunks_fts (rowid, tokens) VALUES (?, ?)",
+                        (rowid, fts_tokens(chunk.text)),
+                    )
+                    staged.append((rowid, vector, sparse))
+            # Memory only changes after the transaction committed.
+            for rowid, vector, sparse in staged:
+                matrix.put(rowid, vector, sparse)
+        return len(chunks)
+
+    def _delete_where(self, collection: str, clause: str, params: tuple) -> None:
+        with self._lock:
+            rowids = [
+                int(r["rowid"])
+                for r in self._conn.execute(
+                    f"SELECT rowid FROM chunks WHERE collection = ? AND {clause}",
+                    (collection, *params),
+                )
+            ]
+            if not rowids:
+                return
+            with self._conn:
+                for start in range(0, len(rowids), 500):
+                    part = rowids[start : start + 500]
+                    marks = ",".join("?" * len(part))
+                    self._conn.execute(f"DELETE FROM chunks_fts WHERE rowid IN ({marks})", part)
+                    self._conn.execute(f"DELETE FROM chunks WHERE rowid IN ({marks})", part)
+            matrix = self._matrices.get(collection)
+            if matrix is not None:
+                matrix.remove(rowids)
+
+    def delete_by_source(self, collection: str, source_path: str) -> None:
+        self._delete_where(collection, "source_path = ?", (source_path,))
+
+    def delete_stale_by_source(self, collection: str, source_path: str, keep_hash: str) -> None:
+        # Uses the (collection, source_path) index: no full scan, cheap for new files.
+        self._delete_where(collection, "source_path = ? AND file_hash != ?", (source_path, keep_hash))
+
+    def count(self, collection: str) -> int:
+        with self._lock:
+            if self._dim(collection) is None:
+                raise ValueError(f"Collection '{collection}' does not exist")
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM chunks WHERE collection = ?", (collection,)
+            ).fetchone()
+        return int(row["n"])
+
+    # ------------------------------------------------------------ search
+
+    def search(
+        self,
+        collection: str,
+        *,
+        query_dense: Sequence[float] | None,
+        query_sparse: SparseVector | None,
+        limit: int,
+        mode: SearchMode = SearchMode.HYBRID,
+        search_filter: SearchFilter | None = None,
+        query_text: str | None = None,
+    ) -> list[SearchResult]:
+        if limit <= 0:
+            return []
+        with self._lock:
+            matrix = self._matrix(collection)
+            if matrix.size == 0:
+                return []
+            mask = matrix.alive[: matrix.size].copy()
+            if _has_server_filter(search_filter):
+                where, params = _filter_sql(collection, search_filter)
+                allowed = np.fromiter(
+                    (r[0] for r in self._conn.execute(f"SELECT c.rowid FROM chunks c WHERE {where}", params)),
+                    dtype=np.int64,
+                )
+                if allowed.size == 0:
+                    return []
+                # kind="table": lookup table over the rowid range, much faster
+                # than the default sort-based isin for large integer sets.
+                mask &= np.isin(matrix.rowids[: matrix.size], allowed, kind="table")
+            has_sparse = query_sparse is not None and bool(query_sparse.indices)
+            pool = max(limit * 4, 50)  # per-list depth fed into RRF
+
+            dense_ranked = None
+            if query_dense is not None:
+                q = _normalize(query_dense)
+                dense_ranked = self._rank(matrix, matrix.vectors[: matrix.size] @ q, mask)
+            lists: dict[str, list[tuple[int, float]]] = {}
+            if mode is SearchMode.SPARSE and has_sparse:
+                ranked = self._rank(matrix, matrix.sparse_scores(query_sparse), mask, positive=True)
+                return self._results(collection, ranked, limit, search_filter, "sparse")
+            if mode is SearchMode.HYBRID:
+                if dense_ranked is not None:
+                    lists["dense"] = self._take(collection, dense_ranked, pool, search_filter)
+                if has_sparse:
+                    ranked = self._rank(matrix, matrix.sparse_scores(query_sparse), mask, positive=True)
+                    lists["sparse"] = self._take(collection, ranked, pool, search_filter)
+                elif self._keyword and query_text:
+                    lists["keyword"] = self._keyword_hits(collection, query_text, pool, search_filter)
+                if len([v for v in lists.values() if v]) > 1:
+                    return self._rrf(collection, lists, limit)
+            if dense_ranked is None:
+                return []
+            return self._results(collection, dense_ranked, limit, search_filter, "dense")
+
+    @staticmethod
+    def _rank(matrix: _Matrix, scores: np.ndarray, mask: np.ndarray, *, positive: bool = False):
+        return _Ranking(matrix.rowids[: matrix.size], scores, mask, positive=positive)
+
+    def _fetch(self, rowids: Sequence[int]) -> dict[int, sqlite3.Row]:
+        rows: dict[int, sqlite3.Row] = {}
+        for start in range(0, len(rowids), 500):
+            part = [int(r) for r in rowids[start : start + 500]]
+            marks = ",".join("?" * len(part))
+            for row in self._conn.execute(
+                f"SELECT {_ROW_COLUMNS} FROM chunks WHERE rowid IN ({marks})", part
+            ):
+                rows[int(row["rowid"])] = row
+        return rows
+
+    def _take(self, collection: str, ranked, n: int, f: SearchFilter | None) -> list[tuple[int, float]]:
+        """Top *n* (rowid, score) that also pass the client-side path filter.
+        Keeps reading down the ranking, so a path filter never returns fewer
+        than *n* results while matches exist."""
+        if not (f and f.has_client_side):
+            rowids, scores = ranked.top(n)
+            return [(int(r), float(s)) for r, s in zip(rowids, scores, strict=False)]
+        depth = max(n * 4, 200)
+        while True:
+            rowids, scores = ranked.top(depth)
+            rows = self._fetch(rowids)
+            kept = [
+                (int(r), float(s))
+                for r, s in zip(rowids, scores, strict=False)
+                if (row := rows.get(int(r))) is not None and _passes_path(row["relative_path"], f)
+            ]
+            if len(kept) >= n or depth >= len(ranked):
+                return kept[:n]
+            depth *= 4
+
+    def _keyword_hits(self, collection: str, text: str, n: int, f: SearchFilter | None):
+        match = fts_query(text)
+        if not match:
+            return []
+        where, params = _filter_sql(collection, f)
+        sql = (
+            "SELECT c.rowid AS rowid, c.relative_path AS rp, bm25(chunks_fts) AS s "
+            "FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid "
+            f"WHERE chunks_fts MATCH ? AND {where} ORDER BY s LIMIT ?"
+        )
+        depth = n * 4 if f and f.has_client_side else n
+        try:
+            rows = self._conn.execute(sql, [match, *params, depth]).fetchall()
+        except sqlite3.OperationalError as exc:  # malformed MATCH expression
+            logger.debug("FTS query failed for %r: %s", text, exc)
+            return []
+        hits = [(int(r["rowid"]), -float(r["s"])) for r in rows if _passes_path(r["rp"], f)]
+        return hits[:n]
+
+    def _to_results(self, collection: str, scored, matched: dict[int, str]) -> list[SearchResult]:
+        rows = self._fetch([rowid for rowid, _ in scored])
+        results = []
+        for rowid, score in scored:
+            row = rows.get(rowid)
+            if row is None:
+                continue
+            results.append(
+                SearchResult(
+                    id=row["id"],
+                    score=score,
+                    text=row["text"],
+                    collection=row["collection"] or collection,
+                    source_path=row["source_path"],
+                    relative_path=row["relative_path"],
+                    content_type=ContentType(row["content_type"]),
+                    chunk_index=int(row["chunk_index"]),
+                    metadata=json.loads(row["metadata"] or "{}"),
+                    matched_by=matched.get(rowid, "dense"),
+                )
+            )
+        return results
+
+    def _results(self, collection, ranked, limit, f, matched_by: str) -> list[SearchResult]:
+        scored = self._take(collection, ranked, limit, f)
+        return self._to_results(collection, scored, {rowid: matched_by for rowid, _ in scored})
+
+    def _rrf(self, collection: str, lists: dict[str, list[tuple[int, float]]], limit: int):
+        fused: dict[int, float] = {}
+        sources: dict[int, set[str]] = {}
+        for name, hits in lists.items():
+            for rank, (rowid, _) in enumerate(hits, start=1):
+                fused[rowid] = fused.get(rowid, 0.0) + 1.0 / (self._rrf_k + rank)
+                sources.setdefault(rowid, set()).add(name)
+        best = sorted(fused.items(), key=lambda item: item[1], reverse=True)[:limit]
+        matched = {r: ("hybrid" if len(sources[r]) > 1 else next(iter(sources[r]))) for r, _ in best}
+        return self._to_results(collection, best, matched)
+
+    # ------------------------------------------------------------ misc
+
+    def warm(self) -> None:
+        """Load every collection's vectors into memory (background preload),
+        so the first search does not pay the load (~5s per 100k vectors)."""
+        for name in self.list_collections():
+            with self._lock:
+                self._matrix(name)
+
+    def health(self) -> dict:
+        try:
+            with self._lock:
+                collections = self.list_collections()
+                loaded = {name: m.size - m.dead for name, m in self._matrices.items()}
+            return {
+                "backend": "sqlite",
+                "status": "ok",
+                "path": self._path,
+                "collections": collections,
+                "loaded_vectors": loaded,
+                "keyword_search": self._keyword,
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {"backend": "sqlite", "status": "error", "detail": str(exc)}
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                logger.debug("Failed to close SQLite store", exc_info=True)
+            self._matrices.clear()

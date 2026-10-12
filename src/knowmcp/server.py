@@ -1,0 +1,466 @@
+from __future__ import annotations
+
+import time
+from collections.abc import Sequence
+from functools import partial
+from typing import Any
+
+import anyio
+from mcp.server.fastmcp import FastMCP
+
+from .app import get_app
+from .config import get_settings
+from .http_guards import AuthGuard, HostGuard, validate_binding
+from .logging import get_logger, setup_logging
+from .models import ContentType
+from .tasks import get_task_manager
+from .vectorstore.base import SearchMode
+
+logger = get_logger(__name__)
+
+_settings = get_settings()
+mcp: FastMCP = FastMCP(
+    name=_settings.server.name,
+    instructions=_settings.server.instructions,
+    host=_settings.server.host,
+    port=_settings.server.port,
+)
+
+
+async def _run(func, *args, **kwargs):
+    return await anyio.to_thread.run_sync(partial(func, *args, **kwargs))
+
+
+def _parse_content_types(values: Sequence[str] | None) -> list[ContentType] | None:
+    if not values:
+        return None
+    result: list[ContentType] = []
+    for value in values:
+        try:
+            result.append(ContentType(value))
+        except ValueError:
+            continue
+    return result or None
+
+
+def _parse_mode(value: str) -> SearchMode:
+    try:
+        return SearchMode(value)
+    except ValueError:
+        return SearchMode.HYBRID
+
+
+def _should_run_async(settings, text: str | None = None) -> bool:
+    """Whether an add* tool should run in the background.
+
+    ``add_url`` (text is None) always runs in the background; ``add_text`` only
+    when the payload is large enough that embedding could exceed a client's
+    tool-call timeout.
+    """
+    if not settings.server.mcp_index_async:
+        return False
+    if text is None:
+        return True
+    return len(text) >= settings.server.add_text_async_chars
+
+
+@mcp.tool()
+async def search(
+    collection: str,
+    query: str,
+    limit: int = 5,
+    mode: str = "hybrid",
+    content_types: list[str] | None = None,
+    path_prefix: str | None = None,
+    filter: str | None = None,
+    rerank: bool = True,
+) -> dict[str, Any]:
+    """Search a knowledge collection and return the most relevant chunks.
+
+    Args:
+        collection: target collection / knowledge base name.
+        query: natural-language or code search query.
+        limit: maximum number of chunks to return.
+        mode: retrieval mode, one of "hybrid", "dense", "sparse".
+        content_types: optional filter, e.g. ["markdown", "code"].
+        path_prefix: optional filter on relative source path.
+        filter: optional filter expression, e.g. "type=code AND lang=python".
+        rerank: whether to rerank candidates before returning (default true).
+    """
+    app = get_app()
+    started = time.perf_counter()
+    results = await _run(
+        app.retrieval.search,
+        collection,
+        query,
+        limit=limit,
+        mode=_parse_mode(mode),
+        content_types=_parse_content_types(content_types),
+        path_prefix=path_prefix,
+        filter_expr=filter,
+        rerank=rerank,
+    )
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+    return {
+        "collection": collection,
+        "query": query,
+        "mode": mode,
+        "count": len(results),
+        "elapsed_ms": elapsed_ms,
+        "truncated": any(result.truncated for result in results),
+        "results": [result.model_dump(mode="json") for result in results],
+    }
+
+
+@mcp.tool()
+async def search_across(
+    collections: list[str],
+    query: str,
+    limit: int = 5,
+    mode: str = "hybrid",
+    content_types: list[str] | None = None,
+    path_prefix: str | None = None,
+    filter: str | None = None,
+    rerank: bool = True,
+) -> dict[str, Any]:
+    """Search multiple collections at once and merge the results.
+
+    Args:
+        collections: collection names to search.
+        query: natural-language or code search query.
+        limit: maximum number of merged chunks to return.
+        mode: retrieval mode, one of "hybrid", "dense", "sparse".
+        content_types: optional filter, e.g. ["markdown", "code"].
+        path_prefix: optional filter on relative source path.
+        filter: optional filter expression, e.g. "type=markdown AND path^=docs/".
+        rerank: whether to rerank candidates before returning (default true).
+    """
+    app = get_app()
+    started = time.perf_counter()
+    results = await _run(
+        app.retrieval.search_many,
+        collections,
+        query,
+        limit=limit,
+        mode=_parse_mode(mode),
+        content_types=_parse_content_types(content_types),
+        path_prefix=path_prefix,
+        filter_expr=filter,
+        rerank=rerank,
+    )
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+    return {
+        "collections": collections,
+        "query": query,
+        "mode": mode,
+        "count": len(results),
+        "elapsed_ms": elapsed_ms,
+        "truncated": any(result.truncated for result in results),
+        "results": [result.model_dump(mode="json") for result in results],
+    }
+
+
+@mcp.tool()
+async def index_path(
+    collection: str,
+    path: str,
+    include: list[str] | None = None,
+    exclude: list[str] | None = None,
+    content_types: list[str] | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Index a local file or directory into a collection (incremental by default).
+
+    Args:
+        collection: destination collection / knowledge base name.
+        path: absolute or relative path to a file or directory.
+        include: glob patterns to include (default: everything).
+        exclude: glob patterns to exclude.
+        content_types: restrict to given content types, e.g. ["markdown", "code"].
+        force: reindex even unchanged files.
+    """
+    app = get_app()
+    if get_settings().server.mcp_index_async:
+        task_id = get_task_manager().submit(
+            lambda: app.pipeline.index_path(
+                collection,
+                path,
+                include=include,
+                exclude=exclude,
+                content_types=_parse_content_types(content_types),
+                force=force,
+            ).model_dump(mode="json")
+        )
+        return {
+            "collection": collection,
+            "path": path,
+            "task_id": task_id,
+            "status": "queued",
+            "hint": "poll task_status(task_id) for progress and the final IndexStats",
+        }
+    stats = await _run(
+        app.pipeline.index_path,
+        collection,
+        path,
+        include=include,
+        exclude=exclude,
+        content_types=_parse_content_types(content_types),
+        force=force,
+    )
+    return stats.model_dump(mode="json")
+
+
+@mcp.tool()
+async def task_status(task_id: str) -> dict[str, Any]:
+    """Get the status/result of an async indexing task returned by index_path."""
+    task = get_task_manager().get(task_id)
+    if task is None:
+        return {"task_id": task_id, "status": "not_found"}
+    return task
+
+
+@mcp.tool()
+async def add_text(
+    collection: str,
+    text: str,
+    source: str,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Add a raw text document directly to a collection.
+
+    Args:
+        collection: destination collection name.
+        text: document content.
+        source: logical source identifier (used for updates/deletes).
+        metadata: optional metadata attached to the chunk.
+    """
+    app = get_app()
+    settings = get_settings()
+    if _should_run_async(settings, text):
+        task_id = get_task_manager().submit(
+            lambda: {
+                "collection": collection,
+                "source": source,
+                "chunks_written": app.pipeline.add_text(
+                    collection, text, source=source, metadata=metadata
+                ),
+            }
+        )
+        return {
+            "collection": collection,
+            "source": source,
+            "task_id": task_id,
+            "status": "queued",
+            "hint": "large add_text ran in the background; poll task_status(task_id)",
+        }
+    count = await _run(
+        app.pipeline.add_text, collection, text, source=source, metadata=metadata
+    )
+    return {"collection": collection, "source": source, "chunks_written": count}
+
+
+@mcp.tool()
+async def add_url(
+    collection: str,
+    url: str,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Fetch a web page and index its text content into a collection.
+
+    Args:
+        collection: destination collection name.
+        url: page URL to fetch.
+        metadata: optional metadata attached to every chunk.
+    """
+    app = get_app()
+    settings = get_settings()
+    if _should_run_async(settings):
+        task_id = get_task_manager().submit(
+            lambda: {
+                "collection": collection,
+                "url": url,
+                "chunks_written": app.pipeline.add_url(
+                    collection, url, metadata=metadata
+                ),
+            }
+        )
+        return {
+            "collection": collection,
+            "url": url,
+            "task_id": task_id,
+            "status": "queued",
+            "hint": "add_url runs in the background; poll task_status(task_id)",
+        }
+    count = await _run(
+        app.pipeline.add_url, collection, url, metadata=metadata
+    )
+    return {"collection": collection, "url": url, "chunks_written": count}
+
+
+@mcp.tool()
+async def list_collections() -> dict[str, Any]:
+    """List all knowledge collections with their file/chunk/vector counts."""
+    app = get_app()
+
+    def _collect() -> list[dict[str, Any]]:
+        names = app.store.list_collections()
+        return [app.pipeline.collection_stats(name) for name in names]
+
+    collections = await _run(_collect)
+    return {"count": len(collections), "collections": collections}
+
+
+@mcp.tool()
+async def create_collection(name: str, recreate: bool = False) -> dict[str, Any]:
+    """Create a knowledge collection.
+
+    Args:
+        name: collection name.
+        recreate: drop and recreate if it already exists.
+    """
+    app = get_app()
+    await _run(app.pipeline.ensure_collection, name, recreate=recreate)
+    return {"collection": name, "created": True, "recreated": recreate}
+
+
+@mcp.tool()
+async def delete_collection(name: str) -> dict[str, Any]:
+    """Delete a knowledge collection and its manifest entries."""
+    app = get_app()
+    await _run(app.pipeline.delete_collection, name)
+    return {"collection": name, "deleted": True}
+
+
+@mcp.tool()
+async def delete_document(collection: str, source: str) -> dict[str, Any]:
+    """Delete a single document (by its source identifier) from a collection."""
+    app = get_app()
+    await _run(app.pipeline.delete_document, collection, source)
+    return {"collection": collection, "source": source, "deleted": True}
+
+
+@mcp.tool()
+async def collection_stats(collection: str) -> dict[str, Any]:
+    """Return file/chunk/vector counts for a collection."""
+    app = get_app()
+    return await _run(app.pipeline.collection_stats, collection)
+
+
+@mcp.tool()
+async def health() -> dict[str, Any]:
+    """Report health of the embedding provider and vector store."""
+    app = get_app()
+    return (await _run(app.health)).model_dump(mode="json")
+
+
+def _mcp_lifespan(_app):
+    """Starlette lifespan: start/stop the Streamable HTTP session manager.
+
+    ``session_manager.run()`` returns an async context manager, which is exactly
+    what Starlette's ``lifespan`` expects (this mirrors FastMCP's own usage).
+    """
+    return mcp.session_manager.run()
+
+
+def build_mcp_app(rest_app=None):
+    """One uvicorn app per port serving:
+
+    - MCP over HTTP+SSE (/sse, /messages/) and Streamable HTTP (/mcp);
+    - optionally the plain-HTTP REST API (/api/*) and console page, mounted last,
+      so non-MCP agents can use the same address.
+
+    The Streamable HTTP app owns the session-manager lifespan.
+    """
+    from starlette.applications import Starlette
+    from starlette.middleware import Middleware
+    from starlette.routing import Mount
+
+    from .config import get_settings
+
+    sse_app = mcp.sse_app()
+    streamable_app = mcp.streamable_http_app()
+    routes = [*sse_app.routes, *streamable_app.routes]
+    if rest_app is not None:
+        routes.append(Mount("/", app=rest_app))
+    server_settings = get_settings().server
+    return Starlette(
+        routes=routes,
+        lifespan=_mcp_lifespan,
+        middleware=[
+            # Order matters: host check first (cheap), then auth.
+            Middleware(HostGuard, allowed_hosts=server_settings.allowed_hosts),
+            Middleware(AuthGuard, token=server_settings.token),
+        ],
+    )
+
+
+def main() -> None:
+    settings = get_settings()
+    setup_logging(settings.server.log_level, settings.server.log_format)
+
+    validate_binding(settings.server.host, settings.server.token)
+    if settings.server.host not in {"127.0.0.1", "localhost", "::1", ""}:
+        logger.warning(
+            "Serving on %s (network-accessible). All requests must send "
+            "'Authorization: Bearer <token>'. Add your IP/hostname to "
+            "KNOWMCP_SERVER__ALLOWED_HOSTS too.",
+            settings.server.host,
+        )
+
+    app = get_app()
+    app.bootstrap()
+    app.watcher.start()
+
+    if not settings.indexing.allowed_roots:
+        logger.warning(
+            "KNOWMCP_INDEXING__ALLOWED_ROOTS is empty — index_path (MCP and REST) can "
+            "read any local file. Set it to restrict indexing to trusted roots."
+        )
+
+    console_app = None
+    if settings.ui.enabled or settings.ui.api_on_mcp:
+        try:
+            from .webui import create_web_app
+
+            console_app = create_web_app(app, settings)
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to build Web console; continuing without it")
+    if settings.ui.enabled and console_app is not None:
+        try:
+            from .webui import start_ui_server
+
+            start_ui_server(console_app, settings)
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to start Web UI; continuing without it")
+    try:
+        import uvicorn
+    except ImportError:  # pragma: no cover
+        logger.error("uvicorn is required to serve MCP; install it (pip install uvicorn)")
+        app.close()
+        return
+
+    rest_on_mcp = console_app if (settings.ui.api_on_mcp and console_app is not None) else None
+    mcp_app = build_mcp_app(rest_on_mcp)
+    logger.info(
+        "Starting MCP server on %s:%s  (SSE: /sse, Streamable HTTP: /mcp%s)",
+        settings.server.host,
+        settings.server.port,
+        ", REST: /api/*" if rest_on_mcp is not None else "",
+    )
+    server = uvicorn.Server(
+        uvicorn.Config(
+            mcp_app,
+            host=settings.server.host,
+            port=settings.server.port,
+            log_level=settings.server.log_level.lower(),
+            access_log=False,
+        )
+    )
+    try:
+        server.run()
+    finally:
+        app.close()
+
+
+if __name__ == "__main__":
+    main()

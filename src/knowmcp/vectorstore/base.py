@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from enum import StrEnum
+
+from ..embeddings.base import SparseVector
+from ..models import Chunk, SearchFilter, SearchResult
+
+
+class SearchMode(StrEnum):
+    DENSE = "dense"
+    SPARSE = "sparse"
+    HYBRID = "hybrid"
+
+
+class VectorStore(ABC):
+    """Vector database abstraction. Swap Qdrant for another backend by
+    implementing this interface."""
+
+    @abstractmethod
+    def ensure_collection(
+        self,
+        name: str,
+        *,
+        dense_dim: int,
+        sparse: bool = False,
+        recreate: bool = False,
+    ) -> None: ...
+
+    @abstractmethod
+    def list_collections(self) -> list[str]: ...
+
+    @abstractmethod
+    def delete_collection(self, name: str) -> None: ...
+
+    @abstractmethod
+    def upsert(
+        self,
+        chunks: Sequence[Chunk],
+        dense_vectors: Sequence[Sequence[float]],
+        sparse_vectors: Sequence[SparseVector] | None = None,
+    ) -> int: ...
+
+    @abstractmethod
+    def delete_by_source(self, collection: str, source_path: str) -> None: ...
+
+    @abstractmethod
+    def delete_stale_by_source(
+        self, collection: str, source_path: str, keep_hash: str
+    ) -> None:
+        """Delete stored points for *source_path* whose content hash is not
+        *keep_hash* (used to replace a document's vectors without a gap)."""
+
+    @abstractmethod
+    def count(self, collection: str) -> int: ...
+
+    @abstractmethod
+    def search(
+        self,
+        collection: str,
+        *,
+        query_dense: Sequence[float] | None,
+        query_sparse: SparseVector | None,
+        limit: int,
+        mode: SearchMode = SearchMode.HYBRID,
+        search_filter: SearchFilter | None = None,
+        query_text: str | None = None,
+    ) -> list[SearchResult]:
+        """``query_text`` lets backends with keyword search (SQLite FTS5) fuse
+        it in; vector-only backends ignore it."""
+
+    def health(self) -> dict:
+        return {"backend": type(self).__name__}
+
+    def close(self) -> None:
+        """Release backend resources (connections, file handles). Optional."""
+        return None

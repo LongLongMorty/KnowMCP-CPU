@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from ..embeddings.base import EmbeddingProvider
+from ..filters import merge_filters, parse_filter_expr
+from ..models import ContentType, SearchFilter, SearchResult
+from ..rerank import NoopReranker, Reranker
+from ..vectorstore.base import SearchMode, VectorStore
+
+
+class RetrievalService:
+    def __init__(
+        self,
+        embedding: EmbeddingProvider,
+        store: VectorStore,
+        reranker: Reranker | None = None,
+        candidate_multiplier: int = 4,
+        min_score: float = 0.0,
+        max_per_source: int = 0,
+        max_limit: int = 20,
+        max_response_chars: int = 12_000,
+    ) -> None:
+        self._embedding = embedding
+        self._store = store
+        self._reranker = reranker or NoopReranker()
+        self._candidate_multiplier = max(1, candidate_multiplier)
+        self._min_score = max(0.0, min_score)
+        self._max_per_source = max(0, max_per_source)
+        self._max_limit = max(0, max_limit)
+        self._max_response_chars = max(0, max_response_chars)
+
+    @property
+    def store(self) -> VectorStore:
+        return self._store
+
+    @property
+    def reranker(self) -> Reranker:
+        return self._reranker
+
+    def _effective_limit(self, limit: int) -> int:
+        """Clamp a client-requested limit to the configured hard cap."""
+        if limit <= 0:
+            return 0
+        if self._max_limit > 0:
+            return min(limit, self._max_limit)
+        return limit
+
+    def _apply_budget(self, results: list[SearchResult]) -> list[SearchResult]:
+        """Clip/drop results so the total returned text fits the char budget."""
+        if self._max_response_chars <= 0:
+            return results
+        remaining = self._max_response_chars
+        kept: list[SearchResult] = []
+        for result in results:
+            if remaining <= 0:
+                break
+            if len(result.text) > remaining:
+                result.text = result.text[:remaining]
+                result.truncated = True
+            remaining -= len(result.text)
+            kept.append(result)
+        return kept
+
+    def search(
+        self,
+        collection: str,
+        query: str,
+        *,
+        limit: int = 5,
+        mode: SearchMode = SearchMode.HYBRID,
+        content_types: Sequence[ContentType] | None = None,
+        path_prefix: str | None = None,
+        search_filter: SearchFilter | None = None,
+        filter_expr: str | None = None,
+        rerank: bool = True,
+    ) -> list[SearchResult]:
+        limit = self._effective_limit(limit)
+        if limit <= 0:
+            return []
+        search_filter = self._resolve_filter(
+            content_types, path_prefix, search_filter, filter_expr
+        )
+        candidates = limit * (self._candidate_multiplier if rerank else 1)
+        results = self._query(
+            collection, query, candidates, mode, search_filter
+        )
+        if rerank:
+            ranked = self._reranker.rerank(query, results, len(results))
+        else:
+            ranked = sorted(results, key=lambda r: r.score, reverse=True)
+        ranked = self._limit_per_source(self._dedup(ranked))
+        return self._apply_budget(ranked[:limit])
+
+    def search_many(
+        self,
+        collections: Sequence[str],
+        query: str,
+        *,
+        limit: int = 5,
+        mode: SearchMode = SearchMode.HYBRID,
+        content_types: Sequence[ContentType] | None = None,
+        path_prefix: str | None = None,
+        search_filter: SearchFilter | None = None,
+        filter_expr: str | None = None,
+        rerank: bool = True,
+    ) -> list[SearchResult]:
+        limit = self._effective_limit(limit)
+        if limit <= 0 or not collections:
+            return []
+        search_filter = self._resolve_filter(
+            content_types, path_prefix, search_filter, filter_expr
+        )
+        per_collection = max(limit, 1) * (
+            self._candidate_multiplier if rerank else 1
+        )
+        merged: list[SearchResult] = []
+        for collection in collections:
+            merged.extend(
+                self._query(collection, query, per_collection, mode, search_filter)
+            )
+        if rerank:
+            ranked = self._reranker.rerank(query, merged, len(merged))
+        else:
+            ranked = sorted(merged, key=lambda result: result.score, reverse=True)
+        ranked = self._limit_per_source(self._dedup(ranked))
+        return self._apply_budget(ranked[:limit])
+
+    @staticmethod
+    def _dedup(results: list[SearchResult]) -> list[SearchResult]:
+        """Drop duplicate chunks (same text), keeping the highest-ranked one."""
+        seen: set[str] = set()
+        unique: list[SearchResult] = []
+        for result in results:
+            key = (result.text or "").strip()
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(result)
+        return unique
+
+    def _limit_per_source(self, results: list[SearchResult]) -> list[SearchResult]:
+        """Keep at most N chunks per source document (diversity)."""
+        if self._max_per_source <= 0:
+            return results
+        counts: dict[str, int] = {}
+        kept: list[SearchResult] = []
+        for result in results:
+            source = result.source_path or result.relative_path
+            if counts.get(source, 0) >= self._max_per_source:
+                continue
+            counts[source] = counts.get(source, 0) + 1
+            kept.append(result)
+        return kept
+
+    def _query(
+        self,
+        collection: str,
+        query: str,
+        limit: int,
+        mode: SearchMode,
+        search_filter: SearchFilter | None,
+    ) -> list[SearchResult]:
+        dense, sparse, effective_mode = self._query_vectors(query, mode)
+        results = self._store.search(
+            collection,
+            query_dense=dense,
+            query_sparse=sparse,
+            limit=limit,
+            mode=effective_mode,
+            search_filter=search_filter if search_filter and not search_filter.is_empty() else None,
+            query_text=query,
+        )
+        # min_score applies to dense/sparse similarity scores only (RRF hybrid
+        # scores are rank-based and not comparable to a fixed threshold).
+        if self._min_score > 0 and effective_mode != SearchMode.HYBRID:
+            results = [r for r in results if r.score >= self._min_score]
+        return results
+
+    def _query_vectors(self, query: str, mode: SearchMode):
+        """Compute query vectors, using single-pass embed_query_full for hybrid mode."""
+        dense = None
+        sparse = None
+
+        # Hybrid mode: compute both in a single pass (2-3x faster when provider supports it).
+        if mode == SearchMode.HYBRID and self._embedding.supports_sparse:
+            dense, sparse = self._embedding.embed_query_full(query)
+        else:
+            # Dense or sparse only: use dedicated methods.
+            if mode in (SearchMode.DENSE, SearchMode.HYBRID):
+                dense = self._embedding.embed_query(query)
+            if mode == SearchMode.SPARSE and self._embedding.supports_sparse:
+                sparse = self._embedding.embed_query_sparse(query)
+
+        # Fallback: if nothing was computed, default to dense.
+        if dense is None and sparse is None:
+            dense = self._embedding.embed_query(query)
+            mode = SearchMode.DENSE
+
+        return dense, sparse, mode
+
+    @staticmethod
+    def _resolve_filter(
+        content_types: Sequence[ContentType] | None,
+        path_prefix: str | None,
+        search_filter: SearchFilter | None,
+        filter_expr: str | None,
+    ) -> SearchFilter:
+        explicit = SearchFilter(
+            content_types=list(content_types) if content_types else None,
+            path_prefix=path_prefix,
+        )
+        return merge_filters(explicit, search_filter, parse_filter_expr(filter_expr))
