@@ -197,9 +197,25 @@ delete_document(collection="myproject", source="D:/code/myproject/old.py")
 | `heading="Getting Started"` | 元数据精确匹配 |
 | `A AND B` | 组合（当前仅支持 AND） |
 
-## 5. 自动增量（文件监听）
+## 5. 保持更新（自动同步 + 文件监听）
 
-在 `.env` 中配置监视目录，服务启动后自动增量更新：
+**默认就会自动同步，不用额外配置。** 用 `index_path` 或 Web 控制台索引过的文件夹会登记为同步源，之后：
+
+- 服务启动时对账一次：补上关机期间的新增、修改、删除；
+- 之后每 10 分钟对账一次（`KNOWMCP_SYNC__INTERVAL_MINUTES`），顺带重试之前失败的文件（如当时被 Word 占用）；
+- 向量缺失的文件（迁移、崩溃、手动删除导致）会被自动重新索引；
+- 文件夹暂时找不到时只标记为 `missing`，不会删除已索引的内容。
+
+对账是增量的：没变的文件只比较大小和修改时间，1000 个文件约 0.16 秒。相关工具：
+
+```
+sync(collection="myproject")          # 立即同步（后台执行，返回 task_id）
+sync_status()                         # 各文件夹上次同步时间、状态（ok / partial / error / missing）和错误
+unsync(collection="myproject")        # 停止同步（已索引的内容保留）
+index_path(..., keep_synced=false)    # 一次性导入，不登记
+```
+
+**想让改动在几秒内生效**，再开启文件监听（这里配置的目录也会自动登记为同步源）：
 
 ```env
 KNOWMCP_WATCH__ENABLED=true
@@ -234,15 +250,18 @@ KNOWMCP_WATCH__TARGETS=[{"path":"D:/code/myproject","collection":"myproject"}]
 |---|---|
 | `search` | 单库检索（`mode`/`filter`/`rerank`） |
 | `search_across` | 跨库检索合并 |
-| `index_path` | 索引文件/目录（增量、`force`）；**异步返回 `task_id`** |
+| `index_path` | 索引文件/目录（增量、`force`）；**异步返回 `task_id`**；目录默认登记为同步源（`keep_synced=false` 不登记） |
 | `task_status` | 查异步索引任务状态/结果 |
+| `sync` | 立即同步已登记的文件夹（后台，返回 `task_id`） |
+| `sync_status` | 同步源列表及各自上次同步时间、状态、错误 |
+| `unsync` | 停止同步某个集合 / 文件夹（内容保留） |
 | `add_text` | 写入一段文本；≥ `KNOWMCP_SERVER__ADD_TEXT_ASYNC_CHARS`（默认 50000 字）转后台返回 `task_id` |
 | `add_url` | 抓取网页并索引；默认后台返回 `task_id`（`MCP_INDEX_ASYNC=false` 时同步） |
 | `list_collections` | 列出所有集合，返回 `{count, collections[]}` |
 | `collection_stats` | 单集合文件/分块/向量统计 |
 | `create_collection` / `delete_collection` | 建/删库 |
 | `delete_document` | 按来源删文档 |
-| `health` | 健康状态（含版本、模型、重排、监听） |
+| `health` | 健康状态（含版本、模型、重排、监听、同步：源数量与失败的源） |
 
 ## 8. 配置速查表
 

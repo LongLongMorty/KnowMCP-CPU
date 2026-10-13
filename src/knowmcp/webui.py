@@ -152,7 +152,7 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
             return json_error("该集合还没有上传的文件", status=404)
         force = bool(payload.get("force", False))
         task_id = tasks.submit(
-            lambda: app.pipeline.index_path(
+            lambda: app.sync.index_and_register(
                 collection, str(target), force=force, progress=tasks.report
             ).model_dump(mode="json")
         )
@@ -189,9 +189,11 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         if not any(target == root or root in target.parents for root in roots):
             return json_error("path not allowed", status=403)
         force = bool(payload.get("force", False))
+        keep_synced = payload.get("keep_synced")
         task_id = tasks.submit(
-            lambda: app.pipeline.index_path(
-                collection, path, force=force, progress=tasks.report
+            lambda: app.sync.index_and_register(
+                collection, path, force=force, progress=tasks.report,
+                keep_synced=None if keep_synced is None else bool(keep_synced),
             ).model_dump(mode="json")
         )
         return JSONResponse({"collection": collection, "path": path, "task_id": task_id})
@@ -676,7 +678,7 @@ async function doSearch() {
     const data = await api(url);
     $("results").innerHTML = data.results.length
       ? data.results.map((r) => `<div class="res">
-          <div class="meta">${esc(r.relative_path)} · ${esc(r.content_type)} · score ${Number(r.score).toFixed(3)} · ${esc(r.matched_by)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}</div>
+          <div class="meta">${esc(r.relative_path)} · ${esc(r.content_type)} · score ${Number(r.score).toFixed(3)} · ${esc(r.matched_by)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}${r.modified_at ? " · 修改于 " + esc(r.modified_at.slice(0, 16).replace("T", " ")) : ""}</div>
           <pre>${esc(r.text).slice(0, 600)}</pre></div>`).join("")
       : '<div class="muted">无结果</div>';
   } catch (err) {

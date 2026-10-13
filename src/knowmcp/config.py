@@ -153,6 +153,26 @@ class WatchSettings(BaseModel):
     targets: list[WatchTarget] = Field(default_factory=list)
 
 
+class SyncSettings(BaseModel):
+    """Keep indexed folders in sync with disk by periodic reconciliation.
+
+    Folders indexed through MCP/Web are registered as sync sources and
+    re-scanned incrementally at startup and every ``interval_minutes``
+    (an unchanged 1000-file folder costs ~0.1s: only size/mtime are compared).
+    This catches changes made while the server was off and retries files that
+    failed earlier; the file watcher only shortens the delay.
+    """
+
+    enabled: bool = True
+    # 0 disables the periodic run (startup and manual `sync` still work).
+    interval_minutes: float = 10.0
+    # Reconcile all sources once when the server starts.
+    on_startup: bool = True
+    # Register a folder as a sync source when it is indexed (MCP/Web) and the
+    # caller does not say otherwise (MCP `index_path(keep_synced=...)`).
+    register_on_index: bool = True
+
+
 class UiSettings(BaseModel):
     # Off by default: the console page and the REST API are served on the MCP
     # port (see api_on_mcp) at "/" and "/api/*" — no second port/listener.
@@ -280,6 +300,7 @@ class Settings(BaseSettings):
     parsers: ParsersSettings = Field(default_factory=ParsersSettings)
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
     watch: WatchSettings = Field(default_factory=WatchSettings)
+    sync: SyncSettings = Field(default_factory=SyncSettings)
     ui: UiSettings = Field(default_factory=UiSettings)
     ocr: OcrSettings = Field(default_factory=OcrSettings)
     office: OfficeSettings = Field(default_factory=OfficeSettings)

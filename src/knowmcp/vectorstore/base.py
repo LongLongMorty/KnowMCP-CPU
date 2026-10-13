@@ -70,6 +70,12 @@ class VectorStore(ABC):
         """``query_text`` lets backends with keyword search (SQLite FTS5) fuse
         it in; vector-only backends ignore it."""
 
+    def source_counts(self, collection: str) -> dict[str, int] | None:
+        """Stored chunks per ``source_path`` (empty dict if the collection does
+        not exist). ``None`` = not supported cheaply by this backend; callers
+        then skip manifest/store consistency checks."""
+        return None
+
     def health(self) -> dict:
         return {"backend": type(self).__name__}
 

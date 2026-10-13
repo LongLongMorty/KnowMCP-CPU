@@ -11,6 +11,7 @@ from .logging import get_logger
 from .models import HealthStatus
 from .rerank import NoopReranker, build_reranker
 from .services import RetrievalService
+from .sync import SyncService
 from .tasks import get_task_manager
 from .vectorstore import build_vector_store
 from .watcher import FileWatcher
@@ -48,7 +49,28 @@ class App:
         self.watcher = FileWatcher(
             settings.watch, self.pipeline, tasks=get_task_manager()
         )
+        self.sync = SyncService(settings, self.pipeline, self.state, get_task_manager())
         self._preload_thread: threading.Thread | None = None
+
+    def _register_known_sources(self) -> None:
+        """Make folders that were already configured or uploaded sync sources:
+        WATCH__TARGETS entries, and the Web console's per-collection upload
+        folders (data/corpus/<collection>) for collections that exist."""
+        if not self.settings.sync.enabled:
+            return
+        for target in self.settings.watch.targets:
+            self.sync.register(
+                target.collection, target.path, include=target.include, exclude=target.exclude
+            )
+        corpus = self.settings.corpus_dir
+        if corpus.is_dir():
+            try:
+                existing = set(self.store.list_collections())
+            except Exception:  # noqa: BLE001
+                existing = set()
+            for folder in corpus.iterdir():
+                if folder.is_dir() and folder.name in existing:
+                    self.sync.register(folder.name, folder)
 
     def _warn_unmigrated_qdrant(self) -> None:
         """The manifest can say "already indexed" while the (new) SQLite store
@@ -76,6 +98,14 @@ class App:
 
     def bootstrap(self) -> None:
         self._warn_unmigrated_qdrant()
+        try:
+            self.pipeline.backfill_timestamps()
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not backfill chunk timestamps")
+        try:
+            self._register_known_sources()
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not register sync sources")
         default = self.settings.indexing.default_collection
         try:
             self.pipeline.ensure_collection(default)
@@ -128,7 +158,22 @@ class App:
                     for base, target in self.watcher.targets
                 ],
             },
+            sync=self._sync_health(),
         )
+
+    def _sync_health(self) -> dict:
+        try:
+            status = self.sync.status()
+        except Exception as exc:  # noqa: BLE001
+            return {"enabled": self.settings.sync.enabled, "error": str(exc)}
+        sources = status.pop("sources")
+        status["sources"] = len(sources)
+        status["failing"] = [
+            {"collection": s["collection"], "path": s["path"], "status": s["last_status"],
+             "error": s["last_error"]}
+            for s in sources if s["last_status"] in {"error", "missing", "partial"}
+        ]
+        return status
 
 
     def close(self) -> None:
@@ -138,6 +183,10 @@ class App:
                 close()
         except Exception:  # noqa: BLE001
             logger.debug("Embedding close failed", exc_info=True)
+        try:
+            self.sync.stop()
+        except Exception:  # noqa: BLE001
+            logger.debug("Sync stop failed", exc_info=True)
         try:
             self.watcher.stop()
         except Exception:  # noqa: BLE001

@@ -30,6 +30,13 @@ logger = get_logger(__name__)
 
 _MATCH_ALL = {"**/*", "**", "*"}
 
+
+def _stamp(chunks: list[Chunk], *, modified_at: float) -> None:
+    indexed_at = time.time()
+    for chunk in chunks:
+        chunk.modified_at = modified_at
+        chunk.indexed_at = indexed_at
+
 # Progress reporter: (processed, total, phase) — phase is "parse" or "embed".
 ProgressReporter = Callable[[int, int, str], None]
 
@@ -373,6 +380,52 @@ class IndexPipeline:
             self._store.delete_collection(collection)
             for source in list(self._state.sources(collection)):
                 self._state.remove(collection, source)
+            # Otherwise the next reconcile would silently re-create it.
+            self._state.unregister_source(collection)
+
+    def heal_missing(self, collection: str, root: str | Path) -> int:
+        """Forget manifest entries under *root* whose vectors are missing or
+        incomplete in the store, so the next incremental index re-embeds them
+        instead of skipping them as "unchanged" (e.g. after a crash or vectors
+        deleted by hand). Returns how many were reset.
+
+        Deliberately does nothing when the store holds *no* vectors at all for
+        the collection: that is a wholesale loss (deleted ``vectors.db``, an
+        unmigrated backend, ...) and silently re-embedding the whole corpus on
+        startup can be huge. The user is pointed at the migration script /
+        ``force=true`` instead.
+        """
+        counts = self._store.source_counts(collection)
+        if counts is None:
+            return 0
+        root_str = str(Path(root).expanduser().resolve()).rstrip("\\/")
+        if not counts:
+            logger.warning(
+                "Collection '%s' has manifest entries under %s but no vectors in the "
+                "store; skipping auto-heal to avoid a silent full re-index. Run "
+                "scripts/migrate_qdrant_to_sqlite.py or re-index with force=true if this "
+                "is expected.",
+                collection,
+                root_str,
+            )
+            return 0
+        prefix = root_str + os.sep
+        reset = 0
+        with self._collection_lock(collection):
+            for source, chunk_count in self._state.entries(collection):
+                if source != root_str and not source.startswith(prefix):
+                    continue
+                if counts.get(source, 0) != chunk_count:
+                    self._state.remove(collection, source)
+                    reset += 1
+        if reset:
+            logger.warning(
+                "Collection '%s': %d file(s) under %s had missing vectors; re-indexing them",
+                collection,
+                reset,
+                root_str,
+            )
+        return reset
 
     def collection_stats(self, collection: str) -> dict:
         state_stats = self._state.stats(collection)
@@ -603,6 +656,7 @@ class IndexPipeline:
                 progress(written, total_chunks, "embed")
 
         for work in works:
+            _stamp(work.chunks, modified_at=work.mtime)
             # Atomic per file: upsert the new points first, then drop stale
             # points for this source (old content hash) — never a window where
             # the file has no vectors — finally record the manifest.
@@ -636,6 +690,8 @@ class IndexPipeline:
         chunks = self._build_chunks(
             collection, source_path, relative_path, content_type, blocks, file_hash
         )
+        mtime = mtime if mtime is not None else time.time()
+        _stamp(chunks, modified_at=mtime)
         self._write_chunks(chunks)
         self._store.delete_stale_by_source(collection, source_path, file_hash)
         self._state.record(
@@ -644,10 +700,26 @@ class IndexPipeline:
             file_hash,
             chunk_count=len(chunks),
             content_type=content_type,
-            mtime=mtime if mtime is not None else time.time(),
+            mtime=mtime,
             size=size,
         )
         return len(chunks)
+
+    def backfill_timestamps(self) -> int:
+        """Give chunks indexed before timestamps existed their file's mtime and
+        index time from the manifest (no re-embedding). Returns chunks updated;
+        no-op for stores without ``fill_missing_times``."""
+        fill = getattr(self._store, "fill_missing_times", None)
+        if not callable(fill):
+            return 0
+        updated = 0
+        for collection in self._state.collections():
+            times = self._state.times(collection)
+            if times:
+                updated += fill(collection, times)
+        if updated:
+            logger.info("Backfilled modified_at/indexed_at for %d chunk(s)", updated)
+        return updated
 
     def _build_chunks(
         self,

@@ -44,6 +44,20 @@ class _FakePipeline:
         )
 
 
+class _FakeSync:
+    """Stands in for SyncService: forwards to the fake pipeline, records registrations."""
+
+    def __init__(self, pipeline: _FakePipeline) -> None:
+        self._pipeline = pipeline
+        self.registered: list[tuple[str, str]] = []
+
+    def index_and_register(self, collection, path, *, force=False, progress=None, keep_synced=None):
+        stats = self._pipeline.index_path(collection, path, force=force, progress=progress)
+        if keep_synced is not False:
+            self.registered.append((collection, str(path)))
+        return stats
+
+
 class _FakeStore:
     def __init__(self, pipeline: _FakePipeline) -> None:
         self._pipeline = pipeline
@@ -75,6 +89,7 @@ class _FakeApp:
         self.pipeline = _FakePipeline()
         self.store = _FakeStore(self.pipeline)
         self.retrieval = _FakeRetrieval()
+        self.sync = _FakeSync(self.pipeline)
 
     def health(self) -> HealthStatus:
         return HealthStatus(status="ok", version="test")
@@ -181,6 +196,16 @@ def test_reindex_submits_dir_level_task(client: TestClient, tmp_path) -> None:
     assert response.status_code == 200
     task = _wait(client, response.json()["task_id"])
     assert task["status"] == "done"
+
+
+def test_reindex_registers_upload_folder_for_sync(tmp_path) -> None:
+    settings = Settings(_env_file=None, data_dir=tmp_path)
+    fake = _FakeApp(settings)
+    web = TestClient(create_web_app(fake, settings), base_url="http://localhost")
+    (tmp_path / "corpus" / "docs").mkdir(parents=True)
+    response = web.post("/api/reindex", json={"collection": "docs"})
+    assert _wait(web, response.json()["task_id"])["status"] == "done"
+    assert fake.sync.registered == [("docs", str((tmp_path / "corpus" / "docs").resolve()))]
 
 
 def test_reindex_missing_collection_is_404(client: TestClient) -> None:

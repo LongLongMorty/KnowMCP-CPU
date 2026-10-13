@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import time
@@ -51,7 +52,137 @@ class IndexState:
                 )
                 """
             )
+            # Folders kept in sync with disk (periodic reconcile + watcher).
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sync_sources (
+                    collection     TEXT NOT NULL,
+                    path           TEXT NOT NULL,
+                    include        TEXT,
+                    exclude        TEXT,
+                    content_types  TEXT,
+                    created_at     REAL NOT NULL,
+                    last_sync_at   REAL,
+                    last_status    TEXT,
+                    last_error     TEXT,
+                    last_indexed   INTEGER,
+                    last_removed   INTEGER,
+                    last_errors    INTEGER,
+                    last_elapsed   REAL,
+                    PRIMARY KEY (collection, path)
+                )
+                """
+            )
             self._connection.commit()
+
+    # ------------------------------------------------------------ sync sources
+
+    def register_source(
+        self,
+        collection: str,
+        path: str,
+        *,
+        include: list[str] | None = None,
+        exclude: list[str] | None = None,
+        content_types: list[str] | None = None,
+    ) -> None:
+        """Add or update a sync source; its last-sync status is preserved."""
+        with self._lock:
+            self._connection.execute(
+                """
+                INSERT INTO sync_sources (collection, path, include, exclude, content_types, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(collection, path) DO UPDATE SET
+                    include = excluded.include,
+                    exclude = excluded.exclude,
+                    content_types = excluded.content_types
+                """,
+                (
+                    collection,
+                    path,
+                    json.dumps(include) if include else None,
+                    json.dumps(exclude) if exclude else None,
+                    json.dumps(content_types) if content_types else None,
+                    time.time(),
+                ),
+            )
+            self._connection.commit()
+
+    def unregister_source(self, collection: str, path: str | None = None) -> int:
+        """Remove one source, or every source of *collection* when path is None."""
+        with self._lock:
+            if path is None:
+                cursor = self._connection.execute(
+                    "DELETE FROM sync_sources WHERE collection = ?", (collection,)
+                )
+            else:
+                cursor = self._connection.execute(
+                    "DELETE FROM sync_sources WHERE collection = ? AND path = ?",
+                    (collection, path),
+                )
+            self._connection.commit()
+            return cursor.rowcount
+
+    def list_sources(self, collection: str | None = None) -> list[dict]:
+        with self._lock:
+            if collection is None:
+                rows = self._connection.execute(
+                    "SELECT * FROM sync_sources ORDER BY collection, path"
+                ).fetchall()
+            else:
+                rows = self._connection.execute(
+                    "SELECT * FROM sync_sources WHERE collection = ? ORDER BY path",
+                    (collection,),
+                ).fetchall()
+        sources = []
+        for row in rows:
+            item = dict(row)
+            for key in ("include", "exclude", "content_types"):
+                item[key] = json.loads(item[key]) if item[key] else None
+            sources.append(item)
+        return sources
+
+    def record_sync(
+        self,
+        collection: str,
+        path: str,
+        *,
+        status: str,
+        error: str | None = None,
+        indexed: int = 0,
+        removed: int = 0,
+        errors: int = 0,
+        elapsed: float = 0.0,
+    ) -> None:
+        with self._lock:
+            self._connection.execute(
+                """
+                UPDATE sync_sources SET last_sync_at = ?, last_status = ?, last_error = ?,
+                    last_indexed = ?, last_removed = ?, last_errors = ?, last_elapsed = ?
+                WHERE collection = ? AND path = ?
+                """,
+                (time.time(), status, error, indexed, removed, errors, round(elapsed, 3),
+                 collection, path),
+            )
+            self._connection.commit()
+
+    def times(self, collection: str) -> dict[str, tuple[float, float]]:
+        """source_path -> (mtime, indexed_at) from the manifest."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT source_path, mtime, indexed_at FROM manifest WHERE collection = ?",
+                (collection,),
+            ).fetchall()
+        return {row["source_path"]: (float(row["mtime"]), float(row["indexed_at"])) for row in rows}
+
+    def entries(self, collection: str) -> list[tuple[str, int]]:
+        """(source_path, chunk_count) for every manifest row of *collection*."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT source_path, chunk_count FROM manifest WHERE collection = ?",
+                (collection,),
+            ).fetchall()
+        return [(row["source_path"], int(row["chunk_count"])) for row in rows]
 
     def get_hash(self, collection: str, source_path: str) -> str | None:
         with self._lock:

@@ -71,5 +71,8 @@ desktop.ini
 .claude/settings.local.json
 .claude/*.lock
 
-# ---- 大体积测试样本（可选：如需备份示例 PDF 就注释掉）----
-# 组成原理知识点第一章.pdf
+# ---- 本地测试语料 / 大体积样本（不入库）----
+# 本地评测/测试用文档（test/ 下的 PDF/docx/pptx/html/md 等，非源码、体积大）
+/test/
+# 仓库根目录的示例 PDF（已停止跟踪；若此前已入库，需 git rm --cached 才生效）
+组成原理知识点第一章.pdf

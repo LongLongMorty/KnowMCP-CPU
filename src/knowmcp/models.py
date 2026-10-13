@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
@@ -29,6 +30,11 @@ class Chunk(BaseModel):
     chunk_index: int
     file_hash: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+    # Unix times, set when the chunk is written: modified_at = the source
+    # file's mtime when its current content was indexed (or the add time for
+    # add_text/add_url); indexed_at = when it was written to the store.
+    modified_at: float | None = None
+    indexed_at: float | None = None
 
     @staticmethod
     def make_id(
@@ -47,6 +53,8 @@ class Chunk(BaseModel):
             "chunk_index": self.chunk_index,
             "file_hash": self.file_hash,
             "metadata": self.metadata,
+            "modified_at": self.modified_at,
+            "indexed_at": self.indexed_at,
         }
 
 
@@ -100,6 +108,21 @@ class SearchResult(BaseModel):
     rerank_score: float | None = None
     # Set when ``text`` was clipped by the response character budget.
     truncated: bool = False
+    # Local time with UTC offset, e.g. "2026-10-12T10:31:05+08:00" (None for
+    # data indexed before timestamps existed and not yet backfilled). Lets the
+    # agent prefer newer sources when documents disagree.
+    modified_at: str | None = None
+    indexed_at: str | None = None
+
+
+def iso_time(timestamp: float | None) -> str | None:
+    """Unix time -> local ISO 8601 with offset (seconds precision)."""
+    if timestamp is None:
+        return None
+    try:
+        return datetime.fromtimestamp(float(timestamp)).astimezone().isoformat(timespec="seconds")
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 class IndexStats(BaseModel):
@@ -122,4 +145,5 @@ class HealthStatus(BaseModel):
     vectorstore: dict[str, Any] = Field(default_factory=dict)
     reranker: dict[str, Any] = Field(default_factory=dict)
     watcher: dict[str, Any] = Field(default_factory=dict)
+    sync: dict[str, Any] = Field(default_factory=dict)
     ocr: dict[str, Any] = Field(default_factory=dict)

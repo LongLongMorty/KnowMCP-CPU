@@ -63,6 +63,7 @@ def main() -> int:
                         content_type=ContentType(p.get("content_type", ContentType.TEXT.value)),
                         chunk_index=int(p.get("chunk_index", 0)), file_hash=p.get("file_hash", ""),
                         metadata=p.get("metadata") or {},
+                        modified_at=p.get("modified_at"), indexed_at=p.get("indexed_at"),
                     ))
                     vectors = point.vector or {}
                     dense.append(vectors[DENSE_VECTOR_NAME])

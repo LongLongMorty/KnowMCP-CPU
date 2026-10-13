@@ -11,19 +11,22 @@
 
 ## 特性
 
-- **纯 CPU 运行**：默认本地 `BAAI/bge-m3`，通过 `EmbeddingProvider` 抽象可切 Qwen 系列；无模型时可用内置 `hashing` provider 降级。
+- **纯 CPU 运行**：开箱用轻量的 `BAAI/bge-base-zh-v1.5`（768 维、约 0.4GB、CPU 上最快最省内存）；可一行切到 `BAAI/bge-m3`（dense+sparse）或 `microsoft/harrier-oss-v1-0.6b`，`EmbeddingProvider` 抽象还支持 Qwen 系列；无模型时用内置 `hashing` provider 降级。选型实测见「[检索质量实测](#检索质量实测cpu-模型选型)」。
 - **内嵌向量库**：默认 SQLite + 内存 numpy 矩阵，单文件、零依赖，10 万块检索约 9ms；需要共享或超大规模时可一行切到远程 Qdrant。
 - **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel(`.xlsx/.xls`，表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
 - **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
   （RapidOCR，ONNX Runtime + 自带模型，纯 CPU 离线）；结果按图片内容 hash 缓存（`data/ocr_cache.db`），
   重复索引不重复识别；不可用时自动跳过，不影响其它类型。
-- **混合检索**：稠密语义 + 稀疏向量（BGE-M3）或 SQLite FTS5 关键词（可选），RRF 融合。
+- **混合检索**：稠密语义 + 稀疏向量（`bge-m3`）或 SQLite FTS5 关键词（可选），RRF 融合。
 - **过滤表达式**：`type=code AND lang=python AND path^=src/`，支持类型/语言/路径/source/元数据。
 - **结果重排**：默认词法重排（无依赖），可切换交叉编码器 `bge-reranker-v2-m3`；支持跨库检索。
 - **增量索引 + 去重**：基于内容 hash，仅重索引变更文件，删除同步清理；**同集合内相同内容的文件只入库一份**（副本/改名），**检索结果也按内容去重**（含跨库）。
 - **抽取质量自检**：索引时统计替换符/异常脚本字符比例，疑似乱码的文件会在 `index_path` 返回的
   `low_quality_files` 中列出并告警（区分「真·抽取损坏」与「显示乱码」），可对扫描/CNKI 类 PDF 开 OCR。
-- **文件监听**：watchdog 监听目录，变更防抖后自动增量更新（可配置 path→collection）。
+- **自动保持同步**：通过 MCP / Web 索引过的文件夹会自动登记，服务启动时和之后每 10 分钟增量对账一次，
+  把关机期间的修改、删除和之前失败的文件都补上；向量部分缺失的文件会自动重建（整库向量丢失时只告警，
+  不静默全量重嵌）。1000 个文件没变化时对账约 0.16 秒。
+- **文件监听**（可选）：watchdog 监听目录，变更防抖后自动增量更新，把改动生效的延迟从分钟级缩短到秒级。
 - **多知识库隔离**：一个 collection = 一个知识库。
 - **MCP 双传输 + REST**：同一端口（默认仅本机 `127.0.0.1:8001`）同时提供 HTTP+SSE（`/sse`）、
   Streamable HTTP（`/mcp`）与纯 HTTP REST（`/api/*`），覆盖原生 MCP 到“只能发 HTTP”的各种 agent。
@@ -34,7 +37,7 @@
 ```
 MCP clients ──SSE──▶ MCP Server ──┬── Indexing Pipeline ──▶ Parsers ──▶ Chunking
                                   │                              │
-                                  └── Retrieval Service ──▶ EmbeddingProvider (BGE-M3 / Hashing)
+                                  └── Retrieval Service ──▶ EmbeddingProvider (bge-base-zh / bge-m3 / Hashing)
                                                                  │
                                                  VectorStore (SQLite + numpy，默认 / Qdrant 可选)
 ```
@@ -84,9 +87,13 @@ cp .env.example .env
 CPU 版本的关键配置（完整项见 [`.env.example`](.env.example)）：
 
 ```env
-# 本地 CPU 模型
-KNOWMCP_EMBEDDING__PROVIDER=bge-m3
-KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-m3
+# 本地 CPU 模型（默认推荐：bge-base-zh-v1.5，中文 dense，768 维，最快最省内存）
+# 查询指令前缀只作用于 query（文档不加）
+KNOWMCP_EMBEDDING__PROVIDER=sentence-transformers
+KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-base-zh-v1.5
+KNOWMCP_EMBEDDING__DIMENSION=768
+KNOWMCP_EMBEDDING__SPARSE=false
+KNOWMCP_EMBEDDING__QUERY_PROMPT=为这个句子生成表示以用于检索相关文章：
 KNOWMCP_EMBEDDING__DEVICE=cpu
 
 # 服务地址（安全默认仅本机；局域网访问再改为 0.0.0.0，服务无认证，慎用）
@@ -96,6 +103,9 @@ KNOWMCP_SERVER__PORT=8001
 # 存储：内嵌 SQLite 向量库（默认，持久化到 data/vectors.db）
 KNOWMCP_STORE__BACKEND=sqlite
 ```
+
+> 切换其它模型（`bge-m3` / `harrier` 等）时同步改 `PROVIDER`/`MODEL_NAME`/`SPARSE`/`DIMENSION`，
+> 并**重建集合重新索引**（维度不同会报 `Recreate the collection and re-index after switching models`）。
 
 存储的三种选择见下文「[存储](#存储)」。
 
@@ -108,7 +118,7 @@ python -m knowmcp.server
 服务监听 `http://localhost:8001/sse`（端口由 `KNOWMCP_SERVER__PORT` 决定）。
 
 > **离线 / 本地优先**：默认 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true`，模型只从本地缓存加载、
-> 不访问网络（保证无外网时不卡在连接重试）。请确保 `BAAI/bge-m3` 已缓存；若需首次联网下载模型，
+> 不访问网络（保证无外网时不卡在连接重试）。请确保 `BAAI/bge-base-zh-v1.5` 已缓存；若需首次联网下载模型，
 > 设 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=false`。
 
 ### 4. 冒烟测试
@@ -138,10 +148,13 @@ python test_cpu.py
 
 | Tool | 说明 |
 |---|---|
-| `search` | 检索片段，返回 `{count, results[]}`（含来源、分数、命中方式、重排分）；支持 `filter` 表达式与 `rerank` |
+| `search` | 检索片段，返回 `{count, results[]}`（含来源、分数、命中方式、重排分，以及 `modified_at` 文件修改时间 / `indexed_at` 索引时间）；支持 `filter` 表达式与 `rerank` |
 | `search_across` | 跨多个集合检索并合并结果 |
 | `index_path` | 索引入口文件/目录，增量、可 `force`；**异步返回 `task_id`**（`MCP_INDEX_ASYNC=false` 时同步返回统计） |
 | `task_status` | 查询异步索引任务的状态与结果（IndexStats） |
+| `sync` | 立即重新扫描已登记的文件夹，应用新增 / 修改 / 删除（后台执行，返回 `task_id`） |
+| `sync_status` | 查看保持同步的文件夹，以及每个文件夹的上次同步时间、状态和错误 |
+| `unsync` | 停止同步某个文件夹（已索引的内容保留） |
 | `add_text` | 直接写入一段文本；超过 `ADD_TEXT_ASYNC_CHARS`（默认 50000 字）**转后台返回 `task_id`**，小文本同步返回 |
 | `add_url` | 抓取网页并索引正文；**默认后台执行返回 `task_id`**（`MCP_INDEX_ASYNC=false` 时同步） |
 | `list_collections` | 列出所有集合，返回 `{count, collections[]}` |
@@ -214,15 +227,17 @@ python test_cpu.py
 | `KNOWMCP_QDRANT__PATH` | 空 | 仅 `qdrant` 后端：内嵌本地目录（旧方案） |
 | `KNOWMCP_QDRANT__LOCATION` | 空 | 仅 `qdrant` 后端：`:memory:` |
 | `KNOWMCP_QDRANT__URL` | `http://localhost:6333` | 仅 `qdrant` 后端：远程 Qdrant 地址 |
-| `KNOWMCP_EMBEDDING__PROVIDER` | `bge-m3` | `bge-m3` 或 `hashing` |
-| `KNOWMCP_EMBEDDING__MODEL_NAME` | `BAAI/bge-m3` | 切换模型只改此项 |
+| `KNOWMCP_EMBEDDING__PROVIDER` | `sentence-transformers` | `sentence-transformers`/`st`（通用 ST 模型）/ `bge-m3` / `hashing` |
+| `KNOWMCP_EMBEDDING__MODEL_NAME` | `BAAI/bge-base-zh-v1.5` | 切换模型改此项，并同步 `DIMENSION`/`SPARSE` 后重建集合 |
+| `KNOWMCP_EMBEDDING__DIMENSION` | `768` | 向量维度；换模型同步改（harrier / bge-m3 为 `1024`） |
+| `KNOWMCP_EMBEDDING__QUERY_PROMPT` | 空（模板填 bge-zh 指令） | 查询指令前缀，**只作用于 query**；`bge-*-zh-v1.5` 需填，`bge-m3`/`harrier` 留空 |
 | `KNOWMCP_EMBEDDING__DEVICE` | `cpu` | `cpu` / `cuda` |
 | `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY` | `true` | 只用本地模型缓存，禁止联网下载 |
 | `KNOWMCP_EMBEDDING__PRELOAD` | `true` | 启动时在**后台线程**预热模型（不阻塞启动，首个检索不再等模型加载） |
 | `KNOWMCP_EMBEDDING__NORMALIZE_TEXT` | `true` | embedding 前归一化（去 Emoji、折叠空白），文档与查询统一 |
 | `KNOWMCP_EMBEDDING__DISK_CACHE` | `true` | 文档向量磁盘缓存（`data/embedding_cache.db`）；文本未变即复用，文件小改只重嵌变化的块 |
 | `KNOWMCP_EMBEDDING__DISK_CACHE_SIZE` | `0` | 向量缓存条目上限（0=不限） |
-| `KNOWMCP_EMBEDDING__SPARSE` | `true` | 启用稀疏向量（FlagEmbedding 单模型一次产出 dense+sparse） |
+| `KNOWMCP_EMBEDDING__SPARSE` | `false` | 启用稀疏向量（仅 `provider=bge-m3`；FlagEmbedding 单模型一次产出 dense+sparse） |
 | `KNOWMCP_DATA_DIR` | `./data` | 数据目录（清单 SQLite + 上传落盘的 `corpus/`） |
 | `KNOWMCP_INDEXING__ALLOWED_ROOTS` | `[]` | 限制 `index_path` 可索引的根目录（空=不限制；REST `/api/index` 默认仅允许 data 目录） |
 | `KNOWMCP_INDEXING__SPREADSHEET_ROWS_PER_BLOCK` | `40` |  Excel 每块行数（表头在每块重复，保留列上下文） |
@@ -246,6 +261,9 @@ python test_cpu.py
 | `KNOWMCP_OCR__MIN_IMAGE_PIXELS` | `40000` | 小于该像素的嵌入图（图标/项目符号）跳过 |
 | `KNOWMCP_OCR__MAX_IMAGE_ASPECT_RATIO` | `8` | 长宽比超过该倍数的图（装饰线/边框/横幅）OCR 前跳过；0=不按比例过滤 |
 | `KNOWMCP_OCR__CACHE_ENABLED` | `true` | 按图片 hash 缓存 OCR 结果 |
+| `KNOWMCP_SYNC__ENABLED` | `true` | 已登记文件夹自动保持同步（启动对账 + 定时对账） |
+| `KNOWMCP_SYNC__INTERVAL_MINUTES` | `10` | 定时对账间隔（分钟），0 = 只在启动时和手动 `sync` 时对账 |
+| `KNOWMCP_SYNC__REGISTER_ON_INDEX` | `true` | 通过 MCP / Web 索引文件夹时自动登记（MCP 可用 `keep_synced=false` 跳过） |
 | `KNOWMCP_WATCH__ENABLED` | `false` | 是否启用文件监听 |
 | `KNOWMCP_WATCH__TARGETS` | `[]` | JSON：`[{"path":"D:/corpus","collection":"default"}]` |
 | `KNOWMCP_RERANK__ENABLED` | `true` | 是否启用重排 |
@@ -258,7 +276,8 @@ python test_cpu.py
 | `KNOWMCP_RETRIEVAL__MAX_LIMIT` | `20` | 单次检索返回条数硬上限（0=不限）；防 agent 传超大 `limit` |
 | `KNOWMCP_RETRIEVAL__MAX_RESPONSE_CHARS` | `12000` | 单次响应文本总字符预算（0=不限）；超出丢弃，跨界片段截断并标 `truncated` |
 
-> **稀疏向量 / 混合检索**：`KNOWMCP_EMBEDDING__SPARSE=true`（默认）时使用 `FlagEmbedding` 的
+> **稀疏向量 / 混合检索**：`KNOWMCP_EMBEDDING__SPARSE=true`（仅当 `provider=bge-m3` 才有意义；默认的
+> `bge-base-zh-v1.5` 是纯 dense，无需开启）时使用 `FlagEmbedding` 的
 > `BGEM3FlagModel`——**同一个模型实例一次前向同时产出 dense + sparse**，不会额外再占一份内存；
 > 直接从本地快照目录加载，**无需 ONNX 文件、无需联网**。若缓存缺失或 FlagEmbedding 不可用，
 > 会自动禁用稀疏（`health.supports_sparse=false`），`mode=hybrid` 退化为纯 dense，服务不受影响。
@@ -319,16 +338,37 @@ python -m ruff check src tests scripts
 
 ## 性能
 
-在 24 核 CPU、`microsoft/harrier-oss-v1-0.6b`（dense）、SQLite 向量库下实测：
+在 24 核 CPU、`BAAI/bge-base-zh-v1.5`（dense，768 维）、SQLite 向量库、默认词法重排下实测：
 
-- **首次调用**：模型加载十几秒；`EMBEDDING__PRELOAD=true` 时在后台预热。
-- **检索**：单次 `search` 约 65ms，绝大部分是查询 embedding；向量库本身 10 万块约 9ms。
-- **索引**：embedding 约 0.54 秒/块，占索引时间约 2/3；需要 OCR 的页每页 3.5–11 秒。
-  估算：块数 × 0.54 秒 + OCR 页数 × 约 8 秒 ÷ 并行数。
+- **首次调用**：模型加载数秒（`harrier`/`bge-m3` 约十几秒）；`EMBEDDING__PRELOAD=true` 时在后台预热。
+- **检索**：单次 `search` 约 20ms，绝大部分是查询 embedding；向量库本身 10 万块约 9ms。
+- **索引**：CPU embedding 是主要开销，约 0.18 秒/块（bge-base）；需要 OCR 的页每页 3.5–11 秒。
+  估算：块数 × 0.18 秒 + OCR 页数 × 约 8 秒 ÷ 并行数。
+- **内存**：模型常驻约 0.8GB（`harrier` 约 1.8GB、`bge-m3` 约 2.3GB）；向量约 4KB/块。
 - **规模**：SQLite 后端在 10 万块内检索保持毫秒级；50 万块以上建议远程 Qdrant。
-- `SPARSE=true` 时 dense 也由 FlagEmbedding 产出，**只加载一份模型**；`SPARSE=false` 时走
-  sentence-transformers，内存占用相同量级。
 - 各环节瓶颈与调优建议详见 [`项目审查报告1010.md`](项目审查报告1010.md)。
+
+### 检索质量实测（CPU 模型选型）
+
+同一语料（`test/`，9 个文件 / 320 块，中英混合）与同一份 168 条标注（[`scripts/eval_queries_test.json`](scripts/eval_queries_test.json)）、
+默认词法重排、`limit=10`，在 24 核 CPU 上对比五组配置：
+
+| 配置 | Hit@1 | R@5 | R@10 | MRR | 查询 ms/q | 索引 320 块 | 模型体积 |
+|---|---|---|---|---|---|---|---|
+| **bge-base-zh-v1.5**（dense，默认） | 0.685 | 0.911 | 0.946 | 0.787 | **19.7** | **56 s** | **0.41 GB** |
+| harrier-oss-v1-0.6b（dense） | **0.756** | 0.946 | 0.952 | **0.843** | 68.0 | 238 s | 1.14 GB |
+| Qwen3-Embedding-0.6B（dense，带查询指令） | 0.738 | 0.905 | 0.935 | 0.814 | 70.8 | 132 s | 1.14 GB |
+| bge-m3（dense） | 0.714 | 0.946 | 0.958 | 0.817 | 43.1 | 158 s | 2.27 GB |
+| bge-m3（+sparse，hybrid） | 0.679 | 0.940 | 0.958 | 0.798 | 77.8 | 264 s | 2.27 GB |
+
+关掉词法重排（裸向量排序）时的 Hit@1：harrier 0.673、bge-m3 hybrid **0.708**、bge-m3 dense 0.643、
+Qwen3-Embedding-0.6B 0.637、bge-base-zh **0.536**。即词法重排对除 `bge-m3` sparse 外的模型都是正收益
+（bge-base 提升最大 **+0.149**，Qwen3 **+0.101**），但与 `bge-m3` 的 sparse 融合相互干扰（−0.029）。
+
+**选型结论**：`bge-base-zh-v1.5` + 默认词法重排，精度与其它模型同档，而查询快 3.5×、索引快 4×、模型小
+5.5×，最省 CPU/内存，适合本地 CPU 流畅运行。追求最高 top-1 用 `harrier`；`Qwen3-Embedding-0.6B` 是同档、建库更快的
+替选（top-1 略低于 harrier，需用自带查询指令）；要更强关键词召回且能接受开销用 `bge-m3`（此时不要再叠词法重排）。复现：
+`python scripts/eval_retrieval.py --corpus test --queries scripts/eval_queries_test.json --rebuild`。
 
 ## 状态与里程碑
 
@@ -353,6 +393,8 @@ python -m ruff check src tests scripts
 - **M10（已完成）**：自研 **SQLite + numpy** 向量库替换内嵌 Qdrant，并成为默认后端：
   10 万块检索从约 519ms 降到约 9ms，写入快 40 倍以上，删除旧向量走索引；可选 FTS5 关键词召回 + RRF；
   附 Qdrant → SQLite 迁移脚本（不重算向量）。
+- **M11（已完成）**：知识库自动保持同步——索引过的文件夹自动登记为同步源，启动时和每 10 分钟增量对账
+  （补上关机期间的改动、重试失败文件、重建缺失向量），新增 `sync` / `sync_status` / `unsync` 工具。
 
 ## 参考的开源项目
 

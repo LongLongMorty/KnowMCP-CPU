@@ -9,7 +9,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 
 from ..embeddings.base import SparseVector
 from ..logging import get_logger
-from ..models import Chunk, ContentType, SearchFilter, SearchResult
+from ..models import Chunk, ContentType, SearchFilter, SearchResult, iso_time
 from .base import SearchMode, VectorStore
 
 logger = get_logger(__name__)
@@ -351,6 +351,8 @@ class QdrantVectorStore(VectorStore):
             chunk_index=int(payload.get("chunk_index", 0)),
             metadata=payload.get("metadata", {}) or {},
             matched_by=matched_by,
+            modified_at=iso_time(payload.get("modified_at")),
+            indexed_at=iso_time(payload.get("indexed_at")),
         )
 
     def health(self) -> dict:

@@ -29,7 +29,7 @@ import numpy as np
 
 from ..embeddings.base import SparseVector
 from ..logging import get_logger
-from ..models import Chunk, ContentType, SearchFilter, SearchResult
+from ..models import Chunk, ContentType, SearchFilter, SearchResult, iso_time
 from .base import SearchMode, VectorStore
 
 logger = get_logger(__name__)
@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS chunks (
     metadata      TEXT NOT NULL,
     dense         BLOB NOT NULL,
     sparse        TEXT,
+    modified_at   REAL,
+    indexed_at    REAL,
     UNIQUE (collection, id)
 );
 CREATE INDEX IF NOT EXISTS ix_chunks_source ON chunks (collection, source_path);
@@ -66,7 +68,7 @@ _FTS_SCHEMA = "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5 (tokens)
 
 _ROW_COLUMNS = (
     "rowid, id, collection, source_path, relative_path, content_type, "
-    "chunk_index, metadata, text"
+    "chunk_index, metadata, text, modified_at, indexed_at"
 )
 
 # Same token classes as knowmcp.text.tokenize: Latin words and single CJK chars.
@@ -284,6 +286,11 @@ class SqliteVectorStore(VectorStore):
             self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.executescript(_SCHEMA)
+        # Databases created before timestamps were stored lack these columns.
+        existing = {row[1] for row in self._conn.execute("PRAGMA table_info(chunks)")}
+        for column in ("modified_at", "indexed_at"):
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE chunks ADD COLUMN {column} REAL")
         self._fts = self._create_fts()
         self._conn.commit()
         self._lock = threading.RLock()
@@ -415,6 +422,7 @@ class SqliteVectorStore(VectorStore):
                         chunk.source_path, chunk.relative_path, chunk.content_type.value,
                         chunk.chunk_index, chunk.file_hash, chunk.text,
                         json.dumps(chunk.metadata, ensure_ascii=False), vector.tobytes(), sparse_json,
+                        chunk.modified_at, chunk.indexed_at,
                     )
                     row = self._conn.execute(
                         "SELECT rowid FROM chunks WHERE collection = ? AND id = ?", (collection, chunk.id)
@@ -422,8 +430,8 @@ class SqliteVectorStore(VectorStore):
                     if row is None:
                         rowid = self._conn.execute(
                             "INSERT INTO chunks (source_path, relative_path, content_type, chunk_index, "
-                            "file_hash, text, metadata, dense, sparse, id, collection) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            "file_hash, text, metadata, dense, sparse, modified_at, indexed_at, "
+                            "id, collection) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (*values, chunk.id, collection),
                         ).lastrowid
                     else:
@@ -431,7 +439,7 @@ class SqliteVectorStore(VectorStore):
                         self._conn.execute(
                             "UPDATE chunks SET source_path = ?, relative_path = ?, content_type = ?, "
                             "chunk_index = ?, file_hash = ?, text = ?, metadata = ?, dense = ?, "
-                            "sparse = ? WHERE rowid = ?",
+                            "sparse = ?, modified_at = ?, indexed_at = ? WHERE rowid = ?",
                             (*values, rowid),
                         )
                         if self._fts:
@@ -475,6 +483,38 @@ class SqliteVectorStore(VectorStore):
     def delete_stale_by_source(self, collection: str, source_path: str, keep_hash: str) -> None:
         # Uses the (collection, source_path) index: no full scan, cheap for new files.
         self._delete_where(collection, "source_path = ? AND file_hash != ?", (source_path, keep_hash))
+
+    def fill_missing_times(
+        self, collection: str, times: dict[str, tuple[float, float]]
+    ) -> int:
+        """Set modified_at / indexed_at on chunks that have none, per source
+        (source_path -> (mtime, indexed_at)). Returns rows updated."""
+        with self._lock:
+            missing = self._conn.execute(
+                "SELECT 1 FROM chunks WHERE collection = ? AND modified_at IS NULL LIMIT 1",
+                (collection,),
+            ).fetchone()
+            if missing is None:
+                return 0
+            with self._conn:
+                before = self._conn.total_changes
+                self._conn.executemany(
+                    "UPDATE chunks SET modified_at = ?, indexed_at = ? "
+                    "WHERE collection = ? AND source_path = ? AND modified_at IS NULL",
+                    [(m, i, collection, s) for s, (m, i) in times.items()],
+                )
+                return self._conn.total_changes - before
+
+    def source_counts(self, collection: str) -> dict[str, int]:
+        with self._lock:
+            if self._dim(collection) is None:
+                return {}
+            rows = self._conn.execute(
+                "SELECT source_path, COUNT(*) AS n FROM chunks WHERE collection = ? "
+                "GROUP BY source_path",
+                (collection,),
+            ).fetchall()
+        return {row["source_path"]: int(row["n"]) for row in rows}
 
     def count(self, collection: str) -> int:
         with self._lock:
@@ -616,6 +656,8 @@ class SqliteVectorStore(VectorStore):
                     chunk_index=int(row["chunk_index"]),
                     metadata=json.loads(row["metadata"] or "{}"),
                     matched_by=matched.get(rowid, "dense"),
+                    modified_at=iso_time(row["modified_at"]),
+                    indexed_at=iso_time(row["indexed_at"]),
                 )
             )
         return results

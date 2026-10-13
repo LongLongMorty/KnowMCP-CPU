@@ -168,6 +168,7 @@ async def index_path(
     exclude: list[str] | None = None,
     content_types: list[str] | None = None,
     force: bool = False,
+    keep_synced: bool | None = None,
 ) -> dict[str, Any]:
     """Index a local file or directory into a collection (incremental by default).
 
@@ -178,14 +179,18 @@ async def index_path(
         exclude: glob patterns to exclude.
         content_types: restrict to given content types, e.g. ["markdown", "code"].
         force: reindex even unchanged files.
+        keep_synced: for a directory, keep it in sync afterwards (re-scanned at
+            startup and periodically; see sync_status). Default: server setting
+            (on). Pass false for a one-off import.
     """
     app = get_app()
     if get_settings().server.mcp_index_async:
         manager = get_task_manager()
         task_id = manager.submit(
-            lambda: app.pipeline.index_path(
+            lambda: app.sync.index_and_register(
                 collection,
                 path,
+                keep_synced=keep_synced,
                 include=include,
                 exclude=exclude,
                 content_types=_parse_content_types(content_types),
@@ -201,15 +206,57 @@ async def index_path(
             "hint": "poll task_status(task_id) for progress and the final IndexStats",
         }
     stats = await _run(
-        app.pipeline.index_path,
+        app.sync.index_and_register,
         collection,
         path,
+        keep_synced=keep_synced,
         include=include,
         exclude=exclude,
         content_types=_parse_content_types(content_types),
         force=force,
     )
     return stats.model_dump(mode="json")
+
+
+@mcp.tool()
+async def sync(collection: str | None = None) -> dict[str, Any]:
+    """Re-scan registered folders now and apply changes (new / edited / deleted
+    files). Runs in the background; poll task_status(task_id). Unchanged files
+    are skipped cheaply, so this is safe to call any time.
+
+    Args:
+        collection: only this collection's folders (default: all).
+    """
+    app = get_app()
+    sources = app.sync.sources(collection)
+    if not sources:
+        return {
+            "status": "no_sources",
+            "hint": "index a folder with index_path(...) first; folders are registered automatically",
+        }
+    return {"status": "queued", "sources": len(sources), "task_id": app.sync.submit(collection)}
+
+
+@mcp.tool()
+async def sync_status(collection: str | None = None) -> dict[str, Any]:
+    """Show folders kept in sync and when/how each was last synced.
+
+    Each source has last_sync_at (unix time), last_status (ok | partial |
+    error | missing) and last_error.
+    """
+    return get_app().sync.status(collection)
+
+
+@mcp.tool()
+async def unsync(collection: str, path: str | None = None) -> dict[str, Any]:
+    """Stop keeping a folder in sync (its indexed content is kept).
+
+    Args:
+        collection: collection name.
+        path: folder to stop syncing (default: every folder of the collection).
+    """
+    removed = get_app().sync.unregister(collection, path)
+    return {"collection": collection, "path": path, "removed": removed}
 
 
 @mcp.tool()
@@ -412,6 +459,7 @@ def main() -> None:
     app = get_app()
     app.bootstrap()
     app.watcher.start()
+    app.sync.start()
 
     if not settings.indexing.allowed_roots:
         logger.warning(

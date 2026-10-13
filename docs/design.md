@@ -78,6 +78,7 @@ KnowMCP/
 │   ├── quality.py               # 抽取质量自检（乱码启发式）
 │   ├── filters.py               # 过滤表达式解析 + 合并
 │   ├── text.py                  # 轻量中英文分词
+│   ├── sync.py                  # 同步源登记 + 启动/定时/手动增量对账 + 自愈
 │   ├── watcher.py               # watchdog 文件监听（防抖 + 删除同步）
 │   ├── server.py                # MCP Server (SSE) + tools
 │   ├── webui.py                 # 本地 Web 控制台（同进程：上传/集合/检索）
@@ -346,6 +347,28 @@ CPU 优先级降到低档（Windows `BELOW_NORMAL_PRIORITY_CLASS`；POSIX `nice=
 - 未安装 watchdog 或目标不存在时记录日志并自动禁用，不影响服务启动。
 - 在 MCP Server 启动时挂载，关闭时停止。
 
+**保持同步（`sync.py`，`SyncService`）**：
+
+watcher 只能收到服务运行期间的事件，而且处理失败不会重试。因此以"定期增量对账"作为正确性兜底，
+watcher 只负责把改动生效的延迟从分钟级缩短到秒级。
+
+- **同步源登记**：manifest 库新增 `sync_sources` 表，字段为集合、文件夹路径、include / exclude / content_types，
+  以及上次同步的时间、状态、错误和计数。
+  - 登记时机：MCP `index_path` 和 Web 索引文件夹时自动登记（`SYNC__REGISTER_ON_INDEX`，MCP 可用 `keep_synced=false` 跳过）。
+  - 启动时还会导入 `WATCH__TARGETS`，以及 Web 上传目录中已有集合的 `data/corpus/<集合>`。单个文件不登记。
+- **对账**：直接复用 `index_path`（大小和修改时间没变就跳过，内容变了才重新解析；分块向量走缓存），
+  并对文件夹执行 prune 删除已不存在的文件。1000 个文件无变化约 0.16 秒。
+  - 触发时机：启动时一次（`SYNC__ON_STARTUP`）、每 `SYNC__INTERVAL_MINUTES`（默认 10）分钟一次、MCP `sync` 手动触发。
+  - 对账任务提交到共享 `TaskManager`，与其它索引任务串行；队列里最多保留一个待执行的定时对账，长任务期间不会堆积。
+- **失败重试**：解析失败的文件不会写入 manifest，下次对账时被当作新文件重新处理，所以不需要单独的重试队列。
+- **自愈**（`IndexPipeline.heal_missing`）：对账前比较 manifest 记录的分块数与向量库实际数量（`VectorStore.source_counts`，
+  SQLite 用一次 GROUP BY）。不一致的条目从 manifest 中移除，于是这次对账会重新索引这些文件。
+  Qdrant 后端返回 `None`，跳过这一步。
+- **安全**：
+  - 文件夹不存在时只记为 `missing`，不会 prune，避免移动硬盘未接时把内容全删掉。
+  - 删除集合时同时删除它的同步源，避免下次对账又把集合建出来。
+- **可见性**：`sync_status` 工具和 `health.sync`（源数量、处于 error / partial / missing 的源）。
+
 ## 6. 增量状态（`indexing/state.py`）
 
 SQLite `manifest` 表：
@@ -491,13 +514,15 @@ KNOWMCP_STORE__KEYWORD_SEARCH=false       # hybrid 融合 FTS5 关键词（模�
 KNOWMCP_QDRANT__PATH=                     # 以下仅 qdrant 后端：内嵌目录（优先级最高）
 KNOWMCP_QDRANT__LOCATION=                 # 或 :memory:
 KNOWMCP_QDRANT__URL=                      # 或远程 Qdrant 地址
-KNOWMCP_EMBEDDING__PROVIDER=bge-m3        # bge-m3 | hashing
-KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-m3
+KNOWMCP_EMBEDDING__PROVIDER=sentence-transformers  # sentence-transformers/st | bge-m3 | hashing
+KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-base-zh-v1.5 # 默认推荐（768 维、dense）；也可 bge-m3 / harrier
+KNOWMCP_EMBEDDING__DIMENSION=768
+KNOWMCP_EMBEDDING__QUERY_PROMPT=为这个句子生成表示以用于检索相关文章：  # bge-*-zh 需要；bge-m3/harrier 留空
 KNOWMCP_EMBEDDING__DEVICE=cpu
 KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true    # 仅用本地模型缓存，禁止联网下载
 KNOWMCP_EMBEDDING__PRELOAD=true             # 启动后台线程预热模型（不阻塞启动）
 KNOWMCP_EMBEDDING__NORMALIZE_TEXT=true      # 去 Emoji/折叠空白后再 embedding
-KNOWMCP_EMBEDDING__SPARSE=true
+KNOWMCP_EMBEDDING__SPARSE=false             # 仅 provider=bge-m3 时开启（dense+sparse）
 KNOWMCP_INDEXING__CHUNK_SIZE=1000
 KNOWMCP_INDEXING__CHUNK_OVERLAP=166
 KNOWMCP_INDEXING__BATCH_SIZE=32
