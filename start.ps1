@@ -13,6 +13,7 @@ Set-Location -LiteralPath $PSScriptRoot
 $venv = Join-Path $PSScriptRoot '.venv'
 $py = Join-Path $venv 'Scripts\python.exe'
 $envFile = Join-Path $PSScriptRoot '.env'
+$wheels = Join-Path $PSScriptRoot 'wheels'
 
 # 1) Python 虚拟环境（默认 embedder 为 llama-cpp GGUF，需 Python 3.11/3.12；llama-cpp-python 暂无 3.13+ wheel）
 if (-not (Test-Path $py)) {
@@ -26,9 +27,16 @@ if (-not (Test-Path $py)) {
     & $sysPython @sysArgs -m venv $venv
     Write-Host '[2/3] 安装依赖（首次较慢，请耐心等待）...'
     & $py -m pip install --upgrade pip
-    & $py -m pip install -e '.[all]'
-    Write-Host '     安装 llama-cpp-python（默认 GGUF embedder）...'
-    & $py -m pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+    if (Test-Path $wheels) {
+        # 离线安装：使用包内预置的 wheel
+        Write-Host '     使用内置 wheels\ 离线安装...'
+        & $py -m pip install --no-index --find-links $wheels -e '.[docs,ocr,code,watch]'
+        & $py -m pip install --no-index --find-links $wheels llama-cpp-python
+    } else {
+        & $py -m pip install -e '.[docs,ocr,code,watch]'
+        Write-Host '     安装 llama-cpp-python（默认 GGUF embedder）...'
+        & $py -m pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Warning 'llama-cpp-python 安装失败：请在 .env 用「零依赖回退」bge-base-zh-v1.5，或手动安装后重试。'
     }
@@ -83,12 +91,20 @@ if ($running) {
     exit 0
 }
 
-# 分发包内置模型缓存：检测到 models\hf 时离线加载 BGE-M3（无需访问 HuggingFace）
-$bundledHf = Join-Path $PSScriptRoot 'models\hf'
-if (Test-Path $bundledHf) {
-    $env:HF_HOME = (Resolve-Path $bundledHf).Path
-    $env:HF_HUB_OFFLINE = '1'
-    Write-Host "使用内置模型缓存：$env:HF_HOME"
+# 首次运行：若还没有索引数据且有内置 sample，自动 seed 一个 demo 集合（有数据可直接搜）
+$vectors = Join-Path $PSScriptRoot 'data\vectors.db'
+$sampleDir = Join-Path $PSScriptRoot 'sample'
+if ((-not (Test-Path $vectors)) -and (Test-Path $sampleDir)) {
+    Write-Host '首次运行：用内置 sample\ 建立 demo 集合（需加载模型，约 10–30 秒）...'
+    & $py (Join-Path $PSScriptRoot 'scripts\seed_demo.py')
+}
+
+# 内置 GGUF 模型：默认从 models\gguf 直接加载（不联网）；缺失时提示获取方式
+$ggufDir = Join-Path $PSScriptRoot 'models\gguf'
+if ((Test-Path $ggufDir) -and (Get-ChildItem $ggufDir -Filter *.gguf -ErrorAction SilentlyContinue)) {
+    Write-Host "使用内置 GGUF 模型：$ggufDir"
+} else {
+    Write-Warning "未找到 models\gguf\*.gguf：请运行 python scripts/fetch_model.py 下载，或在 .env 切到 bge-base 零依赖回退。"
 }
 
 if (-not $NoBrowser) {

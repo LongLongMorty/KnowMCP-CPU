@@ -333,7 +333,7 @@ class _FakeSentenceTransformer:
 
 
 def test_st_max_length_clamped_to_model_limit(monkeypatch):
-    import sentence_transformers
+    sentence_transformers = pytest.importorskip("sentence_transformers")
 
     monkeypatch.setattr(sentence_transformers, "SentenceTransformer", _FakeSentenceTransformer)
     provider = BgeM3EmbeddingProvider(model_name="fake", sparse=False, max_length=8192)

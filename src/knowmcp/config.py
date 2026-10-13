@@ -62,25 +62,27 @@ class QdrantSettings(BaseModel):
 
 
 class EmbeddingSettings(BaseModel):
-    provider: str = "bge-m3"
-    model_name: str = "BAAI/bge-m3"
+    # Default matches the shipped .env.example: Qwen3-Embedding via llama.cpp GGUF.
+    # (provider="bge-m3" / sentence-transformers also available; see readme.)
+    provider: str = "llama-cpp"
+    model_name: str = "Qwen3-Embedding-0.6B.Q4_K_M.gguf"
     device: str = "cpu"
     batch_size: int = 32
     # Priority scheduling: prevent indexing from blocking queries.
     priority_scheduling: bool = True
     index_sub_batch: int = 8
     normalize: bool = True
-    sparse: bool = True
+    sparse: bool = False
     max_length: int = 8192
-    dimension: int | None = None
+    dimension: int | None = 1024
     hash_dimension: int = 512
     # ---- provider=llama-cpp (GGUF via llama.cpp) ----
     # Path to a .gguf embedding model (empty = use model_name). GGUF must carry
     # its pooling type (Qwen3-Embedding sets last-token pooling).
-    model_path: str = ""
+    model_path: str = "models/gguf/Qwen3-Embedding-0.6B.Q4_K_M.gguf"
     # llama.cpp threads (0 = library default). For a 0.6B embedding model on CPU
     # ~4-8 threads is usually enough and keeps the host responsive.
-    n_threads: int = 0
+    n_threads: int = 8
     n_ctx: int = 2048
     # Compute batch; 0 = use n_ctx. Must be >= the longest sequence or llama.cpp
     # corrupts long-sequence embeddings (last-token pooling across micro-batches).
