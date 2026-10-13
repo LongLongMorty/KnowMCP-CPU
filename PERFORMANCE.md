@@ -4,15 +4,15 @@
 
 ## 📊 当前性能基线
 
-**测试环境：** 24 核 CPU，BAAI/bge-base-zh-v1.5（dense，768 维），SQLite 向量库。下表为早期 bge-m3 基线，
-当前默认模型更快（见「问题 4」与 readme 的检索质量实测）。
+**测试环境：** 24 核 CPU，Qwen3-Embedding-0.6B（GGUF Q4_K_M，llama.cpp，1024 维），SQLite 向量库。
+下表为当前默认；bge 系（sentence-transformers/torch）见括号对照。
 
 | 操作 | 耗时 | 备注 |
 |------|------|------|
-| 首次启动（模型加载） | 3-5 秒 | bge-base-zh；harrier/bge-m3 约 12-15 秒。可用 `EMBEDDING__PRELOAD=true` 预热 |
-| Dense 检索 | 约 20ms | 单次 search（bge-base-zh；harrier 约 65-80ms） |
+| 首次启动（模型加载） | 1-3 秒 | GGUF/llama.cpp；bge-base-zh 约 3-5 秒、harrier/bge-m3 约 12-15 秒。可用 `EMBEDDING__PRELOAD=true` 预热 |
+| Dense 检索 | 约 70ms | 单次 search（Qwen3 Q4；bge-base-zh 约 20ms、harrier 约 65-80ms） |
 | Hybrid 检索 | 同 Dense | 默认模型无 sparse，hybrid 退化为 dense |
-| 索引速度 | ~5 块/秒 | bge-base-zh（约 0.18 秒/块）；harrier ~2 块/秒 |
+| 索引速度 | ~43 块/秒 | Qwen3 Q4（约 0.023 秒/块）；bge-base-zh 约 5 块/秒（torch） |
 
 ## ⚡ 快速优化（不修改代码）
 
@@ -127,7 +127,7 @@ curl http://localhost:8001/api/health
 {
   "status": "ok",
   "vectorstore": {"backend": "sqlite", "status": "ok", "collections": ["default"], "keyword_search": false},
-  "embedding": {"model": "BAAI/bge-base-zh-v1.5", "loaded": true, "device": "cpu", "backend": "sentence-transformers"},
+  "embedding": {"provider": "LlamaCppEmbeddingProvider", "model": "Qwen3-Embedding-0.6B.Q4_K_M.gguf", "backend": "llama.cpp", "dimension": 1024, "loaded": true},
   "ocr": {"enabled": true, "name": "rapidocr", "loaded": false}
 }
 ```
@@ -166,7 +166,7 @@ KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE=5000     # 超出截断
 ### 问题 3：内存占用过高
 
 **排查：**
-- 默认模型 bge-base-zh-v1.5：~0.8GB（常驻）；harrier ~1.8GB，bge-m3 ~2.3GB
+- 默认模型 Qwen3-Embedding Q4_K_M：~0.4GB（GGUF）+ 运行时；bge-base-zh ~0.8GB，harrier ~1.8GB，bge-m3 ~2.3GB
 - Reranker（如启用）：~2GB
 - SQLite 向量库：向量常驻内存，约 4KB/块（10 万块约 400MB）
 - 解析缓存：文件越大越高

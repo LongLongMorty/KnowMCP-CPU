@@ -3,7 +3,7 @@
 ## 1. 环境准备
 
 ### 系统要求
-- ✅ Python 3.11+
+- ✅ Python **3.11/3.12**（默认 embedder 是 llama.cpp GGUF，`llama-cpp-python` 暂无 3.13/3.14 wheel）
 - ✅ 8 核 CPU（最低 4 核）
 - ✅ 16GB 内存（最低 8GB）
 - ✅ 10GB 可用磁盘空间
@@ -13,15 +13,16 @@
 # 1. 克隆/解压项目
 cd KnowMCP-CPU
 
-# 2. 创建虚拟环境
-python -m venv .venv
+# 2. 创建虚拟环境（用 Python 3.12）
+python3.12 -m venv .venv
 # Windows: .\.venv\Scripts\activate
 # Linux/Mac: source .venv/bin/activate
 
-# 3. 安装依赖
-pip install -e ".[all]"
+# 3. 安装依赖（默认 llama-cpp，不需要 torch）
+pip install -e ".[docs,ocr,code,watch]"
+pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 
-# 4. 配置
+# 4. 配置（把默认 GGUF 放到 .env.mentor 里的 MODEL_PATH）
 cp .env.mentor .env
 # 或手动编辑 .env
 ```
@@ -39,13 +40,14 @@ cp .env.mentor .env
 ```
 
 **首次启动会发生：**
-1. ✅ 在后台线程**预热本地模型**（`BAAI/bge-base-zh-v1.5`，本地缓存约 0.4GB，加载约 3–5 秒；**不会自动下载**）
+1. ✅ 在后台线程**预热本地模型**（`Qwen3-Embedding-0.6B` GGUF Q4_K_M，约 0.4GB，加载约 1–3 秒；**不会自动下载**）
 2. ✅ 创建数据目录（向量库 `data/vectors.db`、清单 `data/manifest.db`）
 3. ✅ 启动 MCP Server (http://localhost:8001)
 4. ✅ 启动 Web 控制台（默认与 MCP **同端口**：http://localhost:8001/）
 
-> 模型必须**预先在本地 HF 缓存**中（默认 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true`，禁止联网）。
-> 若尚未缓存：先设 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=false` 联网下载一次再改回。
+> 默认 embedder 是 `llama-cpp` 的本地 **GGUF**（`models/gguf/Qwen3-Embedding-0.6B.Q4_K_M.gguf`，不会联网）；
+> 需 Python 3.11/3.12 且已装 `llama-cpp-python`。若改用 sentence-transformers 系模型，才涉及 HF 缓存
+> （`LOCAL_FILES_ONLY=true` 时禁止联网下载）。
 
 **预期输出：**
 ```
@@ -62,19 +64,19 @@ cp .env.mentor .env
 
 ### 性能预估
 
-**实测（24 核，`bge-base-zh-v1.5`）：** embedding 约 0.18 秒/块，是索引的主要开销；需要 OCR 的页每页 3.5–11 秒；
-向量库写入可以忽略（SQLite 约 0.3ms/块）。（`harrier` 约 0.54 秒/块，`bge-m3` 更慢。）
+**实测（24 核，`Qwen3-Embedding-0.6B` GGUF Q4_K_M，llama.cpp）：** embedding 约 **0.023 秒/块**（比 torch 快 2.4–3.8×），
+是索引的主要开销；需要 OCR 的页每页 3.5–11 秒；向量库写入可以忽略（SQLite 约 0.3ms/块）。
 
-**估算公式：** 总耗时 ≈ 块数 × 0.18 秒 + 需要 OCR 的页数 × 约 8 秒 ÷ 解析并发数
+**估算公式：** 总耗时 ≈ 块数 × 0.023 秒 + 需要 OCR 的页数 × 约 8 秒 ÷ 解析并发数
 
 | 场景 | 估算块数 | 预计耗时（不含 OCR，24 核） |
 |--------|---------|---------|
-| 100 个普通文档 | 约 1,800 | 约 6 分钟 |
-| 500 个普通文档 | 约 9,000 | 约 27 分钟 |
-| 1000 个普通文档 | 约 18,000 | **约 54 分钟** |
+| 100 个普通文档 | 约 1,800 | 约 1 分钟 |
+| 500 个普通文档 | 约 9,000 | 约 3.5 分钟 |
+| 1000 个普通文档 | 约 18,000 | **约 7 分钟** |
 
-> 以上是 24 核机器；**11 代 i5（4–6 核）大约 ×3–4**，即 1000 个普通文档约 2–3.5 小时。时间紧就先用预建索引演示，
-> 现场只上传少量文件。
+> 以上是 24 核机器；**11 代 i5（4–6 核）大约 ×3–4**，即 1000 个普通文档约 30–60 分钟（Qwen3 Q4 比 torch 的旧模型快很多）。
+> 含大量扫描/图片页时以 OCR 为主，会明显更久。
 
 块数按测试语料平均每文件约 18 块（chunk_size=1000）估算，实际差异很大。正式测试前可以先用
 `python scripts/test_pdf_quality.py <文件夹>` 看看 PDF 的页数和是否需要 OCR，或者先索引一个子目录，按实际速度外推。
@@ -185,6 +187,15 @@ KNOWMCP_EMBEDDING__BATCH_SIZE=16 # 降低批量
    ```
 3. ✅ 排除不需要的文件类型
 4. ✅ 预先清理超大文件
+5. ✅ 换「零依赖极速档」`BAAI/bge-small-zh-v1.5`（512 维、体积 0.1GB、查询最快；R@5 与 bge-base 接近）。
+   需装 sentence-transformers（`pip install -e ".[all]"`）并整体切换 provider：
+   ```env
+   KNOWMCP_EMBEDDING__PROVIDER=sentence-transformers
+   KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-small-zh-v1.5
+   KNOWMCP_EMBEDDING__DIMENSION=512
+   KNOWMCP_EMBEDDING__QUERY_PROMPT=为这个句子生成表示以用于检索相关文章：
+   # 并清空 KNOWMCP_EMBEDDING__MODEL_PATH
+   ```
 
 ### 如果内存不足
 1. ✅ 降低并发和批量
@@ -196,7 +207,7 @@ KNOWMCP_EMBEDDING__BATCH_SIZE=16 # 降低批量
 ### 如果检索慢
 1. ✅ 检查索引期间是否在查询（优先级调度会自动优化）
 2. ✅ 等待索引完成后再测试
-3. ✅ 检索延迟主要是查询 embedding（约 65ms）；向量库本身 10 万块约 9ms，规模不是瓶颈
+3. ✅ 检索延迟主要是查询 embedding（Qwen3 Q4 约 70ms；bge-base 约 20ms；bge-small 约 8ms）；向量库本身 10 万块约 9ms，规模不是瓶颈
 
 ---
 
@@ -210,8 +221,8 @@ KNOWMCP_EMBEDDING__BATCH_SIZE=16 # 降低批量
 5. ✅ **Web 控制台**：展示可视化界面和操作便利性
 
 ### 准备话术
-- "这是纯 CPU 版本，不需要 GPU；默认模型 bge-base-zh-v1.5（768 维），本地缓存约 0.4GB"
-- "索引约 0.18 秒/块（24 核实测；11 代 i5 约 0.5–0.8 秒/块），1000 个普通文档约 1–3 小时；需要 OCR 的页另算"
+- "这是纯 CPU 版本，不需要 GPU；默认模型 Qwen3-Embedding-0.6B（GGUF Q4_K_M，llama.cpp），约 0.4GB"
+- "索引约 0.023 秒/块（24 核实测；11 代 i5 约 0.06–0.1 秒/块），1000 个普通文档约 30–60 分钟；需要 OCR 的页另算"
 - "向量库是内嵌 SQLite，10 万块检索约 9ms，不需要额外的数据库服务"
 - "检索延迟 70ms，支持实时检索"
 - "支持 20+ 种文件格式，自动跳过不支持的二进制文件"
@@ -242,6 +253,6 @@ rm -f data/vectors.db* data/manifest.db*
 # 删除索引数据（保留代码）
 rm -f data/vectors.db* data/manifest.db* data/embedding_cache.db data/ocr_cache.db
 
-# 删除模型缓存（释放 ~2GB）
-rm -rf ~/.cache/huggingface/hub/models--BAAI--bge-base-zh-v1.5
+# 删除模型（默认 GGUF 放在仓库里，~0.4GB）
+rm -rf models/gguf/*.gguf
 ```

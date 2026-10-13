@@ -44,6 +44,9 @@ ocr = [
     "rapidocr-onnxruntime>=1.3.0",
     "pillow>=10.0",
 ]
+llama = [
+    "llama-cpp-python>=0.3.0",
+]
 watch = [
     "watchdog>=4.0.0",
 ]

@@ -11,7 +11,7 @@
 
 ## 特性
 
-- **纯 CPU 运行**：开箱用轻量的 `BAAI/bge-base-zh-v1.5`（768 维、约 0.4GB、CPU 上最快最省内存）；可一行切到 `BAAI/bge-m3`（dense+sparse）或 `microsoft/harrier-oss-v1-0.6b`，`EmbeddingProvider` 抽象还支持 Qwen 系列；无模型时用内置 `hashing` provider 降级。选型实测见「[检索质量实测](#检索质量实测cpu-模型选型)」。
+- **纯 CPU 运行**：默认 `Qwen3-Embedding-0.6B`（GGUF Q4_K_M，经 llama.cpp）：检索质量高、建库编码快、体积约 0.4GB（需 Python 3.11/3.12 + `llama-cpp-python`）。零依赖回退用 `BAAI/bge-base-zh-v1.5`（768 维）；也可切 `BAAI/bge-m3`（dense+sparse）或 `microsoft/harrier-oss-v1-0.6b`，`EmbeddingProvider` 抽象还支持 Qwen 系列；无模型时用内置 `hashing` provider 降级。选型实测见「[检索质量实测](#检索质量实测cpu-模型选型)」。
 - **内嵌向量库**：默认 SQLite + 内存 numpy 矩阵，单文件、零依赖，10 万块检索约 9ms；需要共享或超大规模时可一行切到远程 Qdrant。
 - **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel(`.xlsx/.xls`，表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
 - **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
@@ -37,7 +37,7 @@
 ```
 MCP clients ──SSE──▶ MCP Server ──┬── Indexing Pipeline ──▶ Parsers ──▶ Chunking
                                   │                              │
-                                  └── Retrieval Service ──▶ EmbeddingProvider (bge-base-zh / bge-m3 / Hashing)
+                                  └── Retrieval Service ──▶ EmbeddingProvider (Qwen3-GGUF / bge-base / bge-m3 / Hashing)
                                                                  │
                                                  VectorStore (SQLite + numpy，默认 / Qdrant 可选)
 ```
@@ -46,37 +46,46 @@ MCP clients ──SSE──▶ MCP Server ──┬── Indexing Pipeline ─�
 
 ### 环境要求
 
-- **Python 3.11+**
+- **Python 3.11+**（默认 embedder `llama-cpp`/GGUF 需 **Python 3.11/3.12**：`llama-cpp-python` 暂无 3.13/3.14 的 wheel；在更高版本上请改回 `sentence-transformers` 系模型）。
 - 建议 16GB+ 内存、多核 CPU、SSD（首次索引较慢）
 - **无需 GPU、无需外部服务**
 
 ### 一键启动（快捷脚本）
 
 - **Windows**：双击 `start.cmd`，或在该目录执行 `.\start.ps1`
-  （自动建 venv、装依赖、生成 `.env`、启动服务并打开控制台）。
+  （自动建 venv（**优先 Python 3.12**）、装依赖与 `llama-cpp-python`、生成 `.env`、启动服务并打开控制台）。
 - **Linux / macOS**：`bash start-cpu.sh`。
 
 可选参数：`.\start.ps1 -NoBrowser`（不自动开浏览器）、`.\start.ps1 -DryRun`（只检查环境）。
 
 启动后：MCP `http://localhost:8001/sse`，Web 控制台 `http://127.0.0.1:8001/`（与 MCP 同端口）。
 
+> 默认 embedder 是 `llama-cpp` 的 GGUF，需**先准备 GGUF 文件**放到 `MODEL_PATH`（见
+> 「[检索质量实测](#检索质量实测cpu-模型选型)」的 GGUF 小节）。不想用 GGUF 就切到 `.env.example` 里的
+> 「零依赖回退」`bge-base-zh-v1.5`。
+
 ### 1. 安装依赖（手动）
 
+> 默认 embedder（`llama-cpp`）**不需要 torch/sentence-transformers**，用下面的精简安装更快（省 ~2.5GB）。
+
 ```powershell
-# Windows PowerShell
-python -m venv .venv
+# Windows PowerShell（用 Python 3.12）
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[all]"
+pip install -e ".[docs,ocr,code,watch]"          # 解析 / OCR / tree-sitter / watchdog（不含 torch）
+pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 ```
 
 ```bash
 # Linux / macOS
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[all]"
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e ".[docs,ocr,code,watch]"
+pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 ```
 
-> 也可只装基础依赖再补全：`pip install -e .` + `pip install -r requirements-full.txt`。
+> 需要 `bge-m3` / `harrier` / `bge-base-zh` 等 sentence-transformers 系（会装 torch）时：`pip install -e ".[all,llama]"`。
+> 若在 Python 3.13/3.14（`llama-cpp-python` 无 wheel）或不想用 GGUF：装 `pip install -e ".[all]"`，
+> 并把 `.env` 切到「零依赖回退」的 `bge-base-zh-v1.5`。
 
 ### 2. 配置 `.env`
 
@@ -87,14 +96,14 @@ cp .env.example .env
 CPU 版本的关键配置（完整项见 [`.env.example`](.env.example)）：
 
 ```env
-# 本地 CPU 模型（默认推荐：bge-base-zh-v1.5，中文 dense，768 维，最快最省内存）
-# 查询指令前缀只作用于 query（文档不加）
-KNOWMCP_EMBEDDING__PROVIDER=sentence-transformers
-KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-base-zh-v1.5
-KNOWMCP_EMBEDDING__DIMENSION=768
+# 本地 CPU 模型（默认：Qwen3-Embedding-0.6B GGUF Q4_K_M，经 llama.cpp；质量最高、建库编码最快、约 0.4GB）
+# 需 Python 3.11/3.12 且已 install llama-cpp-python；查询指令由 query_prompt_name=auto 自动套用。
+KNOWMCP_EMBEDDING__PROVIDER=llama-cpp
+KNOWMCP_EMBEDDING__MODEL_PATH=models/gguf/Qwen3-Embedding-0.6B.Q4_K_M.gguf
+KNOWMCP_EMBEDDING__MODEL_NAME=Qwen3-Embedding-0.6B.Q4_K_M.gguf
+KNOWMCP_EMBEDDING__DIMENSION=1024
 KNOWMCP_EMBEDDING__SPARSE=false
-KNOWMCP_EMBEDDING__QUERY_PROMPT=为这个句子生成表示以用于检索相关文章：
-KNOWMCP_EMBEDDING__DEVICE=cpu
+KNOWMCP_EMBEDDING__N_THREADS=8
 
 # 服务地址（安全默认仅本机；局域网访问再改为 0.0.0.0，服务无认证，慎用）
 KNOWMCP_SERVER__HOST=127.0.0.1
@@ -104,8 +113,11 @@ KNOWMCP_SERVER__PORT=8001
 KNOWMCP_STORE__BACKEND=sqlite
 ```
 
-> 切换其它模型（`bge-m3` / `harrier` 等）时同步改 `PROVIDER`/`MODEL_NAME`/`SPARSE`/`DIMENSION`，
-> 并**重建集合重新索引**（维度不同会报 `Recreate the collection and re-index after switching models`）。
+> GGUF 模型需自行准备（`models/` 不入库）：下载官方 `Qwen/Qwen3-Embedding-0.6B-GGUF` 的 `Q8_0`
+> 或社区 Q4_K_M，放到 `MODEL_PATH`。
+> **零依赖回退**（不装 llama.cpp 也能跑）：`PROVIDER=sentence-transformers`、`MODEL_NAME=BAAI/bge-base-zh-v1.5`、
+> `DIMENSION=768`、`QUERY_PROMPT=为这个句子生成表示以用于检索相关文章：`，并清空 `MODEL_PATH`。
+> 切换任意模型后都要**重建集合重新索引**（维度不同会报 `Recreate the collection and re-index after switching models`）。
 
 存储的三种选择见下文「[存储](#存储)」。
 
@@ -117,8 +129,8 @@ python -m knowmcp.server
 
 服务监听 `http://localhost:8001/sse`（端口由 `KNOWMCP_SERVER__PORT` 决定）。
 
-> **离线 / 本地优先**：默认 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true`，模型只从本地缓存加载、
-> 不访问网络（保证无外网时不卡在连接重试）。请确保 `BAAI/bge-base-zh-v1.5` 已缓存；若需首次联网下载模型，
+> **离线 / 本地优先**：默认的 `llama-cpp` 直接读本地 `.gguf`，不联网。`LOCAL_FILES_ONLY=true`（仅对
+> sentence-transformers 系生效）保证 ST 模型只从本地缓存加载；用 ST 系模型且首次需联网下载时，
 > 设 `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=false`。
 
 ### 4. 冒烟测试
@@ -227,10 +239,13 @@ python test_cpu.py
 | `KNOWMCP_QDRANT__PATH` | 空 | 仅 `qdrant` 后端：内嵌本地目录（旧方案） |
 | `KNOWMCP_QDRANT__LOCATION` | 空 | 仅 `qdrant` 后端：`:memory:` |
 | `KNOWMCP_QDRANT__URL` | `http://localhost:6333` | 仅 `qdrant` 后端：远程 Qdrant 地址 |
-| `KNOWMCP_EMBEDDING__PROVIDER` | `sentence-transformers` | `sentence-transformers`/`st`（通用 ST 模型）/ `bge-m3` / `hashing` |
-| `KNOWMCP_EMBEDDING__MODEL_NAME` | `BAAI/bge-base-zh-v1.5` | 切换模型改此项，并同步 `DIMENSION`/`SPARSE` 后重建集合 |
-| `KNOWMCP_EMBEDDING__DIMENSION` | `768` | 向量维度；换模型同步改（harrier / bge-m3 为 `1024`） |
-| `KNOWMCP_EMBEDDING__QUERY_PROMPT` | 空（模板填 bge-zh 指令） | 查询指令前缀，**只作用于 query**；`bge-*-zh-v1.5` 需填，`bge-m3`/`harrier` 留空 |
+| `KNOWMCP_EMBEDDING__PROVIDER` | `llama-cpp` | `llama-cpp`/`gguf`（GGUF，默认）/ `sentence-transformers`/`st`（通用 ST 模型）/ `bge-m3` / `hashing` |
+| `KNOWMCP_EMBEDDING__MODEL_NAME` | `Qwen3-Embedding-0.6B.Q4_K_M.gguf` | 集合指纹用；换 GGUF 量化改此项，并同步 `DIMENSION` 后重建集合 |
+| `KNOWMCP_EMBEDDING__MODEL_PATH` | 空 | 仅 `provider=llama-cpp`：`.gguf` 路径（空=用 `MODEL_NAME`） |
+| `KNOWMCP_EMBEDDING__N_THREADS` | `0` | 仅 `provider=llama-cpp`：llama.cpp 线程（0=库默认；0.6B 约 4–8 足够） |
+| `KNOWMCP_EMBEDDING__N_CTX` / `__N_BATCH` | `2048` / `0` | 仅 `provider=llama-cpp`：上下文长度 / 计算批（0=取 `N_CTX`；**须 ≥ 最长序列**，否则长文本向量失真） |
+| `KNOWMCP_EMBEDDING__DIMENSION` | `1024` | 向量维度；换模型同步改（bge-base-zh=768、bge-small-zh=512、harrier/bge-m3=1024） |
+| `KNOWMCP_EMBEDDING__QUERY_PROMPT` | 空（Qwen3 用 `auto` 自动套指令） | 查询指令前缀，**只作用于 query**；`llama-cpp`+Qwen3 用 `QUERY_PROMPT_NAME=auto`，`bge-*-zh-v1.5` 需手填 |
 | `KNOWMCP_EMBEDDING__DEVICE` | `cpu` | `cpu` / `cuda` |
 | `KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY` | `true` | 只用本地模型缓存，禁止联网下载 |
 | `KNOWMCP_EMBEDDING__PRELOAD` | `true` | 启动时在**后台线程**预热模型（不阻塞启动，首个检索不再等模型加载） |
@@ -277,7 +292,7 @@ python test_cpu.py
 | `KNOWMCP_RETRIEVAL__MAX_RESPONSE_CHARS` | `12000` | 单次响应文本总字符预算（0=不限）；超出丢弃，跨界片段截断并标 `truncated` |
 
 > **稀疏向量 / 混合检索**：`KNOWMCP_EMBEDDING__SPARSE=true`（仅当 `provider=bge-m3` 才有意义；默认的
-> `bge-base-zh-v1.5` 是纯 dense，无需开启）时使用 `FlagEmbedding` 的
+> `llama-cpp`/Qwen3 与 `bge-base-zh` 都是纯 dense，无需开启）时使用 `FlagEmbedding` 的
 > `BGEM3FlagModel`——**同一个模型实例一次前向同时产出 dense + sparse**，不会额外再占一份内存；
 > 直接从本地快照目录加载，**无需 ONNX 文件、无需联网**。若缓存缺失或 FlagEmbedding 不可用，
 > 会自动禁用稀疏（`health.supports_sparse=false`），`mode=hybrid` 退化为纯 dense，服务不受影响。
@@ -338,37 +353,66 @@ python -m ruff check src tests scripts
 
 ## 性能
 
-在 24 核 CPU、`BAAI/bge-base-zh-v1.5`（dense，768 维）、SQLite 向量库、默认词法重排下实测：
+在 24 核 CPU、`Qwen3-Embedding-0.6B`（GGUF Q4_K_M，llama.cpp）、SQLite 向量库、默认词法重排下实测：
 
-- **首次调用**：模型加载数秒（`harrier`/`bge-m3` 约十几秒）；`EMBEDDING__PRELOAD=true` 时在后台预热。
-- **检索**：单次 `search` 约 20ms，绝大部分是查询 embedding；向量库本身 10 万块约 9ms。
-- **索引**：CPU embedding 是主要开销，约 0.18 秒/块（bge-base）；需要 OCR 的页每页 3.5–11 秒。
-  估算：块数 × 0.18 秒 + OCR 页数 × 约 8 秒 ÷ 并行数。
-- **内存**：模型常驻约 0.8GB（`harrier` 约 1.8GB、`bge-m3` 约 2.3GB）；向量约 4KB/块。
+- **首次调用**：加载 GGUF 数秒（`harrier`/`bge-m3` torch 约十几秒）；`EMBEDDING__PRELOAD=true` 时在后台预热。
+- **检索**：单次 `search` 约 70ms（查询 embedding 为主）；向量库本身 10 万块约 9ms。
+- **索引**：CPU embedding 是主要开销，约 0.023 秒/块（Qwen3 Q4，比 torch 快 2.4–3.8×）；需要 OCR 的页每页 3.5–11 秒。
+- **内存**：Qwen3 Q4 约 0.4GB（GGUF）+ 运行时；`bge-base-zh` 约 0.8GB、`harrier` 约 1.8GB、`bge-m3` 约 2.3GB。向量约 4KB/块。
 - **规模**：SQLite 后端在 10 万块内检索保持毫秒级；50 万块以上建议远程 Qdrant。
 - 各环节瓶颈与调优建议详见 [`项目审查报告1010.md`](项目审查报告1010.md)。
 
 ### 检索质量实测（CPU 模型选型）
 
 同一语料（`test/`，9 个文件 / 320 块，中英混合）与同一份 168 条标注（[`scripts/eval_queries_test.json`](scripts/eval_queries_test.json)）、
-默认词法重排、`limit=10`，在 24 核 CPU 上对比五组配置：
+默认词法重排、`limit=10`，在 24 核 CPU 上对比六组配置：
 
 | 配置 | Hit@1 | R@5 | R@10 | MRR | 查询 ms/q | 索引 320 块 | 模型体积 |
 |---|---|---|---|---|---|---|---|
-| **bge-base-zh-v1.5**（dense，默认） | 0.685 | 0.911 | 0.946 | 0.787 | **19.7** | **56 s** | **0.41 GB** |
+| **bge-base-zh-v1.5**（dense，默认） | 0.685 | 0.911 | 0.946 | 0.787 | 19.7 | 56 s | 0.41 GB |
+| bge-small-zh-v1.5（dense，极速档） | 0.649 | 0.905 | 0.946 | 0.764 | **7.8** | **17 s** | **0.10 GB** |
 | harrier-oss-v1-0.6b（dense） | **0.756** | 0.946 | 0.952 | **0.843** | 68.0 | 238 s | 1.14 GB |
 | Qwen3-Embedding-0.6B（dense，带查询指令） | 0.738 | 0.905 | 0.935 | 0.814 | 70.8 | 132 s | 1.14 GB |
 | bge-m3（dense） | 0.714 | 0.946 | 0.958 | 0.817 | 43.1 | 158 s | 2.27 GB |
 | bge-m3（+sparse，hybrid） | 0.679 | 0.940 | 0.958 | 0.798 | 77.8 | 264 s | 2.27 GB |
 
 关掉词法重排（裸向量排序）时的 Hit@1：harrier 0.673、bge-m3 hybrid **0.708**、bge-m3 dense 0.643、
-Qwen3-Embedding-0.6B 0.637、bge-base-zh **0.536**。即词法重排对除 `bge-m3` sparse 外的模型都是正收益
-（bge-base 提升最大 **+0.149**，Qwen3 **+0.101**），但与 `bge-m3` 的 sparse 融合相互干扰（−0.029）。
+Qwen3-Embedding-0.6B 0.637、bge-base-zh **0.536**、bge-small-zh 0.524。即词法重排对除 `bge-m3` sparse 外的模型
+都是正收益（bge-small **+0.125**、bge-base **+0.149**、Qwen3 **+0.101**），但与 `bge-m3` 的 sparse 融合相互干扰（−0.029）。
 
-**选型结论**：`bge-base-zh-v1.5` + 默认词法重排，精度与其它模型同档，而查询快 3.5×、索引快 4×、模型小
-5.5×，最省 CPU/内存，适合本地 CPU 流畅运行。追求最高 top-1 用 `harrier`；`Qwen3-Embedding-0.6B` 是同档、建库更快的
-替选（top-1 略低于 harrier，需用自带查询指令）；要更强关键词召回且能接受开销用 `bge-m3`（此时不要再叠词法重排）。复现：
+**选型结论**：**项目默认 = `Qwen3-Embedding-0.6B` GGUF Q4_K_M（llama.cpp）**——质量接近最高档（Hit@1 0.738）、
+建库编码最快、体积约 0.4GB，唯一代价是需 Python 3.11/3.12。零依赖回退用 `bge-base-zh-v1.5`（768 维，torch，
+查询最快 ~20ms）；`bge-small-zh-v1.5` 是**极速档**（0.1GB、查询 ~8ms，R@5 与 bge-base 接近）。
+追求最高 top-1 用 `harrier`（0.756）；要更强关键词召回且能接受开销用 `bge-m3`（此时不要再叠词法重排）。复现：
 `python scripts/eval_retrieval.py --corpus test --queries scripts/eval_queries_test.json --rebuild`。
+
+### GGUF / llama.cpp（Qwen3-Embedding 量化）
+
+decoder 架构的嵌入模型（如 Qwen3-Embedding）走 llama.cpp 的 GGUF 比 ONNX/torch 更合适：体积小、建库快、质量几乎无损。
+设 `PROVIDER=llama-cpp` 即可（`llama-cpp-python` 为可选依赖）：
+
+```env
+KNOWMCP_EMBEDDING__PROVIDER=llama-cpp
+KNOWMCP_EMBEDDING__MODEL_PATH=D:/models/Qwen3-Embedding-0.6B.Q4_K_M.gguf
+# MODEL_NAME 用于集合指纹；GGUF 不同量化用不同值，避免混用向量
+KNOWMCP_EMBEDDING__MODEL_NAME=Qwen3-Embedding-0.6B.Q4_K_M.gguf
+KNOWMCP_EMBEDDING__DIMENSION=1024
+KNOWMCP_EMBEDDING__QUERY_PROMPT=Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:
+KNOWMCP_EMBEDDING__N_THREADS=8
+```
+
+Qwen3-Embedding-0.6B 量化前后（`test/`，168 条，默认词法重排）：
+
+| 方案 | 体积 | Hit@1 | R@5 | MRR | 单查询 ms | 索引 ms/块 |
+|---|---|---|---|---|---|---|
+| torch fp32 | 1.14 GB | 0.738 | 0.905 | 0.814 | 65.3 | 87.2 |
+| GGUF Q8_0（llama.cpp） | 639 MB | 0.738 | 0.905 | 0.814 | 94 | 35.8 |
+| **GGUF Q4_K_M（llama.cpp）** | **396 MB** | 0.738 | 0.911 | 0.820 | 72 | **22.8** |
+
+**结论**：质量与 torch 完全一致（Hit@1 0.738），**文档/建库编码快 2.4–3.8×**、体积降到 1/2~1/3；单条查询略慢
+（Q8 94ms、Q4 72ms）。GGUF 可用官方 `Qwen/Qwen3-Embedding-0.6B-GGUF`（Q8_0）或社区 Q4_K_M。
+> ⚠️ **需 Python 3.11/3.12**：`llama-cpp-python` 目前无 CPython 3.14 的 wheel（本节实验在 3.12 完成）。
+> ⚠️ 默认 `N_BATCH=512` 会让长序列（>512 token）向量失真（实测 cos 0.34）——本项目已自动取 `N_BATCH=N_CTX`。
 
 ## 状态与里程碑
 
@@ -395,6 +439,9 @@ Qwen3-Embedding-0.6B 0.637、bge-base-zh **0.536**。即词法重排对除 `bge-
   附 Qdrant → SQLite 迁移脚本（不重算向量）。
 - **M11（已完成）**：知识库自动保持同步——索引过的文件夹自动登记为同步源，启动时和每 10 分钟增量对账
   （补上关机期间的改动、重试失败文件、重建缺失向量），新增 `sync` / `sync_status` / `unsync` 工具。
+- **M12（已完成）**：embedding 模型选型实测（bge-base-zh / bge-small-zh / bge-m3 / harrier / Qwen3-Embedding，
+  168 条标注）；新增 **`llama-cpp`/GGUF provider**（`LlamaCppEmbeddingProvider`），默认改为
+  **Qwen3-Embedding-0.6B GGUF Q4_K_M**（质量与 torch 一致、建库编码快 2.4–3.8×、体积约 0.4GB）。
 
 ## 参考的开源项目
 

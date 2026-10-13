@@ -15,6 +15,7 @@ dist/
 
 # ---- 虚拟环境 ----
 .venv/
+.venv-*/
 venv/
 env/
 ENV/
@@ -34,6 +35,11 @@ models/
 *.db-shm
 *.sqlite
 *.sqlite3
+# 模型/实验产物（GGUF 权重、ONNX 导出、临时序列化）
+*.gguf
+*.onnx
+*.npz
+*.data
 
 # 评测产物在 data/eval/ 下（report_*.json）；若想一并备份，用强制添加：
 #   git add -f data/eval/report_*.json

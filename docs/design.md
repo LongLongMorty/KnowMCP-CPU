@@ -86,6 +86,7 @@ KnowMCP/
 │   │   ├── __init__.py          # build_embedding_provider（注册表）
 │   │   ├── base.py              # EmbeddingProvider 抽象
 │   │   ├── bge.py               # BGE-M3（dense + 单模型 sparse）
+│   │   ├── llama_cpp.py         # GGUF via llama.cpp（Qwen3-Embedding 等，可选依赖）
 │   │   ├── hashing.py           # 离线/测试用确定性 provider
 │   │   └── cache.py             # 查询向量 LRU 缓存
 │   ├── vectorstore/
@@ -514,12 +515,14 @@ KNOWMCP_STORE__KEYWORD_SEARCH=false       # hybrid 融合 FTS5 关键词（模�
 KNOWMCP_QDRANT__PATH=                     # 以下仅 qdrant 后端：内嵌目录（优先级最高）
 KNOWMCP_QDRANT__LOCATION=                 # 或 :memory:
 KNOWMCP_QDRANT__URL=                      # 或远程 Qdrant 地址
-KNOWMCP_EMBEDDING__PROVIDER=sentence-transformers  # sentence-transformers/st | bge-m3 | hashing
-KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-base-zh-v1.5 # 默认推荐（768 维、dense）；也可 bge-m3 / harrier
-KNOWMCP_EMBEDDING__DIMENSION=768
-KNOWMCP_EMBEDDING__QUERY_PROMPT=为这个句子生成表示以用于检索相关文章：  # bge-*-zh 需要；bge-m3/harrier 留空
+KNOWMCP_EMBEDDING__PROVIDER=llama-cpp             # llama-cpp/gguf（默认）| sentence-transformers/st | bge-m3 | hashing
+KNOWMCP_EMBEDDING__MODEL_PATH=models/gguf/Qwen3-Embedding-0.6B.Q4_K_M.gguf  # provider=llama-cpp 的 .gguf
+KNOWMCP_EMBEDDING__MODEL_NAME=Qwen3-Embedding-0.6B.Q4_K_M.gguf  # 集合指纹用
+KNOWMCP_EMBEDDING__DIMENSION=1024
+KNOWMCP_EMBEDDING__QUERY_PROMPT_NAME=auto          # Qwen3 自动套官方查询指令；bge-*-zh 改用手写 QUERY_PROMPT
+KNOWMCP_EMBEDDING__N_THREADS=8                     # 仅 llama-cpp
 KNOWMCP_EMBEDDING__DEVICE=cpu
-KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true    # 仅用本地模型缓存，禁止联网下载
+KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true    # 仅对 ST 系生效；llama-cpp 直接读本地 GGUF
 KNOWMCP_EMBEDDING__PRELOAD=true             # 启动后台线程预热模型（不阻塞启动）
 KNOWMCP_EMBEDDING__NORMALIZE_TEXT=true      # 去 Emoji/折叠空白后再 embedding
 KNOWMCP_EMBEDDING__SPARSE=false             # 仅 provider=bge-m3 时开启（dense+sparse）

@@ -74,6 +74,17 @@ class EmbeddingSettings(BaseModel):
     max_length: int = 8192
     dimension: int | None = None
     hash_dimension: int = 512
+    # ---- provider=llama-cpp (GGUF via llama.cpp) ----
+    # Path to a .gguf embedding model (empty = use model_name). GGUF must carry
+    # its pooling type (Qwen3-Embedding sets last-token pooling).
+    model_path: str = ""
+    # llama.cpp threads (0 = library default). For a 0.6B embedding model on CPU
+    # ~4-8 threads is usually enough and keeps the host responsive.
+    n_threads: int = 0
+    n_ctx: int = 2048
+    # Compute batch; 0 = use n_ctx. Must be >= the longest sequence or llama.cpp
+    # corrupts long-sequence embeddings (last-token pooling across micro-batches).
+    n_batch: int = 0
     cache_size: int = 256
     trust_remote_code: bool = False
     local_files_only: bool = True

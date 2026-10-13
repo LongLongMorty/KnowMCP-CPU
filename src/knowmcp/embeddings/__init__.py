@@ -9,6 +9,7 @@ from .bge import BgeM3EmbeddingProvider
 from .cache import CachedEmbeddingProvider
 from .disk_cache import DiskCachedEmbeddingProvider, EmbeddingDiskCache
 from .hashing import HashingEmbeddingProvider
+from .llama_cpp import LlamaCppEmbeddingProvider
 from .priority import PriorityEmbeddingProvider
 
 __all__ = [
@@ -16,6 +17,7 @@ __all__ = [
     "SparseVector",
     "BgeM3EmbeddingProvider",
     "HashingEmbeddingProvider",
+    "LlamaCppEmbeddingProvider",
     "CachedEmbeddingProvider",
     "DiskCachedEmbeddingProvider",
     "PriorityEmbeddingProvider",
@@ -30,10 +32,15 @@ _REGISTRY = {
     "sentence-transformers": BgeM3EmbeddingProvider,
     "st": BgeM3EmbeddingProvider,
     "hashing": HashingEmbeddingProvider,
+    # GGUF via llama.cpp (llama-cpp-python); see LlamaCppEmbeddingProvider.
+    "llama-cpp": LlamaCppEmbeddingProvider,
+    "llamacpp": LlamaCppEmbeddingProvider,
+    "gguf": LlamaCppEmbeddingProvider,
 }
 
 # Aliases that load any sentence-transformers model and never use sparse.
 _GENERIC_ST = {"sentence-transformers", "st"}
+_LLAMA_CPP = {"llama-cpp", "llamacpp", "gguf"}
 
 
 def embedding_fingerprint(settings: EmbeddingSettings) -> str:
@@ -49,6 +56,7 @@ def embedding_fingerprint(settings: EmbeddingSettings) -> str:
         for part in (
             provider,
             settings.model_name,
+            settings.model_path,
             settings.dimension,
             settings.hash_dimension,
             sparse,
@@ -75,6 +83,18 @@ def build_embedding_provider(
         inner: EmbeddingProvider = HashingEmbeddingProvider(
             dimension=settings.hash_dimension,
             normalize_text=settings.normalize_text,
+        )
+    elif provider in _LLAMA_CPP:
+        inner = LlamaCppEmbeddingProvider(
+            settings.model_path or settings.model_name,
+            n_threads=settings.n_threads,
+            n_ctx=settings.n_ctx,
+            n_batch=settings.n_batch,
+            dimension=settings.dimension,
+            normalize_vectors=settings.normalize,
+            normalize_text=settings.normalize_text,
+            query_prompt=settings.query_prompt,
+            query_prompt_name=settings.query_prompt_name,
         )
     else:
         inner = BgeM3EmbeddingProvider(
