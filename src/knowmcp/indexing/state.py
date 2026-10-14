@@ -75,6 +75,34 @@ class IndexState:
             )
             self._connection.commit()
 
+    def collection_info(self, collection: str) -> dict:
+        with self._lock:
+            self._connection.execute(
+                "CREATE TABLE IF NOT EXISTS collection_info (name TEXT PRIMARY KEY, description TEXT NOT NULL)"
+            )
+            row = self._connection.execute(
+                "SELECT description FROM collection_info WHERE name = ?", (collection,)
+            ).fetchone()
+            types = self._connection.execute(
+                "SELECT DISTINCT content_type FROM manifest WHERE collection = ? ORDER BY content_type", (collection,)
+            ).fetchall()
+        return {"description": row[0] if row else "", "content_types": [r[0] for r in types]}
+
+    def set_description(self, collection: str, description: str) -> None:
+        if len(description) > 2000:
+            raise ValueError("知识库描述不能超过 2000 字符")
+        self.collection_info(collection)
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO collection_info VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET description=excluded.description",
+                (collection, description.strip()),
+            )
+
+    def delete_collection_info(self, collection: str) -> None:
+        self.collection_info(collection)
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM collection_info WHERE name = ?", (collection,))
+
     # ------------------------------------------------------------ sync sources
 
     def register_source(

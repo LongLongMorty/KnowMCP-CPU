@@ -12,6 +12,7 @@ from __future__ import annotations
 import multiprocessing as mp
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -107,18 +108,23 @@ class ParserPool:
                 logger.debug("parser pool terminate failed", exc_info=True)
 
     def parse_many(
-        self, items: list[tuple[str, float]]
+        self,
+        items: list[tuple[str, float]],
+        progress: Callable[[int, int], None] | None = None,
     ) -> dict[str, tuple[str, Any]]:
         """Parse files, returning ``{path: (kind, payload)}``.
 
         ``kind`` is one of ``"ok"`` (payload = list of block dicts), ``"timeout"``
         or ``"error"`` (payload = message). Files are dispatched in windows of
         ``workers`` so a timeout/crash only forces a recycle of the current
-        window, not the whole run.
+        window, not the whole run. ``progress(done, total)`` is called after each
+        file finishes, so the UI can show per-file progress during (slow) parsing.
         """
         outcomes: dict[str, tuple[str, Any]] = {}
         index = 0
         window = self._workers
+        done = 0
+        total = len(items)
         while index < len(items):
             batch = items[index : index + window]
             pool = self._ensure()
@@ -136,6 +142,9 @@ class ParserPool:
                 except Exception as exc:  # noqa: BLE001  (worker crashed / pickling)
                     outcomes[path] = ("error", f"parser crashed: {exc}")
                     recycle = True
+                done += 1
+                if progress is not None:
+                    progress(done, total)
             if recycle:
                 self._recycle()
             index += window

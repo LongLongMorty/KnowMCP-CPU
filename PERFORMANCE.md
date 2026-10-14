@@ -1,230 +1,69 @@
-# 性能优化指南
+# CPU 性能与资源调优
 
-本文档提供 KnowMCP-CPU 的性能调优建议和最佳实践。
+当前默认为 `BAAI/bge-small-zh-v1.5`（sentence-transformers / torch，512 维），SQLite + numpy，词法重排。面向本地 Agent，调优同时关注建库时间、证据完整性、查询延迟和电脑前台响应。
 
-## 📊 当前性能基线
+## 已记录的真实语料基线
 
-**测试环境：** 24 核 CPU，Qwen3-Embedding-0.6B（GGUF Q4_K_M，llama.cpp，1024 维），SQLite 向量库。
-下表为当前默认；bge 系（sentence-transformers/torch）见括号对照。
+408-main：182 文件、312.4MB、132 条标注；OCR 关闭，2301 块；Intel Core Ultra 9 290HX Plus、32GB 内存。以下是已有报告实测，本次审阅未重新运行模型选型实验。
 
-| 操作 | 耗时 | 备注 |
-|------|------|------|
-| 首次启动（模型加载） | 1-3 秒 | GGUF/llama.cpp；bge-base-zh 约 3-5 秒、harrier/bge-m3 约 12-15 秒。可用 `EMBEDDING__PRELOAD=true` 预热 |
-| Dense 检索 | 约 70ms | 单次 search（Qwen3 Q4；bge-base-zh 约 20ms、harrier 约 65-80ms） |
-| Hybrid 检索 | 同 Dense | 默认模型无 sparse，hybrid 退化为 dense |
-| 索引速度 | ~2 块/秒 | Qwen3 Q4：真实块约 0.2–1.0 秒/块（随块长；非重复短文本测值）。详见 `真实业务测试集测试结果.md` |
+| 模型 | Hit@1 | R@5 | R@10 | MRR | 平均查询 ms/q | 建库 |
+|---|---|---|---|---|---|---|
+| bge-small-zh-v1.5（当前默认） | 0.811 | 0.962 | 0.962 | 0.875 | 7.7 | 45 s |
+| bge-base-zh-v1.5 | 0.795 | 0.955 | 0.977 | 0.872 | 19.6 | 186 s |
+| Qwen3-0.6B Q4 GGUF（质量档） | 0.917 | 0.985 | 0.985 | 0.946 | 72.4 | 1378 s |
 
-## ⚡ 快速优化（不修改代码）
+Qwen3 首条命中率高 10.6 个百分点，建库约慢 30.6 倍。base 的 R@10 略高，不能称为所有指标都被 small 支配。不要将这些数字外推为所有资料和 CPU 的性能。
 
-### 1. 启用预热（消除首次查询延迟）
+历史 Qwen3 + OCR 实验是 2473 块、2284 秒、进程树峰值 RSS 约 5GB，与上述实验条件不同，不是 small 内存基线。见 [真实业务测试报告](真实业务测试集测试结果.md)。
 
-预热同时会把 SQLite 向量库的向量载入内存（10 万块约 5 秒），首次检索不再等待。
+## 参数按后端设置
 
 ```env
+# small / sentence-transformers 用 NUM_THREADS；llama.cpp 用 N_THREADS
+KNOWMCP_EMBEDDING__NUM_THREADS=4
+KNOWMCP_INDEXING__MAX_WORKERS=2
+KNOWMCP_INDEXING__LOW_PRIORITY=true
+KNOWMCP_OCR__NUM_THREADS=2
 KNOWMCP_EMBEDDING__PRELOAD=true
 ```
 
-启动时主动加载模型，避免首次查询等待 12-15 秒。
+这是待测起点，不是通用最佳值。NUM_THREADS=0 使用运行时默认。多个解析进程各自可能启动 OCR 线程；低优先级让前台在资源竞争时优先，不是固定 CPU 使用率上限。
 
-### 2. 调整线程数（避免 CPU 超订）
+查询优先调度已实现：`PRIORITY_SCHEDULING=true`，索引通过 `INDEX_SUB_BATCH`（默认 8）让出执行机会；不能抢占正在执行的子批。先测建库期间查询 p50/p95 和吞吐，再调小子批。
 
-```env
-# 总线程数 ≈ CPU 核心数
-KNOWMCP_EMBEDDING__NUM_THREADS=6        # 模型推理线程
-KNOWMCP_OCR__NUM_THREADS=4              # OCR 线程
-KNOWMCP_INDEXING__MAX_WORKERS=2         # 解析并发数
-```
+预热后台加载模型及 SQLite 矩阵，不保证服务启动响应时已完成。检查组件字段 `health.embedding.loaded`；顶层 `status=ok` 目前主要反映存储健康。
 
-**经验值：**
-- 8 核：`NUM_THREADS=4-6, MAX_WORKERS=2`
-- 16 核：`NUM_THREADS=8-12, MAX_WORKERS=4`
-- 32 核：`NUM_THREADS=16-24, MAX_WORKERS=6`
+## 内容长度与 OCR
 
-### 3. 调整分块大小（影响检索粒度，不必然提速）
+默认分块大小 1000 字符、重叠 166 字符。字符数不是 token 数。BGE 遵循模型自身长度上限，超长嵌入输入可能被截断，存储仍保留完整原文。`read_context` 能补充原文，但不能修复未编码内容的召回能力；改分块前先统计截断比例并测试块尾问题。
 
 ```env
-KNOWMCP_INDEXING__CHUNK_SIZE=800        # 默认 1000
-KNOWMCP_INDEXING__CHUNK_OVERLAP=100     # 默认 166
-```
-
-**效果：** 块更短、但**块数增多**，总 embedding 时间不一定下降（实测 1000 与 800 相差不大）；
-主要改变检索粒度与召回质量——改动前先用 `scripts/eval_retrieval.py` 评估。
-
-### 4. 关闭嵌入图 OCR（文字资料为主时）
-
-```env
-KNOWMCP_OCR__EMBEDDED_IMAGES=false      # 跳过 docx/pdf 里的图片
-KNOWMCP_OCR__MIN_IMAGE_PIXELS=100000    # 或提高像素阈值
-```
-
-**效果：** 索引速度提升 2-5x（含大量插图的文档）。
-
-### 5. 限制单文件大小（避免超长耗时）
-
-```env
-KNOWMCP_INDEXING__MAX_FILE_BYTES=10485760      # 10MB
-KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE=5000     # 最多 5000 块
-```
-
-**说明：** 100MB 文件可能需要数小时索引，设置上限兜底。
-
-### 6. 切换 Dense-only 模式（放弃稀疏向量）
-
-```env
-KNOWMCP_EMBEDDING__SPARSE=false
-```
-
-**效果：** 
-- 索引速度提升 10-20%
-- Hybrid 检索退化为 Dense（准确率略降）
-- 内存占用不变（单模型）
-
-### 7. 向量库：默认 SQLite 已够用，超大规模再切远程 Qdrant
-
-默认后端 `KNOWMCP_STORE__BACKEND=sqlite`（SQLite 持久化 + 内存 numpy 精确检索），实测：
-
-| 规模 | 检索 | 写入 | 重启后载入 |
-|---|---|---|---|
-| 2 万块 | 1.8ms | 0.17ms/块 | 0.5 秒 |
-| 10 万块 | 8.6ms | 0.32ms/块 | 4.9 秒 |
-
-旧的内嵌 Qdrant 在 10 万块时检索约 519ms，写入 14.7ms/块。从旧版升级要先迁移：
-
-```bash
-python scripts/migrate_qdrant_to_sqlite.py   # 先停服务；不重算向量，不修改 qdrant_data
-```
-
-超过约 50 万块（向量常驻内存约 4KB/块），或需要多进程共享时，再切远程 Qdrant：
-
-```bash
-docker run -d -p 6333:6333 -v ./qdrant_storage:/qdrant/storage qdrant/qdrant
-```
-
-```env
-KNOWMCP_STORE__BACKEND=qdrant
-KNOWMCP_QDRANT__URL=http://localhost:6333
-```
-
-## 🔧 进阶优化（需修改代码）
-
-详见 [`docs/performance-roadmap.md`](docs/performance-roadmap.md)。
-
-**推荐优先级：**
-1. ✅ **Hybrid 单次前向**（已完成，提速 50%）
-2. **动态批处理**（索引期间检索不卡顿）
-3. **ONNX Runtime 量化**（2-4x 提速）
-4. **流式索引**（降低内存，可恢复）
-
-## 📈 性能监控
-
-### 查看健康状态
-
-```bash
-curl http://localhost:8001/api/health
-```
-
-```json
-{
-  "status": "ok",
-  "vectorstore": {"backend": "sqlite", "status": "ok", "collections": ["default"], "keyword_search": false},
-  "embedding": {"provider": "LlamaCppEmbeddingProvider", "model": "Qwen3-Embedding-0.6B.Q4_K_M.gguf", "backend": "llama.cpp", "dimension": 1024, "loaded": true},
-  "ocr": {"enabled": true, "name": "rapidocr", "loaded": false}
-}
-```
-
-### 评估检索质量
-
-```bash
-python scripts/eval_retrieval.py
-```
-
-修改配置后运行此脚本，对比 `hit@1`, `Recall@5`, `MRR` 指标。
-
-## ⚠️ 常见性能问题
-
-### 问题 1：索引时检索变得很慢
-
-**原因：** 索引和检索共享模型，索引大批量占满 CPU。
-
-**临时方案：** 调小索引批量
-```env
-KNOWMCP_EMBEDDING__BATCH_SIZE=8    # 从 32 降到 8
-```
-
-**根本方案：** 实现优先级队列或双实例（见 roadmap）。
-
-### 问题 2：大文件卡很久
-
-**原因：** 100MB 文件 ≈ 3 万块 ≈ 4-5 小时。
-
-**方案：**
-```env
-KNOWMCP_INDEXING__MAX_FILE_BYTES=10485760      # 限制 10MB
-KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE=5000     # 超出截断
-```
-
-### 问题 3：内存占用过高
-
-**排查：**
-- 默认模型 Qwen3-Embedding Q4_K_M：~0.4GB（GGUF）+ 运行时；bge-base-zh ~0.8GB，harrier ~1.8GB，bge-m3 ~2.3GB
-- Reranker（如启用）：~2GB
-- SQLite 向量库：向量常驻内存，约 4KB/块（10 万块约 400MB）
-- 解析缓存：文件越大越高
-
-**方案：**
-1. 关闭 reranker：`RERANK__PROVIDER=lexical`
-2. 超过 50 万块时切换远程 Qdrant（`STORE__BACKEND=qdrant`）
-3. 降低 `MAX_WORKERS`
-
-### 问题 4：首次索引很慢
-
-**正常现象：** CPU embedding 本身就慢，首次无缓存。
-
-**加速方案（按效果排序）：**
-1. ONNX Runtime 量化（2-4x）
-2. 更小的模型（2-3x，质量略降）
-3. 减少 chunk 大小（30-50%）
-4. 关闭不必要功能（OCR、sparse）
-
-## 🎯 推荐配置
-
-### 个人笔记（< 1k 文档）
-
-```env
-# 快速 + 轻量
-KNOWMCP_EMBEDDING__SPARSE=false
-KNOWMCP_OCR__EMBEDDED_IMAGES=false
-KNOWMCP_INDEXING__CHUNK_SIZE=800
-KNOWMCP_INDEXING__MAX_FILE_BYTES=10485760
-KNOWMCP_STORE__BACKEND=sqlite              # 默认：内嵌 SQLite，持久化
-```
-
-### 代码项目（< 5k 文件）
-
-```env
-# 精准 + 结构化
-KNOWMCP_INDEXING__CHUNK_SIZE=1200
-KNOWMCP_OCR__ENABLED=false                 # 代码无需 OCR
-KNOWMCP_PARSERS__CODE_ENABLED=true
-KNOWMCP_STORE__BACKEND=sqlite              # 默认：内嵌 SQLite，持久化
-```
-
-### 企业文档库（> 10k 文档）
-
-```env
-# 完整功能 + 远程存储
-KNOWMCP_EMBEDDING__PRELOAD=true
-KNOWMCP_EMBEDDING__NUM_THREADS=12
+# 文字层资料：保留扫描页与图片文件识别，关闭嵌入图片识别
 KNOWMCP_OCR__ENABLED=true
-KNOWMCP_STORE__BACKEND=sqlite              # 50 万块以内默认 SQLite 即可
-# 超大规模/多进程共享时改用远程 Qdrant：
-# KNOWMCP_STORE__BACKEND=qdrant
-# KNOWMCP_QDRANT__URL=http://localhost:6333
-KNOWMCP_INDEXING__MAX_FILE_BYTES=52428800  # 50MB
+KNOWMCP_OCR__EMBEDDED_IMAGES=false
 ```
 
-## 📚 参考资料
+关闭 OCR 后扫描页和图片可能没有可检索文字。`.env.example` 开启 OCR，`.env.mentor` 关闭 OCR；45 秒基线不能作为 OCR 开启后的承诺。关闭嵌入图识别的收益应结合遗漏检查，不保证固定加速倍数。
 
-- [项目审查报告](项目审查报告1010.md) - 性能瓶颈与健壮性审查（含实测）
-- [优化路线图](docs/performance-roadmap.md) - 代码级优化方案
-- [评估脚本](scripts/eval_retrieval.py) - 检索质量评估（结果落在本地 `data/eval/report_*.json`，未纳入版本库）
+small 不支持 sparse；默认 `STORE__KEYWORD_SEARCH=false` 时 hybrid 实际走 dense。开启 SQLite FTS5 后可融合关键词，是否与词法重排叠加要用标注集验证。
+
+## 基准与缓存口径
+
+```powershell
+python scripts/bench_index_folder.py "408-main" --collection test408 --no-ocr --threads 4 --data-dir "data/bench-cold-01"
+python scripts/eval_retrieval.py --corpus "408-main" --queries scripts/eval_queries_408.json --rebuild --out data/eval/report_408.json
+```
+
+运行前确认模型、文件大小上限和 OCR 配置。第二条的 OCR 开关来自配置；复现关闭条件需设置 `KNOWMCP_OCR__ENABLED=false`。
+
+基准脚本覆盖 worker、推理线程、OCR 开关、同步和低优先级参数；其 LOW_PRIORITY=false，不用于验证前台体验。默认临时目录会复用，冷建库应每次使用新目录；force 重索引不清空嵌入/OCR 缓存。文件大小和块数上限可能跳过或截断文件，必须检查错误与跳过数。
+
+`IndexStats.phase_seconds` 由管线直接计时：scan 包括初始化、扫描、候选筛选；parse_chunk 包括解析/OCR和分块；embed_store 包括嵌入、写向量、旧版本清理和清单记录。总时间还含删除对账等工作。progress 仅描述进度，不能推导阶段耗时；旧测试报告计时口径与当前脚本不同。
+
+记录有效配置、缓存条件、错误数、进程树峰值 RSS、查询 p95 并重复测试。脚本输出系统 CPU，不能证明所有占用来自 KnowMCP。
+
+## 存储与后续工作
+
+历史 SQLite 单项基准：2 万块约 1.8ms、10 万块约 8.6ms，不含模型编码及完整 MCP 开销。原始 float32 向量容量为块数 × 维度 × 4 字节：small 约 2KB/块、Qwen3 约 4KB/块；另有预留矩阵、文本和运行时开销。是否切远程 Qdrant 根据实际容量和共享需求判断。
+
+优先检查截断与扫描件覆盖，再测建库期间查询、关键词融合与重排；更大规模再评估分批流水线。量化和新运行时的收益须实测。见 [路线图](docs/performance-roadmap.md) 和 [审阅记录](docs/code-review-2026-10-14.md)。

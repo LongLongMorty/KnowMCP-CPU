@@ -8,8 +8,9 @@ Usage:
 Prints a summary: duration, files/chunks, parse vs embed phase time, peak RSS of
 the whole process tree (parent + parse workers + OCR), and system CPU%.
 
-It sets KNOWMCP_* env vars itself (so it does not depend on .env) and uses a
-throwaway data dir under the system temp unless --data-dir is given.
+It overrides worker/thread/OCR/sync settings, but model and other settings can
+still come from .env. The default temp data directory is reused; specify a fresh
+--data-dir for cold-cache measurements. Stage timing comes from the pipeline.
 """
 from __future__ import annotations
 
@@ -48,6 +49,7 @@ def main() -> int:
             "KNOWMCP_DATA_DIR": data_dir,
             "KNOWMCP_INDEXING__MAX_WORKERS": str(args.workers),
             "KNOWMCP_EMBEDDING__N_THREADS": str(args.threads),
+            "KNOWMCP_EMBEDDING__NUM_THREADS": str(args.threads),
             "KNOWMCP_INDEXING__LOW_PRIORITY": "false",
             "KNOWMCP_SYNC__ENABLED": "false",
             "KNOWMCP_WATCH__ENABLED": "false",
@@ -103,10 +105,8 @@ def main() -> int:
           f"(skipped {stats.files_skipped}, errors {len(stats.errors)})")
     print(f"chunks        : {stats.chunks_written}")
     print(f"elapsed       : {elapsed:.1f} s  ({stats.chunks_written / max(elapsed, 1e-9):.1f} chunks/s)")
-    parse_done = phase_first.get("parse")
-    if parse_done:
-        print(f"  parse+OCR   : {parse_done - started:.1f} s   (start -> first parse result)")
-        print(f"  embed+store : {elapsed - (parse_done - started):.1f} s")
+    for phase, duration in stats.phase_seconds.items():
+        print(f"  {phase:12s}: {duration:.1f} s   (measured stage wall time)")
     for phase in ("parse", "embed"):
         if phase in phase_first:
             print(f"  {phase:5s} loop  : {phase_last[phase] - phase_first[phase]:.1f} s")

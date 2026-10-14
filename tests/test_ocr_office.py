@@ -242,3 +242,21 @@ def test_pdf_embedded_image_ocr_when_threshold_disabled(tmp_path) -> None:
     )
     blocks = parser.parse(path)
     assert any(block.metadata.get("kind") == "image" for block in blocks)
+
+
+def test_pdf_reparse_with_ocr_forces_ocr_on_text_page(tmp_path) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    path = tmp_path / "text.pdf"
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_text((72, 72), "This page has plenty of real text content.")
+    document.save(str(path))
+    document.close()
+
+    parser = DocumentParser(ocr=_FakeOcr(), ocr_min_chars=5)
+    # Normal parse: text-rich page -> no OCR.
+    assert all(b.metadata.get("ocr") is None for b in parser.parse(path))
+    # Forced re-parse: OCR runs even though the text layer is present.
+    forced = parser.reparse_with_ocr(path)
+    assert any(b.metadata.get("ocr") is True for b in forced)
+    assert any("OCR-OUTPUT-TEXT" in b.text for b in forced)

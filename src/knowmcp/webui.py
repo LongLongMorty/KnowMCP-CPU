@@ -17,6 +17,7 @@ from starlette.routing import Route
 from .config import Settings
 from .http_guards import HostGuard
 from .logging import get_logger
+from .services.retrieval import effective_mode
 from .tasks import TaskManager, get_task_manager
 
 logger = get_logger(__name__)
@@ -52,8 +53,8 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
     async def run(fn, *args, **kwargs):
         return await anyio.to_thread.run_sync(partial(fn, *args, **kwargs))
 
-    def json_error(message: str, status: int = 400) -> JSONResponse:
-        return JSONResponse({"error": message}, status_code=status)
+    def json_error(message: str, status: int = 400, code: str = "request_invalid", hint: str = "检查输入后重试") -> JSONResponse:
+        return JSONResponse({"error": message, "code": code, "hint": hint}, status_code=status)
 
     async def index(request: Request) -> Response:
         return HTMLResponse(INDEX_HTML)
@@ -73,11 +74,51 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         try:
             payload = await request.json()
             name = _safe_collection(payload.get("name", ""))
+            if len(str(payload.get("description", ""))) > 2000:
+                raise ValueError("知识库描述不能超过 2000 字符")
         except Exception as exc:  # noqa: BLE001
             return json_error(str(exc))
         recreate = bool(payload.get("recreate", False))
         await run(app.pipeline.ensure_collection, name, recreate=recreate)
+        if "description" in payload:
+            await run(app.pipeline.set_collection_description, name, str(payload["description"]))
         return JSONResponse({"collection": name, "created": True})
+
+    async def describe_collection(request: Request) -> Response:
+        try:
+            payload = await request.json()
+            await run(app.pipeline.set_collection_description, request.path_params["name"], str(payload.get("description", "")))
+        except (ValueError, TypeError) as exc:
+            return json_error(str(exc))
+        return JSONResponse({"updated": True})
+
+    async def retry_failed(request: Request) -> Response:
+        task = tasks.get(request.path_params["task_id"])
+        if not task or task["status"] in {"queued", "running"}:
+            return json_error("原任务不存在或尚未结束")
+        result = task.get("result") or {}
+        if not any(item.get("retryable") for item in result.get("failed_files", [])):
+            return json_error("没有可重试的失败文件")
+        # REST retries must respect the same roots as /api/index, even when
+        # the original task was submitted by a privileged local MCP client.
+        roots = [Path(p).expanduser().resolve() for p in settings.indexing.allowed_roots] or [settings.data_dir.resolve()]
+        for item in result["failed_files"]:
+            target = Path(item["source_path"]).resolve()
+            if not any(target == root or root in target.parents for root in roots):
+                return json_error("该任务来源不在控制台允许目录内，请通过 MCP 重试", 403)
+        task_id = tasks.submit(lambda: app.pipeline.retry_failed(result, tasks.report), label="重试失败文件")
+        return JSONResponse({"task_id": task_id, "poll_after_seconds": 2})
+
+    async def read_context(request: Request) -> Response:
+        try:
+            result = await run(app.retrieval.read_context, request.query_params.get("collection", "default"),
+                               request.query_params.get("chunk_id", ""),
+                               before=int(request.query_params.get("before", "1")),
+                               after=int(request.query_params.get("after", "1")),
+                               max_chars=int(request.query_params.get("max_chars", "6000")))
+        except ValueError as exc:
+            return json_error(str(exc))
+        return JSONResponse(result)
 
     async def delete_collection(request: Request) -> Response:
         name = request.path_params["name"]
@@ -115,7 +156,7 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
                     if size > max_bytes:
                         handle.close()
                         temp.unlink(missing_ok=True)
-                        return json_error(f"文件超过上限 {max_bytes} 字节", status=413)
+                        return json_error(f"文件超过上限 {max_bytes} 字节", status=413, code="file_too_large", hint="拆分文件或调整大小上限后重新上传")
                     handle.write(chunk)
         except Exception as exc:  # noqa: BLE001
             temp.unlink(missing_ok=True)
@@ -134,7 +175,8 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
             result["task_id"] = tasks.submit(
                 lambda: app.pipeline.index_path(
                     collection, str(target), progress=tasks.report
-                ).model_dump(mode="json")
+                ).model_dump(mode="json"),
+                label=f"{collection}: {relative.as_posix()}",
             )
         return JSONResponse(result)
 
@@ -154,7 +196,8 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         task_id = tasks.submit(
             lambda: app.sync.index_and_register(
                 collection, str(target), force=force, progress=tasks.report
-            ).model_dump(mode="json")
+            ).model_dump(mode="json"),
+            label=f"{collection}（批量索引）",
         )
         logger.info(
             "Reindex collection '%s' from %s (force=%s, task %s)",
@@ -194,9 +237,19 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
             lambda: app.sync.index_and_register(
                 collection, path, force=force, progress=tasks.report,
                 keep_synced=None if keep_synced is None else bool(keep_synced),
-            ).model_dump(mode="json")
+            ).model_dump(mode="json"),
+            label=f"{collection}: {path}",
         )
         return JSONResponse({"collection": collection, "path": path, "task_id": task_id})
+
+    async def task_list(request: Request) -> Response:
+        """All tracked tasks (newest first) so a refreshed console can rediscover
+        background jobs that are still running."""
+        try:
+            limit = int(request.query_params.get("limit", "50"))
+        except ValueError:
+            limit = 50
+        return JSONResponse(tasks.list(limit))
 
     async def task_status(request: Request) -> Response:
         task = tasks.get(request.path_params["task_id"])
@@ -234,6 +287,9 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
             {
                 "collection": collection,
                 "query": query,
+                "requested_mode": mode.value,
+                "effective_mode": effective_mode(mode, bool(getattr(getattr(app, "embedding", None), "supports_sparse", False)),
+                                                 settings.store.backend == "sqlite" and settings.store.keyword_search),
                 "count": len(results),
                 "truncated": any(r.truncated for r in results),
                 "results": [r.model_dump(mode="json") for r in results],
@@ -251,12 +307,16 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         Route("/api/collections", collections, methods=["GET"]),
         Route("/api/collections", create_collection, methods=["POST"]),
         Route("/api/collections/{name}/stats", collection_stats),
+        Route("/api/collections/{name}", describe_collection, methods=["PATCH"]),
         Route("/api/collections/{name}", delete_collection, methods=["DELETE"]),
         Route("/api/upload", upload, methods=["POST"]),
         Route("/api/index", index_path, methods=["POST"]),
         Route("/api/reindex", reindex, methods=["POST"]),
+        Route("/api/tasks", task_list, methods=["GET"]),
         Route("/api/tasks/{task_id}", task_status),
+        Route("/api/tasks/{task_id}/retry", retry_failed, methods=["POST"]),
         Route("/api/search", search),
+        Route("/api/context", read_context),
     ]
     starlette_app = Starlette(
         routes=routes,
@@ -335,10 +395,13 @@ INDEX_HTML = """<!doctype html>
   .file-row:last-child { border-bottom: none; }
   .file-row .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .link { color: var(--accent); cursor: pointer; text-decoration: underline; }
-  .task { display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 6px 0; border-bottom: 1px dashed var(--bd); }
-  .task .st { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--bd); }
+  .task { display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 6px 0; border-bottom: 1px dashed var(--bd); flex-wrap: wrap; }
+  .task .st { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--bd); flex: none; }
+  .task .tlabel { flex: 1 1 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .st.done { color: #1a7f37; border-color: #1a7f3755; }
   .st.error { color: #d33; border-color: #d33555; }
+  .bar { flex: 1 1 100%; height: 6px; border-radius: 999px; background: var(--bd); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   .res { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
   .res .meta { font-size: 12px; opacity: .65; margin-bottom: 4px; word-break: break-all; }
   .res pre { white-space: pre-wrap; margin: 0; font: inherit; }
@@ -355,6 +418,7 @@ INDEX_HTML = """<!doctype html>
     <h2>集合</h2>
     <div class="row">
       <input id="newColl" placeholder="新集合名">
+      <input id="newDescription" placeholder="资料范围，例如：408 四门课程讲义" maxlength="2000">
       <button class="primary" onclick="createColl()">创建</button>
       <button class="ghost" onclick="loadCollections()">刷新</button>
     </div>
@@ -397,6 +461,9 @@ INDEX_HTML = """<!doctype html>
     </div>
 
     <div id="tasks"></div>
+
+    <h2 style="margin-top:14px">后台索引任务</h2>
+    <div id="srvTasks"><span class="muted">加载中…</span></div>
   </section>
 
   <section class="card">
@@ -404,7 +471,7 @@ INDEX_HTML = """<!doctype html>
     <div class="row">
       <select id="qColl"></select>
       <input id="qText" placeholder="查询内容" style="flex:1">
-      <select id="qMode"><option>hybrid</option><option>dense</option><option>sparse</option></select>
+      <select id="qMode"><option value="hybrid">hybrid</option><option value="dense">dense</option><option value="sparse">sparse</option></select>
       <button class="primary" onclick="doSearch()">搜索</button>
     </div>
     <div id="results"></div>
@@ -432,6 +499,16 @@ async function loadHealth() {
     const e = h.embedding || {};
     $("health").className = "badge " + (h.status === "ok" ? "ok" : "bad");
     $("health").textContent = `存储 ${h.vectorstore && h.vectorstore.status} · ${e.backend || e.provider} · sparse=${e.supports_sparse}`;
+    $("health").textContent = h.retrieval_ready ? "模型已就绪 · " + $("health").textContent : "模型尚未就绪 · 检查模型缓存或等待加载";
+    $("health").className = "badge " + (h.status === "ok" && h.retrieval_ready ? "ok" : "bad");
+    const sparse = !!e.supports_sparse;
+    const keyword = !!(h.vectorstore && h.vectorstore.keyword_search);
+    for (const option of $("qMode").options) {
+      if (option.value === "sparse") option.disabled = !sparse;
+      if (option.value === "hybrid") option.textContent = sparse || keyword ? "语义与关键词融合" : "语义检索（hybrid 当前按 dense 执行）";
+      if (option.value === "dense") option.textContent = "语义检索";
+    }
+    if (!sparse && $("qMode").value === "sparse") $("qMode").value = "dense";
   } catch (err) {
     $("health").className = "badge bad";
     $("health").textContent = "服务不可用";
@@ -442,10 +519,27 @@ async function loadCollections() {
   try {
     const cols = await api("/api/collections");
     $("collBody").innerHTML = cols.length
-      ? cols.map((c) => `<tr><td>${esc(c.collection)}</td><td>${c.files}</td><td>${c.chunks}</td><td>${c.vectors}</td>
-          <td><button class="danger" onclick="deleteColl('${esc(c.collection)}')">删除</button></td></tr>`).join("")
+      ? cols.map((c) => `<tr><td>${esc(c.collection)}<div class="muted">${esc(c.description || "尚未填写资料范围")}</div><div class="muted">${esc((c.content_types || []).join("、"))}</div></td><td>${c.files}</td><td>${c.chunks}</td><td>${c.vectors}</td>
+          <td><button data-describe="${esc(c.collection)}">编辑描述</button><button class="danger" data-delete="${esc(c.collection)}">删除</button></td></tr>`).join("")
       : `<tr><td colspan="5" class="muted">暂无集合</td></tr>`;
+    $("collBody").querySelectorAll("tr").forEach((row, index) => {
+      const sources = (cols[index] && cols[index].sync_sources) || [];
+      const synced = Math.max(0, ...sources.map(s => s.last_sync_at || 0));
+      if (synced && row.firstElementChild) {
+        const note = document.createElement("div"); note.className = "muted";
+        note.textContent = "最近同步：" + new Date(synced * 1000).toLocaleString();
+        row.firstElementChild.appendChild(note);
+      }
+    });
     const names = cols.map((c) => c.collection);
+    $("collBody").querySelectorAll("[data-delete]").forEach(b => b.onclick = () => deleteColl(b.dataset.delete));
+    $("collBody").querySelectorAll("[data-describe]").forEach(b => b.onclick = async () => {
+      const name = b.dataset.describe;
+      const description = prompt("填写知识库资料范围（最多 2000 字符）", (cols.find(c => c.collection === name) || {}).description || "");
+      if (description === null) return;
+      try { await api("/api/collections/" + encodeURIComponent(name), {method: "PATCH", headers: {"content-type": "application/json"}, body: JSON.stringify({description})}); await loadCollections(); }
+      catch (err) { alert(err.message); }
+    });
     fillSelect($("upColl"), names, true);
     fillSelect($("qColl"), names, false);
   } catch (err) {
@@ -476,8 +570,9 @@ async function createColl() {
   const name = $("newColl").value.trim();
   if (!name) return;
   try {
-    await api("/api/collections", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
+    await api("/api/collections", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, description: $("newDescription").value }) });
     $("newColl").value = "";
+    $("newDescription").value = "";
     await loadCollections();
     $("upColl").value = name;
     toggleNewColl();
@@ -493,45 +588,100 @@ async function deleteColl(name) {
   } catch (err) { alert(err.message); }
 }
 
-function addTask(taskId, label) {
-  const row = document.createElement("div");
-  row.className = "task";
-  row.id = "task-" + taskId;
-  row.innerHTML = `<span class="st">排队</span><span>${esc(label)}</span><span class="muted" id="msg-${taskId}"></span>`;
-  $("tasks").prepend(row);
+function humanDur(s) {
+  if (s < 60) return Math.ceil(s) + " 秒";
+  if (s < 3600) return Math.round(s / 60) + " 分";
+  return (s / 3600).toFixed(1) + " 小时";
+}
+
+function etaText(t) {
+  const p = t.progress || {};
+  if (!t.started_at || !p.processed || !p.total || p.processed >= p.total) return "";
+  const elapsed = Date.now() / 1000 - t.started_at;
+  if (elapsed <= 0) return "";
+  const rate = p.processed / elapsed;
+  if (rate <= 0) return "";
+  const remain = (p.total - p.processed) / rate;
+  return remain < 1 ? " · 即将完成" : " · 预计剩余 " + humanDur(remain);
+}
+
+const retriedTasks = new Set();
+function taskRow(t) {
+  const row = document.createElement("div"); row.className = "task";
+  const st = document.createElement("span"); st.className = "st";
+  const label = document.createElement("span"); label.className = "tlabel"; label.textContent = t.label || t.id;
+  const msg = document.createElement("span"); msg.className = "muted";
+  const bar = document.createElement("div"); bar.className = "bar";
+  const fill = document.createElement("i"); bar.appendChild(fill);
+  row.append(st, label, msg, bar);
+  st.textContent = t.outcome === "partial_success" ? "部分失败" : t.outcome === "failed" ? "失败" : ({ queued: "排队", running: "运行中", done: "完成", error: "失败", interrupted: "已中断" }[t.status] || t.status);
+  st.className = "st " + (t.outcome === "failed" || t.outcome === "partial_success" || t.status === "error" || t.status === "interrupted" ? "error" : t.status === "done" ? "done" : "");
+  const p = t.progress || {};
+  if (t.status === "running" || t.status === "queued") {
+    const phase = { parse: "解析", embed: "索引" }[p.phase] || (p.phase || "准备中");
+    if (p.total) {
+      msg.textContent = `${phase}阶段 ${p.processed}/${p.total} · 本阶段 ${p.percent}%`;
+      fill.style.width = Math.min(100, p.percent || 0) + "%";
+    } else { msg.textContent = phase; }
+  } else if (t.status === "done") {
+    const r = t.result || {};
+    if (r.files_indexed !== undefined) {
+      const lowq = (r.low_quality_files || []).length;
+      msg.textContent = `索引 ${r.files_indexed} 文件 / ${r.chunks_written} 分块` + (lowq ? ` · ⚠ ${lowq} 低质量` : "") + ((r.errors || []).length ? ` · ${r.errors.length} 个错误：${r.errors.join("；")}` : "");
+    } else if (r.sources !== undefined) {
+      msg.textContent = `同步对账：${r.sources} 个来源 · ${r.elapsed_seconds ?? 0}s`;
+    } else if (r.chunks_written !== undefined) {
+      msg.textContent = `写入 ${r.chunks_written} 分块`;
+    } else {
+      msg.textContent = "完成";
+    }
+    fill.style.width = "100%"; bar.style.background = "#1a7f3733";
+  } else if (t.status === "error" || t.status === "interrupted") {
+    msg.textContent = t.error || "失败"; fill.style.width = "100%"; bar.style.background = "#d3355333";
+  }
+  const issues = (t.result && t.result.failed_files) || [];
+  const skipped = (t.result && t.result.skipped_files) || [];
+  if (t.status === "done") {
+    const r = t.result || {};
+    if (r.files_indexed !== undefined) msg.textContent = `已入库 ${r.files_indexed} 个 · 跳过 ${r.files_skipped || 0} 个 · 去重 ${r.files_deduped || 0} 个 · ${issues.length} 个失败` + ((r.errors || []).length ? ` · ${r.errors.length} 条处理错误/警告` : "");
+    for (const issue of issues.concat(skipped)) {
+      const detail = document.createElement("div"); detail.className = "muted";
+      detail.textContent = `${issue.source_path}：${issue.message}。${issue.hint}`;
+      row.appendChild(detail);
+    }
+    if ((t.summary && t.summary.errors || []).length) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary"); summary.textContent = "查看处理错误/警告";
+      const text = document.createElement("pre"); text.textContent = t.summary.errors.join("\\n");
+      details.append(summary, text); row.appendChild(details);
+    }
+    if (issues.some(i => i.retryable)) {
+      const retry = document.createElement("button"); retry.textContent = "重试失败文件";
+      retry.disabled = retriedTasks.has(t.id);
+      retry.onclick = async () => {
+        retry.disabled = true;
+        retriedTasks.add(t.id);
+        try { await api("/api/tasks/" + encodeURIComponent(t.id) + "/retry", {method: "POST"}); await refreshServerTasks(); }
+        catch (err) { retriedTasks.delete(t.id); alert(err.message); retry.disabled = false; }
+      };
+      row.appendChild(retry);
+    }
+  }
+  if (t.recovery) msg.textContent += "。" + t.recovery.hint;
+  if (t.outcome === "failed" || t.outcome === "partial_success") bar.style.background = "#d3355333";
   return row;
 }
 
-async function pollTask(taskId, label, onDone) {
-  const row = $("task-" + taskId);
+async function refreshServerTasks() {
+  const box = $("srvTasks");
   try {
-    const t = await api("/api/tasks/" + taskId);
-    const st = row.querySelector(".st");
-    st.textContent = { queued: "排队", running: "索引中", done: "完成", error: "失败" }[t.status] || t.status;
-    st.className = "st " + (t.status === "done" ? "done" : t.status === "error" ? "error" : "");
-    if (t.status === "running" && t.progress) {
-      const p = t.progress;
-      const phase = { parse: "解析", embed: "索引" }[p.phase] || "处理";
-      const pct = p.percent != null ? ` · ${p.percent}%` : "";
-      $("msg-" + taskId).textContent = `${phase} ${p.processed}/${p.total}${pct}`;
-    }
-    if (t.status === "done") {
-      const r = t.result || {};
-      const lowq = (r.low_quality_files || []).length;
-      $("msg-" + taskId).textContent = `索引 ${r.files_indexed ?? 0} 个文件 / ${r.chunks_written ?? 0} 分块`
-        + (lowq ? ` · ⚠ ${lowq} 个疑似乱码（可开 PDF OCR）` : "");
-      if (onDone) onDone();
-      return true;
-    }
-    if (t.status === "error") {
-      $("msg-" + taskId).textContent = t.error || "失败";
-      return true;
-    }
-  } catch (err) {
-    $("msg-" + taskId).textContent = err.message;
-    return true;
-  }
-  return false;
+    const list = await api("/api/tasks?limit=20");
+    if (!list.length) { box.innerHTML = '<span class="muted">暂无</span>'; return; }
+    const order = { running: 0, queued: 1, done: 2, error: 2 };
+    list.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || (b.created_at || 0) - (a.created_at || 0));
+    box.innerHTML = "";
+    for (const t of list) box.appendChild(taskRow(t));
+  } catch (err) { box.innerHTML = '<span class="muted">无法获取任务</span>'; }
 }
 
 let staged = [];
@@ -642,18 +792,14 @@ async function startUpload() {
     done++;
     setProgress(row, `上传中 ${done}/${list.length} …` + (fail ? `（${fail} 失败）` : ""));
   }
-  // 2) 上传完成后，对整个集合目录做一次批量索引
+  // 2) 上传完成后，对整个集合目录做一次批量索引（后台任务，见「后台索引任务」）
   if (done - fail > 0) {
-    setProgress(row, `已上传 ${done - fail} 个文件，正在批量建索引…`);
+    setProgress(row, `已上传 ${done - fail} 个文件，正在提交批量建索引…`);
     try {
-      const res = await api("/api/reindex", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ collection }) });
-      addTask(res.task_id, collection + " / 批量索引");
-      while (true) {
-        const finished = await pollTask(res.task_id, "", null);
-        if (finished) break;
-        await new Promise((r) => setTimeout(r, 800));
-      }
-      finishProgress(row, true);
+      const job = await api("/api/reindex", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ collection }) });
+      await refreshServerTasks();
+      row.querySelector(".st").textContent = "已上传";
+      setProgress(row, `已上传 ${done-fail} 个文件${fail ? `，${fail} 个上传失败` : ""}；正在建立索引，请查看后台任务 ${job.task_id}。处理结束前不能视为全部入库。`);
     } catch (err) {
       addErrorRow(collection, err.message);
       finishProgress(row, false);
@@ -678,12 +824,38 @@ async function doSearch() {
     const data = await api(url);
     $("results").innerHTML = data.results.length
       ? data.results.map((r) => `<div class="res">
-          <div class="meta">${esc(r.relative_path)} · ${esc(r.content_type)} · score ${Number(r.score).toFixed(3)} · ${esc(r.matched_by)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}${r.modified_at ? " · 修改于 " + esc(r.modified_at.slice(0, 16).replace("T", " ")) : ""}</div>
-          <pre>${esc(r.text).slice(0, 600)}</pre></div>`).join("")
-      : '<div class="muted">无结果</div>';
+          <div class="meta">${esc(citationText(r))}${r.indexed_at ? " · 入库 " + esc(r.indexed_at) : ""}</div>
+          <pre>${esc(r.text.slice(0, 600))}</pre>
+          <details><summary>展开返回片段全文${r.truncated ? "（返回内容已截断）" : ""}</summary><pre>${esc(r.text)}</pre></details>
+          <button data-copy>复制引用</button><button data-context>读取相邻上下文</button><div class="context"></div>
+          <details><summary>检索详情</summary><span>实际模式 ${esc(data.effective_mode || r.matched_by)} · score ${Number(r.score).toFixed(3)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}</span></details>
+          </div>`).join("")
+      : '<div class="muted">当前未找到足够证据，请调整问法或检查知识库资料范围。</div>';
+    $("results").querySelectorAll(".res").forEach((row, index) => {
+      const r = data.results[index];
+      row.querySelector("[data-copy]").onclick = async () => {
+        try { await navigator.clipboard.writeText(citationText(r)); row.querySelector("[data-copy]").textContent = "已复制引用"; }
+        catch (_) { alert("无法访问剪贴板，请复制来源文字。"); }
+      };
+      row.querySelector("[data-context]").onclick = async () => {
+        const target = row.querySelector(".context"); target.textContent = "正在读取上下文…";
+        try {
+          const context = await api("/api/context?collection=" + encodeURIComponent(r.collection) + "&chunk_id=" + encodeURIComponent(r.id));
+          target.innerHTML = context.status === "not_found" ? "片段已更新或删除，请重新搜索。" : context.results.map(item => `<div class="meta">${esc(citationText(item))}</div><pre>${esc(item.text)}</pre>`).join("") + (context.truncated ? '<div class="muted">上下文达到字符预算，部分内容已截断。</div>' : "");
+        } catch (err) { target.textContent = err.message; }
+      };
+    });
   } catch (err) {
     $("results").innerHTML = `<div class="error">${esc(err.message)}</div>`;
   }
+}
+
+function citationText(result) {
+  const citation = result.citation || {};
+  const loc = citation.location || {};
+  let position = loc.page != null ? `第 ${loc.page} 页` : loc.slide != null ? `第 ${loc.slide} 张幻灯片` : loc.start_line != null ? `第 ${loc.start_line}${loc.end_line != null && loc.end_line !== loc.start_line ? "–" + loc.end_line : ""} 行` : loc.heading || "";
+  if (loc.sheet) position = `工作表 ${loc.sheet} · ` + position;
+  return (citation.relative_path || result.relative_path) + (position ? " · " + position : "");
 }
 
 let dragDepth = 0;
@@ -700,8 +872,10 @@ $("qText").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(
 
 loadHealth();
 loadCollections();
+refreshServerTasks();
 setInterval(loadCollections, 5000);
 setInterval(loadHealth, 15000);
+setInterval(refreshServerTasks, 2000);
 </script>
 </body>
 </html>

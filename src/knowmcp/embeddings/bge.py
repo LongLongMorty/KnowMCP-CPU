@@ -417,4 +417,5 @@ class BgeM3EmbeddingProvider(EmbeddingProvider):
         )
         if self._st_model is not None:
             status["query_prompt"] = self._st_query_prefix or None
+            status["max_seq_length"] = getattr(self._st_model, "max_seq_length", None)
         return status

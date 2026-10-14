@@ -64,6 +64,17 @@ chunk_opt_*.txt
 *_results.txt
 search_results.json
 
+# ---- 打包 / 工具本地产物（本机专用，不入库）----
+*.zip
+*.7z
+*.bak
+*.orig
+*.rej
+# opencode 及 MCP 本机配置（仅本机使用）
+/opencode.json
+/opencode.jsonc
+/.mcp/
+
 # ---- 编辑器 / 操作系统 ----
 .idea/
 .vscode/

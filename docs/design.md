@@ -10,7 +10,7 @@
                   │                      MCP Clients                     │
                   │      Claude Desktop / Cursor / opencode / 自研 agent  │
                   └───────────────────────────┬──────────────────────────┘
-                                              │  SSE (HTTP)
+                                              │  SSE / Streamable HTTP
                   ┌───────────────────────────▼──────────────────────────┐
                   │                    MCP Server (FastMCP)              │
                   │  tools: search / index_path / add_text / ...         │
@@ -124,12 +124,14 @@ KnowMCP/
 ## 3. 数据模型（`models.py`）
 
 ```python
-class ContentType(str, Enum):
+class ContentType(StrEnum):
     MARKDOWN = "markdown"
     TEXT = "text"
     CODE = "code"
     DOCUMENT = "document"
     WEB = "web"
+    IMAGE = "image"
+    SPREADSHEET = "spreadsheet"
 
 @dataclass(slots=True)
 class SourceFile:
@@ -140,8 +142,7 @@ class SourceFile:
     mtime: float
     size: int
 
-@dataclass(slots=True)
-class Chunk:
+class Chunk(BaseModel):
     id: str              # uuid5(namespace, f"{collection}:{source}:{hash}:{index}")
     text: str
     collection: str
@@ -153,7 +154,7 @@ class Chunk:
     metadata: dict       # heading / breadcrumb / symbol / start_line / end_line / lang ...
 ```
 
-`SearchResult`：`chunk`（含 payload）+ `score` + `matched_by`（dense/sparse/hybrid）。
+`Chunk` 与 `SearchResult` 实际使用 Pydantic BaseModel；上面的 SourceFile 是概念示意，不是当前公开类型。SearchResult 直接包含 id/text/source_path/relative_path/chunk_index/metadata、score、matched_by、rerank_score、truncated、时间和 computed citation 字段；上下文的 matched_by=context，score=0 不表示相关度。
 
 ## 4. 核心接口
 
@@ -178,14 +179,14 @@ class EmbeddingProvider(ABC):
     def health(self) -> dict: ...
 ```
 
-- `BgeM3EmbeddingProvider`：默认实现，本地优先（`LOCAL_FILES_ONLY=true` 时不联网）。
+- `BgeM3EmbeddingProvider`：支持通用 sentence-transformers 与 BGE-M3；当前默认模型 bge-small、512 维、dense。本地优先（`LOCAL_FILES_ONLY=true` 时不联网）。
   - `SPARSE=true`：用 `FlagEmbedding` 的 `BGEM3FlagModel`，从本地快照目录加载，
     **单个模型实例一次前向同时产出 dense + sparse**（无额外内存/无需 ONNX）。
   - `SPARSE=false`：dense 走 `sentence-transformers`。
   - 缓存缺失或 FlagEmbedding 不可用时 `supports_sparse=False`，检索自动退化为纯 dense。
 - `HashingEmbeddingProvider`：确定性哈希向量 + BM25 风格稀疏权重，
   无需模型下载，用于单测与离线冒烟（`KNOWMCP_EMBEDDING__PROVIDER=hashing`）。
-- 切换 Qwen 系列：实现一个新的 `EmbeddingProvider` 子类并注册到工厂，
+- Qwen3 GGUF 已有 LlamaCppEmbeddingProvider，选 provider=llama-cpp；其他新模型可注册新的 provider，
   或直接改 `KNOWMCP_EMBEDDING__MODEL_NAME`（当实现兼容 sentence-transformers 接口时）。
 
 ### 4.2 VectorStore（`vectorstore/base.py`）
@@ -198,6 +199,7 @@ class VectorStore(ABC):
     def upsert(self, chunks, dense_vectors, sparse_vectors=None) -> int: ...
     def delete_by_source(self, collection, source_path) -> None: ...
     def count(self, collection) -> int: ...
+    def read_context(self, collection, chunk_id, before, after) -> list[SearchResult]: ...
     def search(self, collection, *, query_dense, query_sparse, limit, mode,
                search_filter: SearchFilter | None = None,
                query_text: str | None = None) -> list[SearchResult]: ...
@@ -221,7 +223,7 @@ class VectorStore(ABC):
 - 写入：每批 upsert 一个事务，提交成功后才改内存矩阵；stale-delete 走索引；删除过多时自动压缩矩阵。
 - 维度不一致直接报错（提示重建集合），避免混入错维度向量。
 - 并发：公开方法共用一把锁；写入很短（embedding 在 upsert 之前完成），检索只要毫秒级。
-- 规模：向量常驻内存约 4KB/块，50 万块约 2GB；更大规模切 `STORE__BACKEND=qdrant` + 远程服务。
+- 规模：原始 float32 向量 small 约 2KB/块、1024 维约 4KB/块，另有矩阵容量预留及文本开销；更大规模评估 `STORE__BACKEND=qdrant` + 远程服务。
 - 迁移：`scripts/migrate_qdrant_to_sqlite.py` 直接复制向量；`App.bootstrap()` 发现 manifest 有记录而 SQLite 缺集合时告警。
 
 `QdrantVectorStore` 要点（`STORE__BACKEND=qdrant`）：
@@ -273,7 +275,7 @@ class TextBlock:
 
 ### 4.4 ChunkSplitter（`chunking/splitter.py`）
 
-在 `TextBlock` 内部按字符长度切分，带重叠（默认 `chunk_size=1200`、`overlap=200`），
+在 `TextBlock` 内部按字符长度切分，带重叠（默认 `chunk_size=1000`、`overlap=166`；若超过嵌入模型 token 上限，块尾会被截断、不参与检索，长上下文模型可避免），
 优先在段落/空行边界断开，避免破坏语义。`kind=function` 的代码块配额翻倍（2×chunk_size），
 超过才继续切分。
 
@@ -396,7 +398,7 @@ search_many(collections, query, *, ...) -> list[SearchResult]
 
 - `mode=dense`：仅 dense。
 - `mode=sparse`：仅 sparse（若 provider 不支持则退化为 dense）。
-- `mode=hybrid`：dense + sparse + RRF（默认）。
+- `mode=hybrid`：有 sparse 时 dense+sparse RRF；无 sparse 且 SQLite 关键词搜索开启时融合 FTS5。默认 small 无 sparse、关键词搜索关闭，实际为 dense。
 - 查询向量由 provider 计算，与索引侧同一 provider，保证向量空间一致。
 
 **结果预算（`RETRIEVAL__*`）**：返回前统一收敛，避免撑爆 agent 上下文：
@@ -429,14 +431,16 @@ source!=build.log AND path~src/**/*.py
 
 ## 8. MCP Server（`server.py`）
 
-基于官方 `mcp` SDK 的 `FastMCP`，SSE 传输。
+基于 `mcp` SDK 的 FastMCP，同端口提供 SSE 与 Streamable HTTP。
 
 | Tool | 参数 | 说明 |
 |---|---|---|
 | `search` | collection, query, limit=5, mode=hybrid, content_types, path_prefix, filter, rerank | 返回片段+分数+元数据+重排分 |
 | `search_across` | collections, query, limit=5, mode, content_types, path_prefix, filter, rerank | 跨库检索并合并 |
 | `index_path` | collection, path, include, exclude, content_types, force | 异步：返回 `task_id`（`SERVER__MCP_INDEX_ASYNC=false` 时同步返回统计） |
-| `task_status` | task_id | 查询异步索引任务状态/结果 |
+| `task_status` | task_id | 查询状态、outcome、summary.errors、轮询间隔与耗时 |
+| `read_context` | collection, chunk_id, before=1, after=1, max_chars=6000 | 同文档同版本上下文，字符预算，中心块优先 |
+| `sync` / `sync_status` / `unsync` | collection, path（按工具） | 立即同步、查询状态、停止同步 |
 | `add_text` | collection, text, source, metadata | 直接写入一段文本 |
 | `add_url` | collection, url, metadata | 抓取网页并索引正文 |
 | `list_collections` | — | 列出集合及点数，返回 `{count, collections[]}` |
@@ -447,7 +451,7 @@ source!=build.log AND path~src/**/*.py
 | `health` | — | 各组件健康状态 |
 
 启动：`python -m knowmcp.server`；`KNOWMCP_SERVER__HOST/PORT` 控制监听地址（默认仅本机 `127.0.0.1:8001`；需局域网访问再设 `0.0.0.0`，
-服务无认证，请自行评估风险）。
+非回环监听必须设置 SERVER__TOKEN 和 ALLOWED_HOSTS）。
 **同一端口同时提供** HTTP+SSE（`/sse` + `/messages/`）、Streamable HTTP（`/mcp`），以及可选的
 纯 HTTP REST（`/api/*`）。`build_mcp_app(rest_app)` 把 `sse_app()` 与 `streamable_http_app()`
 （后者带 session-manager lifespan）路由合并，并把 `rest_app` 以 `Mount("/")` 挂在最末以便同端口兜底。
@@ -455,8 +459,8 @@ source!=build.log AND path~src/**/*.py
 给 agent 的系统提示词见 `docs/agent-prompt.md`；本仓库内置项目级 `opencode.json`
 （`mcp.knowmcp` → `http://localhost:8001/mcp`），opencode 重启即可用。
 
-**安全（本地无认证服务）**：
-- 默认仅监听 `127.0.0.1`；所有 HTTP 请求经 `_HostGuard`（**纯 ASGI 中间件**，不缓冲、兼容 SSE）
+**安全（默认仅本机，可配置 Bearer token）**：
+- 默认仅监听 `127.0.0.1`；所有 HTTP 请求经 `HostGuard`（**纯 ASGI 中间件**，不缓冲、兼容 SSE）
   校验 `Host` 及存在的 `Origin` 是否在 `SERVER__ALLOWED_HOSTS` 内，否则 403——缓解 DNS-rebinding / CSRF。
 - `index_path` 可用 `INDEXING__ALLOWED_ROOTS` 限制可索引根目录；REST `/api/index` 未配置白名单时
   **默认仅允许 `data/` 目录**，避免通过 HTTP 索引任意本地文件后检索。
@@ -465,7 +469,19 @@ source!=build.log AND path~src/**/*.py
 > 说明：MCP 工具若返回顶层 `list`，会被拆成多个 content block（客户端只取第一个）；
 > 因此所有工具统一返回**对象**（如 `list_collections` 用 `{count, collections}`）。
 
-### 8.1 Web 控制台（`webui.py`，同进程）
+### 8.1 Agent 证据读取与任务协议
+
+`citation` 在结果序列化时生成，包含 chunk_id、集合、路径、已有位置元数据及时间，不新增数据库列。片段 ID 对相同内容版本稳定；版本更新后旧 ID 可能失效。
+
+`RetrievalService.read_context` 接受 before/after 各 0–5 块、max_chars 1–12000，并受全局字符预算约束。中心块优先，然后取最近邻居，最后按 chunk_index 排序；必要时截断并标记 truncated。SQLite 持锁按 collection/source_path/file_hash 限定读取；Qdrant retrieve 中心块后 scroll 同来源同版本邻居，两步不是原子快照。中心块消失时返回 not_found；重新搜索后再读取。MCP 工具与 REST GET /api/context 共用读取服务。
+
+TaskManager 默认单 worker，共享于 MCP、Web、监听与同步；构造时可传 state_path，默认单例使用数据目录 tasks.json。状态保留 queued/running/done/error，增加 interrupted。done 后必须看 outcome=success/partial_success/failed 及 summary.errors；result 保留原始结果。poll_after_seconds 在活动任务为 2、终态为 0。elapsed_seconds 是执行耗时，未开始任务显示等待耗时。
+
+历史通过临时文件替换写盘，进度写盘节流约 2 秒，状态变更立即尝试保存。默认保留目标 200 条，不淘汰活动任务；超过目标时优先清理终态记录。重启时 queued/running 标记 interrupted，不恢复函数执行；不构成持久执行队列。写盘失败记录日志，任务仍继续。
+
+IndexStats.phase_seconds 由管线记录 scan、parse_chunk、embed_store 的墙钟时间，不依赖 progress 回调。进度百分比属于当前阶段，不能视为全任务百分比。
+
+### 8.2 Web 控制台（`webui.py`，同进程）
 
 控制台页面与 REST **默认挂在 MCP 端口的 `/`**（`KNOWMCP_UI__API_ON_MCP=true`）：MCP 应用把
 `create_web_app()` 的 Starlette 应用 `Mount("/")`，于是 `http://127.0.0.1:8001/` 是控制台、
@@ -515,12 +531,14 @@ KNOWMCP_STORE__KEYWORD_SEARCH=false       # hybrid 融合 FTS5 关键词（模�
 KNOWMCP_QDRANT__PATH=                     # 以下仅 qdrant 后端：内嵌目录（优先级最高）
 KNOWMCP_QDRANT__LOCATION=                 # 或 :memory:
 KNOWMCP_QDRANT__URL=                      # 或远程 Qdrant 地址
-KNOWMCP_EMBEDDING__PROVIDER=llama-cpp             # llama-cpp/gguf（默认）| sentence-transformers/st | bge-m3 | hashing
-KNOWMCP_EMBEDDING__MODEL_PATH=models/gguf/Qwen3-Embedding-0.6B.Q4_K_M.gguf  # provider=llama-cpp 的 .gguf
-KNOWMCP_EMBEDDING__MODEL_NAME=Qwen3-Embedding-0.6B.Q4_K_M.gguf  # 集合指纹用
-KNOWMCP_EMBEDDING__DIMENSION=1024
-KNOWMCP_EMBEDDING__QUERY_PROMPT_NAME=auto          # Qwen3 自动套官方查询指令；bge-*-zh 改用手写 QUERY_PROMPT
-KNOWMCP_EMBEDDING__N_THREADS=8                     # 仅 llama-cpp
+KNOWMCP_EMBEDDING__PROVIDER=sentence-transformers # 当前默认；也支持 bge-m3 / llama-cpp / hashing
+KNOWMCP_EMBEDDING__MODEL_PATH=                    # 仅 llama-cpp 使用 GGUF 路径
+KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-small-zh-v1.5
+KNOWMCP_EMBEDDING__DIMENSION=512
+KNOWMCP_EMBEDDING__QUERY_PROMPT_NAME=auto
+KNOWMCP_EMBEDDING__QUERY_PROMPT=为这个句子生成表示以用于检索相关文章：
+KNOWMCP_EMBEDDING__NUM_THREADS=0                  # torch 线程；0=运行时默认
+KNOWMCP_EMBEDDING__N_THREADS=0                    # 仅 llama-cpp
 KNOWMCP_EMBEDDING__DEVICE=cpu
 KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true    # 仅对 ST 系生效；llama-cpp 直接读本地 GGUF
 KNOWMCP_EMBEDDING__PRELOAD=true             # 启动后台线程预热模型（不阻塞启动）

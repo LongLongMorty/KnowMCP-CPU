@@ -48,6 +48,26 @@ class QdrantVectorStore(VectorStore):
     def client(self) -> QdrantClient:
         return self._client
 
+    def read_context(self, collection, chunk_id, before, after) -> list[SearchResult]:
+        if not self._client.collection_exists(collection):
+            return []
+        anchors = self._client.retrieve(collection, [chunk_id], with_payload=True)
+        if not anchors:
+            return []
+        payload = anchors[0].payload or {}
+        index = int(payload.get("chunk_index", 0))
+        points, _ = self._client.scroll(
+            collection_name=collection,
+            scroll_filter=qm.Filter(must=[
+                qm.FieldCondition(key="source_path", match=qm.MatchValue(value=payload["source_path"])),
+                qm.FieldCondition(key="file_hash", match=qm.MatchValue(value=payload["file_hash"])),
+                qm.FieldCondition(key="chunk_index", range=qm.Range(gte=index-before, lte=index+after)),
+            ]),
+            limit=before + after + 1, with_payload=True, with_vectors=False,
+        )
+        points.sort(key=lambda p: int((p.payload or {}).get("chunk_index", 0)))
+        return [self._to_result(collection, p, "context") for p in points]
+
     def ensure_collection(
         self,
         name: str,
@@ -342,7 +362,7 @@ class QdrantVectorStore(VectorStore):
         payload = point.payload or {}
         return SearchResult(
             id=str(point.id),
-            score=float(point.score),
+            score=float(getattr(point, "score", 0.0)),
             text=payload.get("text", ""),
             collection=payload.get("collection", collection),
             source_path=payload.get("source_path", ""),

@@ -679,6 +679,25 @@ class SqliteVectorStore(VectorStore):
 
     # ------------------------------------------------------------ misc
 
+    def read_context(self, collection, chunk_id, before, after) -> list[SearchResult]:
+        with self._lock:
+            anchor = self._conn.execute(
+                "SELECT source_path, file_hash, chunk_index FROM chunks "
+                "WHERE collection = ? AND id = ?", (collection, chunk_id)
+            ).fetchone()
+            if anchor is None:
+                return []
+            rows = self._conn.execute(
+                "SELECT rowid FROM chunks WHERE collection = ? AND source_path = ? "
+                "AND file_hash = ? AND chunk_index BETWEEN ? AND ? ORDER BY chunk_index",
+                (collection, anchor["source_path"], anchor["file_hash"],
+                 anchor["chunk_index"] - before, anchor["chunk_index"] + after),
+            ).fetchall()
+            return self._to_results(
+                collection, [(row["rowid"], 0.0) for row in rows],
+                {row["rowid"]: "context" for row in rows},
+            )
+
     def warm(self) -> None:
         """Load every collection's vectors into memory (background preload),
         so the first search does not pay the load (~5s per 100k vectors)."""

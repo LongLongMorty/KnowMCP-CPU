@@ -15,7 +15,7 @@ $py = Join-Path $venv 'Scripts\python.exe'
 $envFile = Join-Path $PSScriptRoot '.env'
 $wheels = Join-Path $PSScriptRoot 'wheels'
 
-# 1) Python 虚拟环境（默认 embedder 为 llama-cpp GGUF，需 Python 3.11/3.12；llama-cpp-python 暂无 3.13+ wheel）
+# 1) Python 虚拟环境（默认 small 使用 sentence-transformers；优先已验证的 Python 3.12）
 if (-not (Test-Path $py)) {
     $sysPython = $null; $sysArgs = @()
     foreach ($c in @(@{ e = 'py'; a = @('-3.12') }, @{ e = 'python3.12'; a = @() }, @{ e = 'python'; a = @() })) {
@@ -31,14 +31,14 @@ if (-not (Test-Path $py)) {
         # 离线安装：使用包内预置的 wheel
         Write-Host '     使用内置 wheels\ 离线安装...'
         & $py -m pip install --no-index --find-links $wheels -e '.[docs,ocr,code,watch]'
-        & $py -m pip install --no-index --find-links $wheels llama-cpp-python
+        & $py -m pip install --no-index --find-links $wheels sentence-transformers
     } else {
         & $py -m pip install -e '.[docs,ocr,code,watch]'
-        Write-Host '     安装 llama-cpp-python（默认 GGUF embedder）...'
-        & $py -m pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+        Write-Host '     安装 sentence-transformers（默认 embedding：bge-small-zh-v1.5）...'
+        & $py -m pip install sentence-transformers
     }
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning 'llama-cpp-python 安装失败：请在 .env 用「零依赖回退」bge-base-zh-v1.5，或手动安装后重试。'
+        Write-Warning 'sentence-transformers 安装失败：请手动 pip install sentence-transformers 后重试。'
     }
 } else {
     Write-Host '[1/3] 复用已有虚拟环境 .venv'
@@ -99,12 +99,12 @@ if ((-not (Test-Path $vectors)) -and (Test-Path $sampleDir)) {
     & $py (Join-Path $PSScriptRoot 'scripts\seed_demo.py')
 }
 
-# 内置 GGUF 模型：默认从 models\gguf 直接加载（不联网）；缺失时提示获取方式
-$ggufDir = Join-Path $PSScriptRoot 'models\gguf'
-if ((Test-Path $ggufDir) -and (Get-ChildItem $ggufDir -Filter *.gguf -ErrorAction SilentlyContinue)) {
-    Write-Host "使用内置 GGUF 模型：$ggufDir"
-} else {
-    Write-Warning "未找到 models\gguf\*.gguf：请运行 python scripts/fetch_model.py 下载，或在 .env 切到 bge-base 零依赖回退。"
+# 内置 HF 模型缓存（分发包内 models\hf）：检测到则离线加载 bge-small 等，无需联网
+$bundledHf = Join-Path $PSScriptRoot 'models\hf'
+if (Test-Path $bundledHf) {
+    $env:HF_HOME = (Resolve-Path $bundledHf).Path
+    $env:HF_HUB_OFFLINE = '1'
+    Write-Host "使用内置模型缓存：$env:HF_HOME"
 }
 
 if (-not $NoBrowser) {

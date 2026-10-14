@@ -13,6 +13,7 @@ from .config import get_settings
 from .http_guards import AuthGuard, HostGuard, validate_binding
 from .logging import get_logger, setup_logging
 from .models import ContentType
+from .services.retrieval import effective_mode
 from .tasks import get_task_manager
 from .vectorstore.base import SearchMode
 
@@ -105,11 +106,30 @@ async def search(
         "collection": collection,
         "query": query,
         "mode": mode,
+        "effective_mode": effective_mode(_parse_mode(mode), app.embedding.supports_sparse,
+                                         app.settings.store.backend == "sqlite" and app.settings.store.keyword_search),
         "count": len(results),
         "elapsed_ms": elapsed_ms,
         "truncated": any(result.truncated for result in results),
         "results": [result.model_dump(mode="json") for result in results],
     }
+
+
+@mcp.tool()
+async def read_context(
+    collection: str, chunk_id: str, before: int = 1, after: int = 1,
+    max_chars: int = 6000,
+) -> dict[str, Any]:
+    """Read a search result's full indexed text and neighboring chunks.
+
+    Use result.id or citation.chunk_id. Neighbors are restricted to the same
+    source and indexed content version, returned in document order. before/after
+    are 0..5; max_chars is 1..12000. The anchor gets budget first. Cite each
+    chunk's citation location. This reads stored text, not arbitrary local files.
+    If not_found, search again: document updates can replace chunk IDs.
+    """
+    return await _run(get_app().retrieval.read_context, collection, chunk_id,
+                      before=before, after=after, max_chars=max_chars)
 
 
 @mcp.tool()
@@ -153,6 +173,8 @@ async def search_across(
         "collections": collections,
         "query": query,
         "mode": mode,
+        "effective_mode": effective_mode(_parse_mode(mode), app.embedding.supports_sparse,
+                                         app.settings.store.backend == "sqlite" and app.settings.store.keyword_search),
         "count": len(results),
         "elapsed_ms": elapsed_ms,
         "truncated": any(result.truncated for result in results),
@@ -196,14 +218,16 @@ async def index_path(
                 content_types=_parse_content_types(content_types),
                 force=force,
                 progress=manager.report,
-            ).model_dump(mode="json")
+            ).model_dump(mode="json"),
+            label=f"{collection}: {path}",
         )
         return {
             "collection": collection,
             "path": path,
             "task_id": task_id,
             "status": "queued",
-            "hint": "poll task_status(task_id) for progress and the final IndexStats",
+            "poll_after_seconds": 2,
+            "hint": "poll task_status(task_id); check outcome and summary.errors when done",
         }
     stats = await _run(
         app.sync.index_and_register,
@@ -261,7 +285,13 @@ async def unsync(collection: str, path: str | None = None) -> dict[str, Any]:
 
 @mcp.tool()
 async def task_status(task_id: str) -> dict[str, Any]:
-    """Get the status/result of an async indexing task returned by index_path."""
+    """Inspect async import progress and outcome; wait poll_after_seconds before retrying.
+
+    status done means execution ended: check outcome (success, partial_success,
+    failed) and summary.errors (including nested sync failures). error is an uncaught failure. interrupted means a
+    server restart; inspect available content and retry incrementally, not force.
+    Successful per-file writes may be searchable before the whole import ends.
+    """
     task = get_task_manager().get(task_id)
     if task is None:
         return {"task_id": task_id, "status": "not_found"}
@@ -360,16 +390,42 @@ async def list_collections() -> dict[str, Any]:
 
 
 @mcp.tool()
-async def create_collection(name: str, recreate: bool = False) -> dict[str, Any]:
+async def create_collection(name: str, recreate: bool = False, description: str | None = None) -> dict[str, Any]:
     """Create a knowledge collection.
 
     Args:
         name: collection name.
         recreate: drop and recreate if it already exists.
+        description: optional scope description, up to 2000 characters.
     """
     app = get_app()
+    if description is not None and len(description) > 2000:
+        raise ValueError("知识库描述不能超过 2000 字符")
     await _run(app.pipeline.ensure_collection, name, recreate=recreate)
+    if description is not None:
+        await _run(app.pipeline.set_collection_description, name, description)
     return {"collection": name, "created": True, "recreated": recreate}
+
+
+@mcp.tool()
+async def describe_collection(collection: str, description: str) -> dict[str, Any]:
+    """Set a knowledge base's scope description (up to 2000 characters), so agents can choose relevant sources."""
+    await _run(get_app().pipeline.set_collection_description, collection, description)
+    return {"collection": collection, "description": description.strip()}
+
+
+@mcp.tool()
+async def retry_failed(task_id: str) -> dict[str, Any]:
+    """Retry only failed files recorded by a finished import. Ask the user before retrying if it requires changing settings. Returns a new task_id; poll task_status."""
+    manager = get_task_manager()
+    task = manager.get(task_id)
+    if not task or task["status"] in {"queued", "running"}:
+        raise ValueError("原任务不存在或尚未结束")
+    result = task.get("result") or {}
+    if not any(item.get("retryable") for item in result.get("failed_files", [])):
+        raise ValueError("没有可重试的失败文件")
+    new_id = manager.submit(lambda: get_app().pipeline.retry_failed(result, manager.report), label="重试失败文件")
+    return {"task_id": new_id, "status": "queued", "poll_after_seconds": 2}
 
 
 @mcp.tool()

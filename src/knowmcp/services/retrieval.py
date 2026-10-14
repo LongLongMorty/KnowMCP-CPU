@@ -9,6 +9,14 @@ from ..rerank import NoopReranker, Reranker
 from ..vectorstore.base import SearchMode, VectorStore
 
 
+def effective_mode(mode: SearchMode, supports_sparse: bool, keyword_search: bool) -> str:
+    if mode == SearchMode.SPARSE and not supports_sparse:
+        return "dense"
+    if mode == SearchMode.HYBRID and not supports_sparse and not keyword_search:
+        return "dense"
+    return mode.value
+
+
 class RetrievalService:
     def __init__(
         self,
@@ -33,6 +41,41 @@ class RetrievalService:
     @property
     def store(self) -> VectorStore:
         return self._store
+
+    def read_context(
+        self, collection: str, chunk_id: str, *, before: int = 1,
+        after: int = 1, max_chars: int = 6000,
+    ) -> dict:
+        if not 0 <= before <= 5 or not 0 <= after <= 5:
+            raise ValueError("before and after must be between 0 and 5")
+        if not 1 <= max_chars <= 12000:
+            raise ValueError("max_chars must be between 1 and 12000")
+        results = self._store.read_context(collection, chunk_id, before, after)
+        anchor = next((r for r in results if r.id == chunk_id), None)
+        if anchor is None:
+            return {"status": "not_found", "collection": collection,
+                    "chunk_id": chunk_id, "count": 0, "results": [],
+                    "hint": "Chunk may have been replaced or deleted; search again."}
+        # Reserve budget for the anchor first, then closest neighbors; return
+        # selected chunks in source order. Never lose the requested evidence.
+        budget = min(max_chars, self._max_response_chars) if self._max_response_chars else max_chars
+        ordered = sorted(results, key=lambda r: (abs(r.chunk_index-anchor.chunk_index), r.chunk_index))
+        kept = []
+        clipped = False
+        for result in ordered:
+            if budget <= 0:
+                clipped = True
+                break
+            if len(result.text) > budget:
+                result.text = result.text[:budget]
+                result.truncated = True
+                clipped = True
+            budget -= len(result.text)
+            kept.append(result)
+        kept.sort(key=lambda r: r.chunk_index)
+        return {"status": "ok", "collection": collection, "chunk_id": chunk_id,
+                "count": len(kept), "truncated": clipped,
+                "results": [r.model_dump(mode="json") for r in kept]}
 
     @property
     def reranker(self) -> Reranker:

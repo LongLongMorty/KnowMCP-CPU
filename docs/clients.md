@@ -12,6 +12,16 @@ KnowMCP 对外提供 MCP，任何支持 MCP 的客户端都可接入。同一端
 
 > 给出 agent 的“系统提示词”见 [`agent-prompt.md`](agent-prompt.md)（管理员配置一次，用户只说人话）。
 
+## 本地 Agent 调用协议
+
+先启动 KnowMCP，再让客户端连接 `/mcp` 或 `/sse`。服务增加工具后重新连接客户端，刷新工具列表。默认 bge-small 模型必须存在于本地缓存；首次安装/下载与后续离线运行是两个步骤。
+
+典型流程：`list_collections` → `collection_stats` → `search` → 按需 `read_context` → 基于证据回答。搜索结果 `citation` 包含片段 ID、来源位置和时间；`read_context` 参数为集合、结果 id、前后块数（各 0–5）与字符预算（1–12000）。检查 `truncated`，ID 失效时重新搜索。
+
+授权导入后，`index_path` 通常返回 `task_id`。调用 `task_status` 并遵循 `poll_after_seconds`，`done` 后检查 `outcome` 和 `summary.errors`。部分成功不能当作全文已入库；`interrupted` 表示重启中断，不自动续跑，按需增量重试。`not_found` 可能是历史淘汰，不能当作导入成功。
+
+`citation` 同样出现在 REST 搜索结果中；`read_context` 也可通过 REST GET /api/context 调用；失败文件可通过 MCP retry_failed 或 REST POST /api/tasks/{task_id}/retry 重试。检索分数不是答案置信度，顶层健康状态也不保证模型加载成功，应检查组件状态。
+
 > 附带的**本地 Web 控制台**（浏览器上传资料、管理集合、检索测试）默认与 MCP **同端口**：
 > `http://127.0.0.1:8001/`（`KNOWMCP_UI__API_ON_MCP=true`）。如需独立端口（8002），设 `KNOWMCP_UI__ENABLED=true`。
 

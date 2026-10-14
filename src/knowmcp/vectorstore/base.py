@@ -79,6 +79,12 @@ class VectorStore(ABC):
     def health(self) -> dict:
         return {"backend": type(self).__name__}
 
+    def read_context(
+        self, collection: str, chunk_id: str, before: int, after: int
+    ) -> list[SearchResult]:
+        """Read an indexed chunk and same-document, same-version neighbors."""
+        raise NotImplementedError("Context reading is not supported by this backend")
+
     def close(self) -> None:
         """Release backend resources (connections, file handles). Optional."""
         return None

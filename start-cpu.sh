@@ -8,17 +8,17 @@ if [ -x ".venv/bin/python" ]; then
 elif [ -x ".venv/Scripts/python.exe" ]; then
   PY=".venv/Scripts/python.exe"
 else
-  # 默认 embedder 为 llama-cpp GGUF，需 Python 3.11/3.12（llama-cpp-python 暂无 3.13+ wheel）
+  # 默认 embedder 为 bge-small-zh-v1.5（sentence-transformers），需 Python 3.11/3.12
   PY_SYS="$(command -v python3.12 || command -v python3 || command -v python)"
   echo "[1/3] 创建虚拟环境 .venv (${PY_SYS}) ..."
   "$PY_SYS" -m venv .venv
   PY=".venv/bin/python"
   echo "[2/3] 安装依赖（首次较慢，请耐心等待）..."
   "$PY" -m pip install --upgrade pip
-  "$PY" -m pip install -e '.[all]'
-  echo "     安装 llama-cpp-python（默认 GGUF embedder）..."
-  "$PY" -m pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu || \
-    echo "WARN: llama-cpp-python 安装失败，请在 .env 改用零依赖回退 bge-base-zh-v1.5"
+  "$PY" -m pip install -e '.[docs,ocr,code,watch]'
+  echo "     安装 sentence-transformers（默认 embedding：bge-small-zh-v1.5）..."
+  "$PY" -m pip install sentence-transformers || \
+    echo "WARN: sentence-transformers 安装失败，请手动安装后重试"
 fi
 
 if [ ! -f .env ]; then

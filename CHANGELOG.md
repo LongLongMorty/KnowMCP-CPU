@@ -5,20 +5,38 @@
 ## [Unreleased]
 
 ### Added
+- 知识库持久描述、资料类型及同步记录，MCP describe_collection 与 REST PATCH 编辑。
+- 结构化 failed_files/skipped_files、任务 user_summary 与恢复建议；MCP / REST 支持仅重试已记录失败文件。
+- 控制台区分上传完成和索引处理中，展示处理摘要、来源位置、全文、引用复制及相邻上下文；REST GET /api/context 共用读取服务。
+- search / search_across 返回 effective_mode，控制台按模型能力禁用 sparse。
+- 面向本地 Agent 的 `read_context` MCP 工具：读取同文档同版本相邻块，中心块优先分配字符预算；SQLite / Qdrant 均支持。
+- 搜索与上下文结果的结构化 `citation`（片段 ID、来源位置与时间）。
+- 异步任务 `outcome`、`summary.errors`、耗时和轮询间隔；默认任务历史持久化到 `data/tasks.json`，重启后的未完成任务标记为 `interrupted`。
+- 解析子进程逐文件进度、Web 任务刷新与部分失败展示；新增上下文隔离及任务恢复测试。
 - `llama-cpp` embedding provider（`LlamaCppEmbeddingProvider`）：直接加载 `.gguf`（Qwen3-Embedding 等），
   支持 `MODEL_PATH`/`N_THREADS`/`N_CTX`/`N_BATCH`；`query_prompt_name=auto` 自动为 Qwen3 套查询指令。
-- `scripts/fetch_model.py`（从镜像下载默认 GGUF）、`scripts/seed_demo.py`（索引内置 `sample/`）。
-- 分发包打包脚本 `package.ps1`（源码 + 内置 GGUF + 示例语料，可 `-Zip`/`-Wheels`）；`start.ps1` 支持离线 `wheels/` 与首次自动 seed。
+- `scripts/fetch_model.py`（下载可选 Qwen3 GGUF 质量档）、`scripts/seed_demo.py`（索引内置 `sample/`）。
+- 分发包打包脚本 `package.ps1`（源码 + 本地 HF 模型缓存 + 示例语料，可选 GGUF、`-Zip`/`-Wheels`）；缓存和依赖齐备时支持离线运行。
 - 内置示例语料 `sample/`；`LICENSE`、`CHANGELOG`、CI（ruff + pytest）。
 - 模型选型实测（168 条标注）：`bge-base-zh` / `bge-small-zh` / `bge-m3` / `harrier` / `Qwen3-Embedding`（torch 与 GGUF）。
+- 真实业务集测试：`scripts/eval_queries_408.json`（`408-main`，132 条标注）+ `scripts/bench_index_folder.py`（内存/CPU 监控）。
+  结果：`408-main` 182 文件 / 312MB，Qwen3 建库 23 分钟；**Qwen3 top-1 领先 bge-small 约 10.6 分**（0.917 vs 0.811），但建库慢 30×。
+  详见 [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
+- 被判定乱码的 PDF **自动整页 OCR 重抽**（`KNOWMCP_OCR__REOCR_LOW_QUALITY`，默认开）；`HealthStatus.retrieval_ready`；
+  分块超过嵌入模型 token 上限时**告警**（`indexing/pipeline.py`）。
 
 ### Changed
-- **默认 embedding 改为 `Qwen3-Embedding-0.6B` GGUF Q4_K_M（llama.cpp）**：质量接近最高档、体积约 0.4GB、无需 torch。
-  （注：早先“建库编码快 2.4–3.8×”系重复短文本测值、不可信；真实块约 0.2–1.0 s/块，见真实业务测试集测试结果。）
-- 代码默认配置对齐发运默认（`config.EmbeddingSettings`），裸跑不再默认尝试 BGE-M3/FlagEmbedding。
+- **项目默认 embedding = `bge-small-zh-v1.5`（sentence-transformers，512 维）**：408 OCR 关闭实测，2301 块建库约 45 秒、平均查询 7.7ms。
+  **质量档可选 `Qwen3-Embedding-0.6B` GGUF（llama.cpp）**：真实集 top-1 更高（408 集 0.917 vs 0.811），但建库慢 ~30×。
+  （注：早先“GGUF 建库编码快 2.4–3.8×”系重复短文本测值、不可信。）
+- 代码默认配置对齐发运默认（`config.EmbeddingSettings` = bge-small），裸跑不再默认尝试 BGE-M3/FlagEmbedding。
 - 文档全面更新：readme / MENTOR_DEMO / PERFORMANCE / design 与 `.env.example` 以新默认为准。
 
 ### Fixed
+- 上下文后端读取期间中心块消失时返回 `not_found`，不再抛出未处理异常。
+- 解析进度逐文件上报后，基准脚本不能再以首个解析回调分割耗时；新增 `IndexStats.phase_seconds` 直接测量扫描、解析/分块、嵌入/写入阶段。
+- 基准脚本 `--threads` 同时配置 sentence-transformers 的 `NUM_THREADS` 与 llama.cpp 的 `N_THREADS`。
+- 文档清理旧默认模型、无认证及无条件加速描述；更新中英文 Agent 协议、上下文读取与任务状态说明。
 - llama.cpp 长序列向量失真：强制 `n_batch=n_ubatch=n_ctx`（默认 512 会让 >512 token 的块 cos 掉到 0.34）。
 - `.env.example` 中残留的 `DIMENSION=768`/`QUERY_PROMPT` 会覆盖默认（已清理）。
 - `package.ps1` 中局部 `$zip` 与 `[switch]$Zip` 变量名冲突（PowerShell 大小写不敏感）。

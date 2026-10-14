@@ -159,7 +159,9 @@ class SyncService:
 
     def submit(self, collection: str | None = None) -> str:
         """Queue a reconcile on the shared indexing worker; returns task_id."""
-        return self._tasks.submit(lambda: self.reconcile(collection))
+        scope = f"（{collection}）" if collection else ""
+        return self._tasks.submit(lambda: self.reconcile(collection),
+                                  label=f"同步对账{scope}")
 
     def _scheduled(self) -> None:
         with self._lock:
@@ -173,7 +175,7 @@ class SyncService:
             if self._queued:
                 return None
             self._queued = True
-        return self._tasks.submit(self._scheduled)
+        return self._tasks.submit(self._scheduled, label="同步对账（定时）")
 
     # ------------------------------------------------------------ lifecycle
 

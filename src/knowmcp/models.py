@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 _ID_NAMESPACE = uuid.UUID("7c9d3f4a-1b2e-4d6f-9a8b-0c1d2e3f4a5b")
 
@@ -115,6 +115,20 @@ class SearchResult(BaseModel):
     indexed_at: str | None = None
 
 
+    @computed_field
+    @property
+    def citation(self) -> dict[str, Any]:
+        """Structured location for citations, independent of retrieval score."""
+        return {
+            "chunk_id": self.id, "collection": self.collection,
+            "source_path": self.source_path, "relative_path": self.relative_path,
+            "location": {key: self.metadata[key] for key in
+                         ("page", "slide", "sheet", "heading", "start_line", "end_line")
+                         if key in self.metadata},
+            "indexed_at": self.indexed_at, "modified_at": self.modified_at,
+        }
+
+
 def iso_time(timestamp: float | None) -> str | None:
     """Unix time -> local ISO 8601 with offset (seconds precision)."""
     if timestamp is None:
@@ -127,6 +141,7 @@ def iso_time(timestamp: float | None) -> str | None:
 
 class IndexStats(BaseModel):
     collection: str
+    index_root: str | None = None
     files_scanned: int = 0
     files_indexed: int = 0
     files_skipped: int = 0
@@ -134,13 +149,21 @@ class IndexStats(BaseModel):
     files_removed: int = 0
     chunks_written: int = 0
     elapsed_seconds: float = 0.0
+    # Wall-clock stages, independent of progress callback timing.
+    phase_seconds: dict[str, float] = Field(default_factory=dict)
     errors: list[str] = Field(default_factory=list)
     low_quality_files: list[str] = Field(default_factory=list)
+    failed_files: list[dict[str, Any]] = Field(default_factory=list)
+    skipped_files: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class HealthStatus(BaseModel):
     status: str
     version: str = ""
+    # True once the embedding model is loaded and search can actually run.
+    # Clients should gate on this (a warmed/preloaded model may lag the top-level
+    # ``status``, which only reflects the vector store).
+    retrieval_ready: bool = False
     embedding: dict[str, Any] = Field(default_factory=dict)
     vectorstore: dict[str, Any] = Field(default_factory=dict)
     reranker: dict[str, Any] = Field(default_factory=dict)

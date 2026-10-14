@@ -112,6 +112,7 @@ class IndexPipeline:
         )
         self._fetcher = fetcher
         self._html_parser = HtmlParser()
+        self._warned_chunk_truncation = False
         # Optional subprocess parse isolation (timeout + crash containment). Only
         # when using the default registry (an injected registry isn't picklable).
         self._parser_pool = None
@@ -172,6 +173,29 @@ class IndexPipeline:
                 lock = threading.Lock()
                 self._locks[collection] = lock
             return lock
+
+    def _warn_chunk_truncation(self) -> None:
+        """Warn once if chunks can exceed the embedding model's token budget.
+
+        Chunks are split by characters; if a chunk is longer than the model's
+        token limit, sentence-transformers silently truncates it at encode time,
+        so the tail is stored but never embedded (and cannot be retrieved).
+        """
+        if self._warned_chunk_truncation:
+            return
+        self._warned_chunk_truncation = True
+        try:
+            limit = self._embedding.health().get("max_seq_length")
+        except Exception:  # noqa: BLE001
+            return
+        size = self._settings.indexing.chunk_size
+        if limit and size > int(limit):
+            logger.warning(
+                "KNOWMCP_INDEXING__CHUNK_SIZE=%d 字符 超过嵌入模型的 token 上限 %d："
+                "每块超出部分不会被嵌入、无法检索。建议把 CHUNK_SIZE 降到 ≤ %d"
+                "（或换成长上下文模型）。",
+                size, int(limit), int(limit),
+            )
 
     def _check_allowed(self, path: Path) -> None:
         roots = [
@@ -235,15 +259,17 @@ class IndexPipeline:
         started = time.perf_counter()
         scan_root = Path(path).expanduser().resolve()
         self._check_allowed(scan_root)
+        self._warn_chunk_truncation()
         if base is not None:
             base_root = Path(base).expanduser().resolve()
         elif scan_root.is_dir():
             base_root = scan_root
         else:
             base_root = scan_root.parent
-        stats = IndexStats(collection=collection)
+        stats = IndexStats(collection=collection, index_root=str(base_root))
         if not scan_root.exists():
             stats.errors.append(f"path does not exist: {scan_root}")
+            stats.failed_files.append(self._file_issue(scan_root, "source_missing", "来源不存在", "恢复文件路径后重试"))
             stats.elapsed_seconds = time.perf_counter() - started
             return stats
 
@@ -267,6 +293,7 @@ class IndexPipeline:
             except Exception as exc:  # noqa: BLE001
                 logger.exception("Failed to prepare %s", file_path)
                 stats.errors.append(f"{file_path}: {exc}")
+                stats.failed_files.append(self._file_issue(file_path, "read_failed", str(exc), "检查文件权限后重试"))
                 continue
             seen.add(str(file_path))
             if candidate is None:
@@ -275,11 +302,27 @@ class IndexPipeline:
                     deduped_paths.append(str(file_path))
                 else:
                     stats.files_skipped += 1
+                    if reason == "too_large":
+                        stats.skipped_files.append(self._file_issue(file_path, "file_too_large", "文件超过大小上限", "调整大小上限或拆分文件后重试", retryable=False))
             else:
                 candidates.append(candidate)
 
+        parse_started = time.perf_counter()
+        stats.phase_seconds["scan"] = round(parse_started - started, 3)
         works, errors = self._build_works(collection, base_root, candidates, progress)
+        self._reocr_low_quality(collection, base_root, works)
+        stats.phase_seconds["parse_chunk"] = round(time.perf_counter() - parse_started, 3)
         stats.errors.extend(errors)
+        for candidate in candidates:
+            prefix = str(candidate.file_path) + ": "
+            for error in errors:
+                if error.startswith(prefix):
+                    stats.failed_files.append(self._file_issue(candidate.file_path, "parse_failed", error[len(prefix):], "检查文件格式或解析超时设置后重试"))
+        empty = [work for work in works if not work.chunks]
+        for work in empty:
+            stats.errors.append(f"{work.source_path}: no extracted text")
+            stats.failed_files.append(self._file_issue(Path(work.source_path), "no_text", "未提取到可检索文字", "扫描件请启用 OCR，其他文件请检查内容后重试"))
+        works = [work for work in works if work.chunks]
         stats.files_indexed = len(works)
         stats.low_quality_files = sorted(
             work.relative_path for work in works if work.low_quality
@@ -294,7 +337,9 @@ class IndexPipeline:
         # Parse everything first, then embed. Overlapping the two was measured
         # slower (133s -> 147s on data/corpus): OCR and the embedding model each
         # already use every core, so running them together only adds contention.
+        store_started = time.perf_counter()
         stats.chunks_written = self._store_works(collection, works, progress)
+        stats.phase_seconds["embed_store"] = round(time.perf_counter() - store_started, 3)
         # Drop any vectors/manifest left for files that were deduped this run
         # (they may have been indexed before the duplicate appeared).
         for path in deduped_paths:
@@ -382,6 +427,7 @@ class IndexPipeline:
                 self._state.remove(collection, source)
             # Otherwise the next reconcile would silently re-create it.
             self._state.unregister_source(collection)
+            self._state.delete_collection_info(collection)
 
     def heal_missing(self, collection: str, root: str | Path) -> int:
         """Forget manifest entries under *root* whose vectors are missing or
@@ -435,10 +481,40 @@ class IndexPipeline:
             vectors = 0
         return {
             "collection": collection,
+            **self._state.collection_info(collection),
+            "sync_sources": self._state.list_sources(collection),
             "files": state_stats["files"],
             "chunks": state_stats["chunks"],
             "vectors": vectors,
         }
+
+    def set_collection_description(self, collection: str, description: str) -> None:
+        if collection not in self._store.list_collections():
+            raise ValueError("知识库不存在")
+        self._state.set_description(collection, description)
+
+    @staticmethod
+    def _file_issue(path: Path, code: str, message: str, hint: str, *, retryable: bool = True) -> dict:
+        return {"source_path": str(path), "code": code, "message": message,
+                "hint": hint, "retryable": retryable}
+
+    def retry_failed(self, result: dict, progress=None) -> dict:
+        """Retry only paths recorded in a completed task, never prune siblings."""
+        collection = result.get("collection")
+        if not collection or collection not in self._store.list_collections():
+            raise ValueError("原任务知识库已不存在")
+        issues = [item for item in result.get("failed_files", []) if item.get("retryable")]
+        if not issues:
+            raise ValueError("没有可重试的失败文件")
+        combined = IndexStats(collection=collection, index_root=result.get("index_root"))
+        for issue in issues:
+            stats = self.index_path(collection, issue["source_path"], force=True,
+                                    base=result.get("index_root"), progress=progress)
+            for field in ("files_scanned", "files_indexed", "files_skipped", "files_deduped", "files_removed", "chunks_written", "elapsed_seconds"):
+                setattr(combined, field, getattr(combined, field) + getattr(stats, field))
+            for field in ("errors", "failed_files", "skipped_files", "low_quality_files"):
+                getattr(combined, field).extend(getattr(stats, field))
+        return combined.model_dump(mode="json")
 
     def _prepare_file(
         self,
@@ -456,7 +532,7 @@ class IndexPipeline:
             return None, "skipped"
         size = stat.st_size
         if size > self._settings.indexing.max_file_bytes:
-            return None, "skipped"
+            return None, "too_large"
         # Filter by type before hashing/opening the file.
         parser = self._registry.parser_for(file_path)
         if allowed_types is not None and parser.content_type not in allowed_types:
@@ -550,6 +626,58 @@ class IndexPipeline:
         megabytes = max(0.0, candidate.size / (1024 * 1024))
         return max(0.0, idx.parse_timeout + idx.parse_timeout_per_mb * megabytes)
 
+    def _reocr_low_quality(
+        self, collection: str, root: Path, works: list[_FileWork]
+    ) -> None:
+        """Re-extract PDFs whose text layer looks garbled by OCRing every page.
+
+        The quality self-check flags files whose extracted text is mostly wrong
+        code points (embedded fonts without a ToUnicode CMap). Their text layer
+        exists, so the normal OCR fallback (page text < ``min_text_chars``) never
+        triggers; here we force per-page OCR and, if the result is clean, swap in
+        the new chunks. No-op when OCR is disabled or ``reocr_low_quality=false``.
+        """
+        if not self._settings.ocr.enabled or not self._settings.ocr.reocr_low_quality:
+            return
+        if self._ocr is None:
+            return
+        for work in works:
+            if not work.low_quality or work.content_type != ContentType.DOCUMENT:
+                continue
+            source = Path(work.source_path)
+            if source.suffix.lower() != ".pdf":
+                continue
+            parser = self._registry.parser_for(source)
+            reparse = getattr(parser, "reparse_with_ocr", None)
+            if not callable(reparse):
+                continue
+            try:
+                blocks = reparse(source)
+            except Exception:  # noqa: BLE001
+                logger.exception("Forced OCR re-parse failed for %s", source)
+                continue
+            candidate = _Candidate(
+                file_path=source,
+                parser=parser,
+                file_hash=work.file_hash,
+                size=work.size,
+                mtime=work.mtime,
+            )
+            try:
+                fixed = self._assemble_work(collection, root, candidate, blocks)
+            except Exception:  # noqa: BLE001
+                logger.exception("Failed to rebuild work for %s", source)
+                continue
+            if not fixed.low_quality:
+                logger.info(
+                    "Re-extracted %s via OCR (garbled text layer): %d chunks",
+                    work.relative_path,
+                    len(fixed.chunks),
+                )
+                work.chunks = fixed.chunks
+                work.low_quality = False
+                work.truncated = fixed.truncated
+
     def _build_works(
         self,
         collection: str,
@@ -567,12 +695,16 @@ class IndexPipeline:
         errors: list[str] = []
         total_files = len(candidates)
         parsed = 0
+        via_pool = self._parser_pool is not None
 
         def note(work: _FileWork) -> None:
             nonlocal parsed
             works.append(work)
             parsed += 1
-            if progress is not None:
+            # With the subprocess pool, per-file parse progress is reported by
+            # parse_many as each file finishes (so the UI is not stuck during a
+            # long OCR parse phase). Only report here for the in-process path.
+            if progress is not None and not via_pool:
                 progress(parsed, total_files, "parse")
             if work.truncated:
                 logger.warning(
@@ -590,7 +722,14 @@ class IndexPipeline:
                 (str(candidate.file_path), self._parse_timeout(candidate))
                 for candidate in candidates
             ]
-            outcomes = self._parser_pool.parse_many(items)
+            outcomes = self._parser_pool.parse_many(
+                items,
+                progress=(
+                    (lambda done, total: progress(done, total, "parse"))
+                    if progress is not None
+                    else None
+                ),
+            )
             for candidate in candidates:
                 key = str(candidate.file_path)
                 kind, payload = outcomes.get(key, ("error", "missing result"))

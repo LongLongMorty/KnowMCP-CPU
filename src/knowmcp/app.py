@@ -147,6 +147,7 @@ class App:
         return HealthStatus(
             status=status,
             version=__version__,
+            retrieval_ready=bool(embedding_health.get("loaded")),
             embedding=embedding_health,
             vectorstore=store_health,
             reranker=self.reranker.health(),

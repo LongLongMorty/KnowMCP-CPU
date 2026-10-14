@@ -49,9 +49,21 @@ class DocumentParser(Parser):
         self._max_image_aspect_ratio = max_image_aspect_ratio
 
     def parse(self, path: Path) -> list[TextBlock]:
+        return self._parse(path, force_ocr=False)
+
+    def reparse_with_ocr(self, path: Path) -> list[TextBlock]:
+        """Force full-page OCR (ignore the text layer).
+
+        Used to rescue PDFs flagged low-quality — their text layer exists but is
+        garbled (embedded fonts without a ToUnicode CMap), so ``get_text`` returns
+        wrong code points that cannot be retrieved.
+        """
+        return self._parse(path, force_ocr=True)
+
+    def _parse(self, path: Path, *, force_ocr: bool) -> list[TextBlock]:
         suffix = path.suffix.lower()
         if suffix in PDF_EXTENSIONS:
-            return self._parse_pdf(path)
+            return self._parse_pdf(path, force_ocr=force_ocr)
         if suffix in DOCX_EXTENSIONS:
             return self._parse_docx(path)
         if suffix in PPTX_EXTENSIONS:
@@ -87,7 +99,7 @@ class DocumentParser(Parser):
 
     # ------------------------------------------------------------------ PDF
 
-    def _parse_pdf(self, path: Path) -> list[TextBlock]:
+    def _parse_pdf(self, path: Path, *, force_ocr: bool = False) -> list[TextBlock]:
         try:
             import pymupdf
         except ImportError as exc:  # pragma: no cover
@@ -102,10 +114,17 @@ class DocumentParser(Parser):
                 text = page.get_text().strip()
                 raw_len = len(text)
                 used_ocr = False
-                if raw_len < self._ocr_min_chars and self._ocr is not None:
+                if self._ocr is not None and (
+                    force_ocr or raw_len < self._ocr_min_chars
+                ):
                     ocr_text = self._ocr_pdf_page(page)
                     if ocr_text:
-                        text = f"{text}\n{ocr_text}".strip() if text else ocr_text
+                        # Forced OCR: trust the image over the (garbled) text layer.
+                        text = (
+                            ocr_text
+                            if force_ocr
+                            else (f"{text}\n{ocr_text}".strip() if text else ocr_text)
+                        )
                         used_ocr = True
                 if text:
                     metadata: dict = {

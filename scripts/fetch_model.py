@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the default GGUF embedding model into ``models/gguf/``.
+"""Download the optional Qwen3 GGUF quality-tier embedding model into ``models/gguf/``.
 
 Idempotent: skips if the target file already exists. Uses a HuggingFace mirror
 by default because direct huggingface.co is often unreachable from CN networks.
