@@ -12,7 +12,7 @@
 | 首次启动（模型加载） | 1-3 秒 | GGUF/llama.cpp；bge-base-zh 约 3-5 秒、harrier/bge-m3 约 12-15 秒。可用 `EMBEDDING__PRELOAD=true` 预热 |
 | Dense 检索 | 约 70ms | 单次 search（Qwen3 Q4；bge-base-zh 约 20ms、harrier 约 65-80ms） |
 | Hybrid 检索 | 同 Dense | 默认模型无 sparse，hybrid 退化为 dense |
-| 索引速度 | ~43 块/秒 | Qwen3 Q4（约 0.023 秒/块）；bge-base-zh 约 5 块/秒（torch） |
+| 索引速度 | ~2 块/秒 | Qwen3 Q4：真实块约 0.2–1.0 秒/块（随块长；非重复短文本测值）。详见 `真实业务测试集测试结果.md` |
 
 ## ⚡ 快速优化（不修改代码）
 

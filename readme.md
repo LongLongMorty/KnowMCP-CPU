@@ -11,7 +11,7 @@
 
 ## 特性
 
-- **纯 CPU 运行**：默认 `Qwen3-Embedding-0.6B`（GGUF Q4_K_M，经 llama.cpp）：检索质量高、建库编码快、体积约 0.4GB（需 Python 3.11/3.12 + `llama-cpp-python`）。零依赖回退用 `BAAI/bge-base-zh-v1.5`（768 维）；也可切 `BAAI/bge-m3`（dense+sparse）或 `microsoft/harrier-oss-v1-0.6b`，`EmbeddingProvider` 抽象还支持 Qwen 系列；无模型时用内置 `hashing` provider 降级。选型实测见「[检索质量实测](#检索质量实测cpu-模型选型)」。
+- **纯 CPU 运行**：默认 `Qwen3-Embedding-0.6B`（GGUF Q4_K_M，经 llama.cpp）：检索质量高、体积约 0.4GB（需 Python 3.11/3.12 + `llama-cpp-python`；注意 **CPU 建库较慢**，见「真实业务测试集测试结果」）。零依赖回退用 `BAAI/bge-base-zh-v1.5`（768 维）；也可切 `BAAI/bge-m3`（dense+sparse）或 `microsoft/harrier-oss-v1-0.6b`，`EmbeddingProvider` 抽象还支持 Qwen 系列；无模型时用内置 `hashing` provider 降级。选型实测见「[检索质量实测](#检索质量实测cpu-模型选型)」。
 - **内嵌向量库**：默认 SQLite + 内存 numpy 矩阵，单文件、零依赖，10 万块检索约 9ms；需要共享或超大规模时可一行切到远程 Qdrant。
 - **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel(`.xlsx/.xls`，表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
 - **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
@@ -357,7 +357,7 @@ python -m ruff check src tests scripts
 
 - **首次调用**：加载 GGUF 数秒（`harrier`/`bge-m3` torch 约十几秒）；`EMBEDDING__PRELOAD=true` 时在后台预热。
 - **检索**：单次 `search` 约 70ms（查询 embedding 为主）；向量库本身 10 万块约 9ms。
-- **索引**：CPU embedding 是主要开销，约 0.023 秒/块（Qwen3 Q4，比 torch 快 2.4–3.8×）；需要 OCR 的页每页 3.5–11 秒。
+- **索引**：CPU embedding 是主要开销，**真实块约 0.2–1.0 秒/块**（Qwen3 Q4 + llama.cpp，随块长显著变化：<300 字 ≈0.19s、≥700 字 ≈1.0s；加线程/批大小基本无效）；需要 OCR 的页每页 3.5–11 秒。真实语料实测见 [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
 - **内存**：Qwen3 Q4 约 0.4GB（GGUF）+ 运行时；`bge-base-zh` 约 0.8GB、`harrier` 约 1.8GB、`bge-m3` 约 2.3GB。向量约 4KB/块。
 - **规模**：SQLite 后端在 10 万块内检索保持毫秒级；50 万块以上建议远程 Qdrant。
 - 各环节瓶颈与调优建议详见 [`项目审查报告1010.md`](项目审查报告1010.md)。
@@ -376,14 +376,17 @@ python -m ruff check src tests scripts
 | bge-m3（dense） | 0.714 | 0.946 | 0.958 | 0.817 | 43.1 | 158 s | 2.27 GB |
 | bge-m3（+sparse，hybrid） | 0.679 | 0.940 | 0.958 | 0.798 | 77.8 | 264 s | 2.27 GB |
 
+> 注：「索引 320 块」是 eval 对 `test/` 的**整体墙钟时间（含解析/OCR）**，不是纯 embedding；纯 embedding 速度见下方 GGUF 小节与
+> [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
+
 关掉词法重排（裸向量排序）时的 Hit@1：harrier 0.673、bge-m3 hybrid **0.708**、bge-m3 dense 0.643、
 Qwen3-Embedding-0.6B 0.637、bge-base-zh **0.536**、bge-small-zh 0.524。即词法重排对除 `bge-m3` sparse 外的模型
 都是正收益（bge-small **+0.125**、bge-base **+0.149**、Qwen3 **+0.101**），但与 `bge-m3` 的 sparse 融合相互干扰（−0.029）。
 
 **选型结论**：**项目默认 = `Qwen3-Embedding-0.6B` GGUF Q4_K_M（llama.cpp）**——质量接近最高档（Hit@1 0.738）、
-建库编码最快、体积约 0.4GB，唯一代价是需 Python 3.11/3.12。零依赖回退用 `bge-base-zh-v1.5`（768 维，torch，
-查询最快 ~20ms）；`bge-small-zh-v1.5` 是**极速档**（0.1GB、查询 ~8ms，R@5 与 bge-base 接近）。
-追求最高 top-1 用 `harrier`（0.756）；要更强关键词召回且能接受开销用 `bge-m3`（此时不要再叠词法重排）。复现：
+体积约 0.4GB、**无需 torch**；代价是需 Python 3.11/3.12，且 **CPU 嵌入建库较慢**（真实块 0.2–1.0 s/块，见真实测试报告）。
+零依赖回退用 `bge-base-zh-v1.5`（768 维，torch，查询最快 ~20ms）；`bge-small-zh-v1.5` 是**极速档**（0.1GB、查询 ~8ms、
+R@5 与 bge-base 接近，建库更快）。追求最高 top-1 用 `harrier`（0.756）；要更强关键词召回且能接受开销用 `bge-m3`（此时不要再叠词法重排）。复现：
 `python scripts/eval_retrieval.py --corpus test --queries scripts/eval_queries_test.json --rebuild`。
 
 ### GGUF / llama.cpp（Qwen3-Embedding 量化）
@@ -403,14 +406,16 @@ KNOWMCP_EMBEDDING__N_THREADS=8
 
 Qwen3-Embedding-0.6B 量化前后（`test/`，168 条，默认词法重排）：
 
-| 方案 | 体积 | Hit@1 | R@5 | MRR | 单查询 ms | 索引 ms/块 |
-|---|---|---|---|---|---|---|
-| torch fp32 | 1.14 GB | 0.738 | 0.905 | 0.814 | 65.3 | 87.2 |
-| GGUF Q8_0（llama.cpp） | 639 MB | 0.738 | 0.905 | 0.814 | 94 | 35.8 |
-| **GGUF Q4_K_M（llama.cpp）** | **396 MB** | 0.738 | 0.911 | 0.820 | 72 | **22.8** |
+| 方案 | 体积 | Hit@1 | R@5 | MRR | 单查询 ms |
+|---|---|---|---|---|---|
+| torch fp32 | 1.14 GB | 0.738 | 0.905 | 0.814 | 65.3 |
+| GGUF Q8_0（llama.cpp） | 639 MB | 0.738 | 0.905 | 0.814 | 94 |
+| **GGUF Q4_K_M（llama.cpp）** | **396 MB** | 0.738 | 0.911 | 0.820 | 72 |
 
-**结论**：质量与 torch 完全一致（Hit@1 0.738），**文档/建库编码快 2.4–3.8×**、体积降到 1/2~1/3；单条查询略慢
-（Q8 94ms、Q4 72ms）。GGUF 可用官方 `Qwen/Qwen3-Embedding-0.6B-GGUF`（Q8_0）或社区 Q4_K_M。
+**结论**：质量与 torch 完全一致（Hit@1 0.738），体积降到 1/2~1/3；单条查询略慢（Q8 94ms、Q4 72ms）。
+> ⚠️ **建库编码并不快**：早先“比 torch 快 2.4–3.8× / 22.8ms 块”是用**重复短文本**测的、不可信。**真实块上是
+> 0.2–1.0 秒/块（随块长）**，是索引时间的主要瓶颈；详见 [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
+GGUF 可用官方 `Qwen/Qwen3-Embedding-0.6B-GGUF`（Q8_0）或社区 Q4_K_M。
 > ⚠️ **需 Python 3.11/3.12**：`llama-cpp-python` 目前无 CPython 3.14 的 wheel（本节实验在 3.12 完成）。
 > ⚠️ 默认 `N_BATCH=512` 会让长序列（>512 token）向量失真（实测 cos 0.34）——本项目已自动取 `N_BATCH=N_CTX`。
 
@@ -441,7 +446,8 @@ Qwen3-Embedding-0.6B 量化前后（`test/`，168 条，默认词法重排）：
   （补上关机期间的改动、重试失败文件、重建缺失向量），新增 `sync` / `sync_status` / `unsync` 工具。
 - **M12（已完成）**：embedding 模型选型实测（bge-base-zh / bge-small-zh / bge-m3 / harrier / Qwen3-Embedding，
   168 条标注）；新增 **`llama-cpp`/GGUF provider**（`LlamaCppEmbeddingProvider`），默认改为
-  **Qwen3-Embedding-0.6B GGUF Q4_K_M**（质量与 torch 一致、建库编码快 2.4–3.8×、体积约 0.4GB）。
+  **Qwen3-Embedding-0.6B GGUF Q4_K_M**（质量与 torch 一致、体积约 0.4GB）；真实业务集测量表明 **CPU 嵌入建库较慢**
+  （真实块 0.2–1.0 s/块），详见 [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
 
 ## 参考的开源项目
 

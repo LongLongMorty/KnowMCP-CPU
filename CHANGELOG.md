@@ -13,7 +13,8 @@
 - 模型选型实测（168 条标注）：`bge-base-zh` / `bge-small-zh` / `bge-m3` / `harrier` / `Qwen3-Embedding`（torch 与 GGUF）。
 
 ### Changed
-- **默认 embedding 改为 `Qwen3-Embedding-0.6B` GGUF Q4_K_M（llama.cpp）**：质量接近最高档、建库编码快 2.4–3.8×、体积约 0.4GB。
+- **默认 embedding 改为 `Qwen3-Embedding-0.6B` GGUF Q4_K_M（llama.cpp）**：质量接近最高档、体积约 0.4GB、无需 torch。
+  （注：早先“建库编码快 2.4–3.8×”系重复短文本测值、不可信；真实块约 0.2–1.0 s/块，见真实业务测试集测试结果。）
 - 代码默认配置对齐发运默认（`config.EmbeddingSettings`），裸跑不再默认尝试 BGE-M3/FlagEmbedding。
 - 文档全面更新：readme / MENTOR_DEMO / PERFORMANCE / design 与 `.env.example` 以新默认为准。
 

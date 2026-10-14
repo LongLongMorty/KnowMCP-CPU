@@ -78,7 +78,10 @@ desktop.ini
 .claude/*.lock
 
 # ---- 本地测试语料 / 大体积样本（不入库）----
-# 本地评测/测试用文档（test/ 下的 PDF/docx/pptx/html/md 等，非源码、体积大）
+# 本地评测/测试语料目录（含大量 PDF/docx/pptx 等，非源码、体积大）
 /test/
+/408-main/
+# 任意位置的 PDF（本仓库是代码项目，文档样本不入库；如需保留用 git add -f）
+*.pdf
 # 仓库根目录的示例 PDF（已停止跟踪；若此前已入库，需 git rm --cached 才生效）
 组成原理知识点第一章.pdf
