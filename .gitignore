@@ -40,6 +40,8 @@ models/
 *.onnx
 *.npz
 *.data
+# 分发包用依赖 wheel 缓存（package.ps1 -Wheels 生成，体积大）
+wheels/
 
 # 评测产物在 data/eval/ 下（report_*.json）；若想一并备份，用强制添加：
 #   git add -f data/eval/report_*.json

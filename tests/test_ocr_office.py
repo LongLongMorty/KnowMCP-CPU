@@ -112,6 +112,20 @@ def test_pptx_parser(tmp_path) -> None:
     assert blocks[0].metadata["slide"] == 1
 
 
+def test_pptx_parser_reads_text_inside_group_shapes(tmp_path) -> None:
+    pptx = pytest.importorskip("pptx")
+    presentation = pptx.Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+    group = slide.shapes.add_group_shape()
+    box = group.shapes.add_textbox(0, 0, 100, 100)
+    box.text_frame.text = "Grouped insight"
+    presentation.save(str(tmp_path / "grouped.pptx"))
+
+    blocks = DocumentParser().parse(tmp_path / "grouped.pptx")
+    text = "\n".join(block.text for block in blocks)
+    assert "Grouped insight" in text
+
+
 def test_pdf_ocr_fallback_on_blank_page(tmp_path) -> None:
     pymupdf = pytest.importorskip("pymupdf")
     path = tmp_path / "scan.pdf"
@@ -257,6 +271,9 @@ def test_pdf_reparse_with_ocr_forces_ocr_on_text_page(tmp_path) -> None:
     # Normal parse: text-rich page -> no OCR.
     assert all(b.metadata.get("ocr") is None for b in parser.parse(path))
     # Forced re-parse: OCR runs even though the text layer is present.
-    forced = parser.reparse_with_ocr(path)
+    seen: list[tuple[int, int]] = []
+    forced = parser.reparse_with_ocr(path, progress=lambda page, total: seen.append((page, total)))
     assert any(b.metadata.get("ocr") is True for b in forced)
     assert any("OCR-OUTPUT-TEXT" in b.text for b in forced)
+    # Progress is reported for the whole document, including a 0-page start.
+    assert seen == [(0, 1), (1, 1)]

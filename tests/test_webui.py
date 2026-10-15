@@ -7,6 +7,7 @@ from starlette.testclient import TestClient
 
 from knowmcp.config import Settings
 from knowmcp.models import ContentType, HealthStatus, IndexStats, SearchResult
+from knowmcp.parsers import ParserRegistry
 from knowmcp.webui import _safe_collection, _safe_relative, create_web_app
 
 
@@ -25,6 +26,7 @@ def test_safe_collection_rules() -> None:
 class _FakePipeline:
     def __init__(self) -> None:
         self.collections = {"default": {"files": 0, "chunks": 0, "vectors": 0}}
+        self.registry = ParserRegistry()
 
     def ensure_collection(self, name: str, recreate: bool = False) -> None:
         self.collections.setdefault(name, {"files": 0, "chunks": 0, "vectors": 0})
@@ -182,10 +184,13 @@ def test_upload_can_skip_indexing(client: TestClient, tmp_path) -> None:
     assert (tmp_path / "corpus" / "docs" / "a.txt").read_bytes() == b"hello"
 
 
-def test_upload_rejects_oversized_file(client: TestClient) -> None:
-    response = client.post(
-        "/api/upload?collection=docs&name=big.bin",
-        content=b"x" * 2_000_001,
+def test_upload_rejects_oversized_file(tmp_path) -> None:
+    settings = Settings(_env_file=None, data_dir=tmp_path)
+    settings.indexing.max_file_bytes = 100
+    web = TestClient(create_web_app(_FakeApp(settings), settings), base_url="http://localhost")
+    response = web.post(
+        "/api/upload?collection=docs&name=big.txt",
+        content=b"x" * 101,
     )
     assert response.status_code == 413
 

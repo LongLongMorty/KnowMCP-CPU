@@ -25,8 +25,25 @@ BINARY_EXTENSIONS = frozenset(
         ".mp3", ".mp4", ".avi", ".mov", ".wav", ".flac", ".mkv",
         ".woff", ".woff2", ".ttf", ".otf", ".eot",
         ".sqlite", ".db", ".lock",
+        ".iso", ".img", ".dmg", ".msi", ".apk", ".vmdk", ".vhd", ".vhdx",
+        ".psd", ".ai", ".dwg", ".dxf", ".pst", ".ost", ".mdb", ".accdb",
+        ".pdb", ".pkl", ".npy", ".npz", ".pt", ".pth", ".onnx", ".safetensors",
+        ".mpg", ".mpeg", ".wmv", ".flv", ".webm", ".m4a", ".aac", ".ogg", ".wma",
     }
 )
+
+
+def looks_binary(path: Path, probe_size: int = 8192) -> bool:
+    """Heuristic for files with an unknown extension: NUL bytes in the first
+    block mean it is not text (UTF-16 text is accepted via its BOM)."""
+    try:
+        with path.open("rb") as handle:
+            probe = handle.read(probe_size)
+    except OSError:
+        return False
+    if probe.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return False
+    return b"\x00" in probe
 
 
 class ParserRegistry:
@@ -100,3 +117,20 @@ class ParserRegistry:
 
     def is_binary(self, path: Path) -> bool:
         return path.suffix.lower() in BINARY_EXTENSIONS
+
+    def is_supported(self, path: Path) -> bool:
+        """True when a dedicated parser handles this extension."""
+        return path.suffix.lower() in self._by_extension
+
+    def unsupported_reason(self, path: Path) -> str | None:
+        """Why *path* cannot be indexed, or None when it can be tried.
+
+        Known binary extensions are rejected by name. Extensions with no parser
+        fall back to plain text, so they are sniffed: a NUL byte means binary.
+        """
+        suffix = path.suffix.lower()
+        if suffix in BINARY_EXTENSIONS:
+            return f"不支持的文件类型 {suffix}"
+        if suffix not in self._by_extension and looks_binary(path):
+            return f"无法识别的二进制文件{(' ' + suffix) if suffix else ''}"
+        return None

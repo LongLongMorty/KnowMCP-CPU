@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import threading
 from functools import partial
 from pathlib import Path
@@ -17,8 +19,15 @@ from starlette.routing import Route
 from .config import Settings
 from .http_guards import HostGuard
 from .logging import get_logger
+from .parsers import BINARY_EXTENSIONS, looks_binary
 from .services.retrieval import effective_mode
 from .tasks import TaskManager, get_task_manager
+
+# Directories the console never uploads when a folder is dropped/selected.
+IGNORED_DIR_NAMES = frozenset({
+    ".git", ".svn", ".hg", ".venv", "venv", "node_modules", "__pycache__",
+    ".idea", ".vscode", "dist", "build", "target",
+})
 
 logger = get_logger(__name__)
 
@@ -53,6 +62,48 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
     async def run(fn, *args, **kwargs):
         return await anyio.to_thread.run_sync(partial(fn, *args, **kwargs))
 
+    def folder_bytes(folder: Path) -> int:
+        total = 0
+        for current, _dirs, names in os.walk(folder):
+            for name in names:
+                try:
+                    total += (Path(current) / name).stat().st_size
+                except OSError:
+                    pass
+        return total
+
+    def upload_precheck(base: Path, name: str, declared: int | None) -> JSONResponse | None:
+        """Reject uploads that can never be indexed or would exhaust the disk."""
+        idx = settings.indexing
+        suffix = Path(name).suffix.lower()
+        if suffix in BINARY_EXTENSIONS:
+            return json_error(
+                f"不支持的文件类型 {suffix}：{name}", 415, "unsupported_type",
+                "请转换为 PDF/Word/Excel/PowerPoint/Markdown/文本等受支持格式后再上传",
+            )
+        if declared is not None and declared > idx.max_file_bytes:
+            return json_error(
+                f"文件超过上限 {idx.max_file_bytes} 字节", 413, "file_too_large",
+                "拆分文件或调整大小上限后重新上传",
+            )
+        incoming = declared or 0
+        if idx.max_upload_collection_bytes and base.exists():
+            used = folder_bytes(base)
+            if used + incoming > idx.max_upload_collection_bytes:
+                return json_error(
+                    "该知识库上传内容已达容量上限", 413, "collection_quota_exceeded",
+                    "删除不需要的文件或新建知识库；也可调大 KNOWMCP_INDEXING__MAX_UPLOAD_COLLECTION_BYTES",
+                )
+        try:
+            free = shutil.disk_usage(settings.data_dir).free
+        except OSError:
+            free = None
+        if free is not None and free - incoming < idx.min_free_disk_bytes:
+            return json_error(
+                "磁盘剩余空间不足", 507, "disk_full", "清理磁盘空间后重试",
+            )
+        return None
+
     def json_error(message: str, status: int = 400, code: str = "request_invalid", hint: str = "检查输入后重试") -> JSONResponse:
         return JSONResponse({"error": message, "code": code, "hint": hint}, status_code=status)
 
@@ -61,6 +112,17 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
 
     async def health(request: Request) -> Response:
         return JSONResponse((await run(app.health)).model_dump(mode="json"))
+
+    async def capabilities(request: Request) -> Response:
+        """What the console may upload: lets the page reject bad files up front."""
+        idx = settings.indexing
+        return JSONResponse({
+            "extensions": sorted(app.pipeline.registry.extensions),
+            "blocked_extensions": sorted(BINARY_EXTENSIONS),
+            "max_file_bytes": idx.max_file_bytes,
+            "max_scan_files": idx.max_scan_files,
+            "ignored_dirs": sorted(IGNORED_DIR_NAMES),
+        })
 
     async def collections(request: Request) -> Response:
         names = await run(app.store.list_collections)
@@ -142,6 +204,13 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         target = (base / relative).resolve()
         if target != base and base not in target.parents:
             return json_error("非法路径")
+        try:
+            declared = int(request.headers.get("content-length", ""))
+        except ValueError:
+            declared = None
+        rejected = await run(upload_precheck, base, relative.name, declared)
+        if rejected is not None:
+            return rejected
         target.parent.mkdir(parents=True, exist_ok=True)
 
         # Stream the body to disk in chunks (bounded memory for large files).
@@ -164,6 +233,13 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         if size == 0:
             temp.unlink(missing_ok=True)
             return json_error("空文件")
+        # Unknown extensions are read as text: refuse content that is binary.
+        if not app.pipeline.registry.is_supported(target) and looks_binary(temp):
+            temp.unlink(missing_ok=True)
+            return json_error(
+                f"无法识别的二进制文件：{relative.name}", 415, "unsupported_type",
+                "请转换为 PDF/Word/Excel/PowerPoint/Markdown/文本等受支持格式后再上传",
+            )
         temp.replace(target)
         logger.info("Upload %s -> collection '%s' (%d bytes)", relative, collection, size)
 
@@ -304,6 +380,7 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
     routes = [
         Route("/", index),
         Route("/api/health", health),
+        Route("/api/capabilities", capabilities),
         Route("/api/collections", collections, methods=["GET"]),
         Route("/api/collections", create_collection, methods=["POST"]),
         Route("/api/collections/{name}/stats", collection_stats),
@@ -406,26 +483,48 @@ INDEX_HTML = """<!doctype html>
   .res .meta { font-size: 12px; opacity: .65; margin-bottom: 4px; word-break: break-all; }
   .res pre { white-space: pre-wrap; margin: 0; font: inherit; }
   .muted { opacity: .6; font-size: 12px; }
+  .error { color: #d33; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .table-wrap { overflow-x: auto; }
+  .col-name { display: grid; gap: 2px; }
+  details summary { cursor: pointer; opacity: .75; font-size: 12px; }
+  details > pre { margin: 6px 0 0; white-space: pre-wrap; font: inherit; }
+  .row.end { justify-content: flex-end; }
+  .task.running { background: rgba(47,111,235,.06); border-radius: 6px; }
+  .toasts { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: grid; gap: 8px; max-width: min(360px, 90vw); }
+  .toast { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--bd); border-radius: 8px; background: Canvas; color: CanvasText; box-shadow: 0 6px 20px #0003; font-size: 13px; }
+  .toast.ok { border-color: #1a7f3755; }
+  .toast.error { border-color: #d33555; }
+  .toast .x { margin-left: auto; border: none; background: none; color: inherit; cursor: pointer; opacity: .6; padding: 0 2px; }
+  dialog#modal { border: 1px solid var(--bd); border-radius: 12px; padding: 0; width: min(460px, 92vw); background: Canvas; color: CanvasText; }
+  dialog#modal::backdrop { background: #0005; }
+  #modalForm { display: grid; gap: 10px; padding: 16px; }
+  #modalForm h3 { margin: 0; font-size: 15px; }
+  #modalInput { width: 100%; resize: vertical; }
+  button.primary.danger { background: #d33; }
 </style>
 </head>
 <body>
 <header>
   <h1>KnowMCP 控制台</h1>
-  <div id="health" class="badge">连接中…</div>
+  <div id="health" class="badge" role="status" aria-live="polite">连接中…</div>
 </header>
 <main>
   <section class="card">
     <h2>集合</h2>
     <div class="row">
-      <input id="newColl" placeholder="新集合名">
-      <input id="newDescription" placeholder="资料范围，例如：408 四门课程讲义" maxlength="2000">
-      <button class="primary" onclick="createColl()">创建</button>
-      <button class="ghost" onclick="loadCollections()">刷新</button>
+      <input id="newColl" placeholder="新集合名" aria-label="新集合名">
+      <input id="newDescription" placeholder="资料范围，例如：408 四门课程讲义" aria-label="资料范围" maxlength="2000">
+      <button class="primary" onclick="createColl(this)">创建</button>
+      <button class="ghost" onclick="loadCollections({force:true})">刷新</button>
     </div>
-    <table>
-      <thead><tr><th>名称</th><th>文件</th><th>分块</th><th>向量</th><th></th></tr></thead>
-      <tbody id="collBody"><tr><td colspan="5" class="muted">加载中…</td></tr></tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>名称</th><th>文件</th><th>分块</th><th>向量</th><th></th></tr></thead>
+        <tbody id="collBody"><tr><td colspan="5" class="muted">加载中…</td></tr></tbody>
+      </table>
+    </div>
   </section>
 
   <section class="card">
@@ -463,20 +562,33 @@ INDEX_HTML = """<!doctype html>
     <div id="tasks"></div>
 
     <h2 style="margin-top:14px">后台索引任务</h2>
-    <div id="srvTasks"><span class="muted">加载中…</span></div>
+    <div id="srvTasks" aria-live="polite"><span class="muted">加载中…</span></div>
   </section>
 
   <section class="card">
     <h2>检索测试</h2>
     <div class="row">
-      <select id="qColl"></select>
-      <input id="qText" placeholder="查询内容" style="flex:1">
+      <select id="qColl" aria-label="目标集合"></select>
+      <input id="qText" placeholder="查询内容" style="flex:1" aria-label="查询内容">
       <select id="qMode"><option value="hybrid">hybrid</option><option value="dense">dense</option><option value="sparse">sparse</option></select>
-      <button class="primary" onclick="doSearch()">搜索</button>
+      <button class="primary" id="searchBtn" onclick="doSearch(this)">搜索</button>
+      <button class="ghost" onclick="clearResults()">清空</button>
     </div>
-    <div id="results"></div>
+    <div id="results" aria-live="polite"></div>
   </section>
 </main>
+<div id="toasts" class="toasts" aria-live="assertive"></div>
+<dialog id="modal">
+  <form method="dialog" id="modalForm">
+    <h3 id="modalTitle"></h3>
+    <p id="modalMsg" class="muted"></p>
+    <textarea id="modalInput" rows="3" maxlength="2000" hidden></textarea>
+    <div class="row end">
+      <button value="cancel" class="ghost" type="submit">取消</button>
+      <button id="modalOk" value="ok" class="primary" type="submit">确定</button>
+    </div>
+  </form>
+</dialog>
 <script>
 const $ = (id) => document.getElementById(id);
 
@@ -493,58 +605,140 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+function toast(message, kind = "info", ttl = 5000) {
+  const box = $("toasts");
+  if (!box) return;
+  const node = document.createElement("div");
+  node.className = "toast " + (kind === "error" ? "error" : kind === "ok" ? "ok" : "");
+  const text = document.createElement("span");
+  text.textContent = message;
+  const close = document.createElement("button");
+  close.className = "x"; close.type = "button"; close.textContent = "×";
+  close.onclick = () => node.remove();
+  node.append(text, close);
+  box.appendChild(node);
+  if (ttl) setTimeout(() => node.remove(), ttl);
+}
+
+async function withBusy(button, work) {
+  if (!button) return work();
+  const previous = button.disabled;
+  button.disabled = true;
+  try { return await work(); } finally { button.disabled = previous; }
+}
+
+function openDialog({ title, message, input = false, value = "", confirmText = "确定", danger = false }) {
+  return new Promise((resolve) => {
+    const dialog = $("modal");
+    dialog.returnValue = "";
+    $("modalTitle").textContent = title;
+    $("modalMsg").textContent = message || "";
+    $("modalMsg").hidden = !message;
+    const field = $("modalInput");
+    field.hidden = !input;
+    if (input) field.value = value;
+    const ok = $("modalOk");
+    ok.textContent = confirmText;
+    ok.className = "primary" + (danger ? " danger" : "");
+    const onClose = () => {
+      dialog.removeEventListener("close", onClose);
+      resolve(dialog.returnValue === "ok" ? (input ? field.value : true) : null);
+    };
+    dialog.addEventListener("close", onClose);
+    dialog.showModal();
+    if (input) field.focus();
+  });
+}
+
 async function loadHealth() {
+  const badge = $("health");
   try {
     const h = await api("/api/health");
     const e = h.embedding || {};
-    $("health").className = "badge " + (h.status === "ok" ? "ok" : "bad");
-    $("health").textContent = `存储 ${h.vectorstore && h.vectorstore.status} · ${e.backend || e.provider} · sparse=${e.supports_sparse}`;
-    $("health").textContent = h.retrieval_ready ? "模型已就绪 · " + $("health").textContent : "模型尚未就绪 · 检查模型缓存或等待加载";
-    $("health").className = "badge " + (h.status === "ok" && h.retrieval_ready ? "ok" : "bad");
+    const vs = h.vectorstore || {};
+    const ready = !!h.retrieval_ready;
+    badge.className = "badge " + (h.status === "ok" && ready ? "ok" : "bad");
+    badge.textContent = (ready ? "模型已就绪" : "模型未就绪") + " · 存储 " + (vs.status || "?") + " · " + (e.backend || e.provider || "?");
+    badge.title = ready ? "检索模型已加载，可正常检索" : "模型尚未就绪：检查模型缓存或等待加载";
     const sparse = !!e.supports_sparse;
-    const keyword = !!(h.vectorstore && h.vectorstore.keyword_search);
-    for (const option of $("qMode").options) {
+    const keyword = !!vs.keyword_search;
+    const select = $("qMode");
+    for (const option of select.options) {
       if (option.value === "sparse") option.disabled = !sparse;
-      if (option.value === "hybrid") option.textContent = sparse || keyword ? "语义与关键词融合" : "语义检索（hybrid 当前按 dense 执行）";
+      if (option.value === "hybrid") option.textContent = sparse || keyword ? "语义 + 关键词" : "语义检索（hybrid 暂按 dense 执行）";
       if (option.value === "dense") option.textContent = "语义检索";
     }
-    if (!sparse && $("qMode").value === "sparse") $("qMode").value = "dense";
+    if (!sparse && select.value === "sparse") select.value = "dense";
   } catch (err) {
-    $("health").className = "badge bad";
-    $("health").textContent = "服务不可用";
+    badge.className = "badge bad";
+    badge.textContent = "服务不可用";
+    badge.title = err.message || "";
   }
 }
 
-async function loadCollections() {
+let currentCols = [];
+let collectionsSignature = "";
+let lastNamesSignature = "";
+
+function renderCollections(cols) {
+  currentCols = cols;
+  const body = $("collBody");
+  body.innerHTML = cols.length
+    ? cols.map((c) => {
+        const synced = Math.max(0, ...(c.sync_sources || []).map((s) => s.last_sync_at || 0));
+        const types = (c.content_types || []).join("、");
+        const meta = [
+          c.description || "尚未填写资料范围",
+          types ? "类型 " + types : "",
+          synced ? "最近同步 " + new Date(synced * 1000).toLocaleString() : "",
+        ].filter(Boolean).map((line) => `<div class="muted">${esc(line)}</div>`).join("");
+        return `<tr><td><div class="col-name"><span>${esc(c.collection)}</span>${meta}</div></td>
+          <td>${c.files}</td><td>${c.chunks}</td><td>${c.vectors}</td>
+          <td><button type="button" data-describe="${esc(c.collection)}">编辑描述</button>
+          <button type="button" class="danger" data-delete="${esc(c.collection)}">删除</button></td></tr>`;
+      }).join("")
+    : `<tr><td colspan="5" class="muted">暂无集合，可在上方创建后上传资料</td></tr>`;
+  body.querySelectorAll("[data-describe]").forEach((b) => b.onclick = () => describeColl(b.dataset.describe));
+  body.querySelectorAll("[data-delete]").forEach((b) => b.onclick = () => deleteColl(b.dataset.delete));
+}
+
+async function loadCollections(opts = {}) {
   try {
     const cols = await api("/api/collections");
-    $("collBody").innerHTML = cols.length
-      ? cols.map((c) => `<tr><td>${esc(c.collection)}<div class="muted">${esc(c.description || "尚未填写资料范围")}</div><div class="muted">${esc((c.content_types || []).join("、"))}</div></td><td>${c.files}</td><td>${c.chunks}</td><td>${c.vectors}</td>
-          <td><button data-describe="${esc(c.collection)}">编辑描述</button><button class="danger" data-delete="${esc(c.collection)}">删除</button></td></tr>`).join("")
-      : `<tr><td colspan="5" class="muted">暂无集合</td></tr>`;
-    $("collBody").querySelectorAll("tr").forEach((row, index) => {
-      const sources = (cols[index] && cols[index].sync_sources) || [];
-      const synced = Math.max(0, ...sources.map(s => s.last_sync_at || 0));
-      if (synced && row.firstElementChild) {
-        const note = document.createElement("div"); note.className = "muted";
-        note.textContent = "最近同步：" + new Date(synced * 1000).toLocaleString();
-        row.firstElementChild.appendChild(note);
-      }
-    });
+    const signature = JSON.stringify(cols.map((c) => [
+      c.collection, c.files, c.chunks, c.vectors, c.description || "",
+      (c.content_types || []).join(","),
+      Math.max(0, ...(c.sync_sources || []).map((s) => s.last_sync_at || 0)),
+    ]));
+    if (opts.force || signature !== collectionsSignature) {
+      collectionsSignature = signature;
+      renderCollections(cols);
+    }
     const names = cols.map((c) => c.collection);
-    $("collBody").querySelectorAll("[data-delete]").forEach(b => b.onclick = () => deleteColl(b.dataset.delete));
-    $("collBody").querySelectorAll("[data-describe]").forEach(b => b.onclick = async () => {
-      const name = b.dataset.describe;
-      const description = prompt("填写知识库资料范围（最多 2000 字符）", (cols.find(c => c.collection === name) || {}).description || "");
-      if (description === null) return;
-      try { await api("/api/collections/" + encodeURIComponent(name), {method: "PATCH", headers: {"content-type": "application/json"}, body: JSON.stringify({description})}); await loadCollections(); }
-      catch (err) { alert(err.message); }
-    });
-    fillSelect($("upColl"), names, true);
-    fillSelect($("qColl"), names, false);
+    const namesSignature = names.join("\u0001");
+    if (opts.force || namesSignature !== lastNamesSignature) {
+      lastNamesSignature = namesSignature;
+      fillSelect($("upColl"), names, true);
+      fillSelect($("qColl"), names, false);
+    }
   } catch (err) {
     $("collBody").innerHTML = `<tr><td colspan="5" class="error">${esc(err.message)}</td></tr>`;
   }
+}
+
+async function describeColl(name) {
+  const current = (currentCols.find((c) => c.collection === name) || {}).description || "";
+  const description = await openDialog({
+    title: "编辑知识库资料范围",
+    message: "告诉使用者该集合覆盖哪些资料，便于判断检索范围（最多 2000 字符）。",
+    input: true, value: current, confirmText: "保存",
+  });
+  if (description === null) return;
+  try {
+    await api("/api/collections/" + encodeURIComponent(name), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ description }) });
+    await loadCollections({ force: true });
+    toast(`已更新「${name}」的描述`, "ok");
+  } catch (err) { toast(err.message, "error"); }
 }
 
 function fillSelect(sel, names, withNew) {
@@ -566,26 +760,32 @@ function targetCollection() {
   return $("upColl").value;
 }
 
-async function createColl() {
+async function createColl(button) {
   const name = $("newColl").value.trim();
-  if (!name) return;
-  try {
-    await api("/api/collections", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, description: $("newDescription").value }) });
-    $("newColl").value = "";
-    $("newDescription").value = "";
-    await loadCollections();
-    $("upColl").value = name;
-    toggleNewColl();
-    $("qColl").value = name;
-  } catch (err) { alert(err.message); }
+  if (!name) { toast("请输入集合名", "error"); $("newColl").focus(); return; }
+  await withBusy(button, async () => {
+    try {
+      await api("/api/collections", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, description: $("newDescription").value }) });
+      $("newColl").value = "";
+      $("newDescription").value = "";
+      await loadCollections({ force: true });
+      $("upColl").value = name;
+      toggleNewColl();
+      $("qColl").value = name;
+      toast(`已创建集合「${name}」`, "ok");
+      $("upColl").focus();
+    } catch (err) { toast(err.message, "error"); }
+  });
 }
 
 async function deleteColl(name) {
-  if (!confirm(`删除集合「${name}」及其全部向量？`)) return;
+  const ok = await openDialog({ title: "删除集合", message: `确定删除集合「${name}」及其全部向量？此操作不可撤销。`, confirmText: "删除", danger: true });
+  if (!ok) return;
   try {
     await api("/api/collections/" + encodeURIComponent(name), { method: "DELETE" });
-    await loadCollections();
-  } catch (err) { alert(err.message); }
+    await loadCollections({ force: true });
+    toast(`已删除「${name}」`, "ok");
+  } catch (err) { toast(err.message, "error"); }
 }
 
 function humanDur(s) {
@@ -606,28 +806,45 @@ function etaText(t) {
 }
 
 const retriedTasks = new Set();
+let lastTaskSignature = "";
+
+function taskStatus(t) {
+  if (t.status === "done") {
+    if (t.outcome === "partial_success") return { text: "部分失败", cls: "error" };
+    if (t.outcome === "failed") return { text: "失败", cls: "error" };
+    return { text: "完成", cls: "done" };
+  }
+  const text = { queued: "排队", running: "运行中", error: "失败", interrupted: "已中断" }[t.status] || t.status;
+  return { text, cls: t.status === "error" || t.status === "interrupted" ? "error" : "" };
+}
+
 function taskRow(t) {
-  const row = document.createElement("div"); row.className = "task";
+  const row = document.createElement("div");
+  row.className = "task" + (t.status === "running" ? " running" : "");
   const st = document.createElement("span"); st.className = "st";
   const label = document.createElement("span"); label.className = "tlabel"; label.textContent = t.label || t.id;
   const msg = document.createElement("span"); msg.className = "muted";
   const bar = document.createElement("div"); bar.className = "bar";
   const fill = document.createElement("i"); bar.appendChild(fill);
   row.append(st, label, msg, bar);
-  st.textContent = t.outcome === "partial_success" ? "部分失败" : t.outcome === "failed" ? "失败" : ({ queued: "排队", running: "运行中", done: "完成", error: "失败", interrupted: "已中断" }[t.status] || t.status);
-  st.className = "st " + (t.outcome === "failed" || t.outcome === "partial_success" || t.status === "error" || t.status === "interrupted" ? "error" : t.status === "done" ? "done" : "");
+  const status = taskStatus(t);
+  st.textContent = status.text;
+  st.className = "st " + status.cls;
+
   const p = t.progress || {};
   if (t.status === "running" || t.status === "queued") {
-    const phase = { parse: "解析", embed: "索引" }[p.phase] || (p.phase || "准备中");
+    const phase = { parse: "解析", ocr: "OCR 重识别", embed: "索引" }[p.phase] || p.phase || "准备中";
     if (p.total) {
-      msg.textContent = `${phase}阶段 ${p.processed}/${p.total} · 本阶段 ${p.percent}%`;
+      msg.textContent = `${phase}阶段 ${p.processed}/${p.total} · 本阶段 ${p.percent}%${etaText(t)}`;
       fill.style.width = Math.min(100, p.percent || 0) + "%";
     } else { msg.textContent = phase; }
   } else if (t.status === "done") {
     const r = t.result || {};
-    if (r.files_indexed !== undefined) {
-      const lowq = (r.low_quality_files || []).length;
-      msg.textContent = `索引 ${r.files_indexed} 文件 / ${r.chunks_written} 分块` + (lowq ? ` · ⚠ ${lowq} 低质量` : "") + ((r.errors || []).length ? ` · ${r.errors.length} 个错误：${r.errors.join("；")}` : "");
+    const s = t.user_summary;
+    if (s) {
+      msg.textContent = `已入库 ${s.indexed} · 跳过 ${s.skipped} · 去重 ${s.deduped} · 失败 ${s.failed}` + (s.error_count ? ` · ${s.error_count} 条处理错误/警告` : "");
+    } else if (r.files_indexed !== undefined) {
+      msg.textContent = `索引 ${r.files_indexed} 文件 / ${r.chunks_written} 分块`;
     } else if (r.sources !== undefined) {
       msg.textContent = `同步对账：${r.sources} 个来源 · ${r.elapsed_seconds ?? 0}s`;
     } else if (r.chunks_written !== undefined) {
@@ -635,53 +852,83 @@ function taskRow(t) {
     } else {
       msg.textContent = "完成";
     }
+    const lowq = (r.low_quality_files || []).length;
+    if (lowq) msg.textContent += ` · ⚠ ${lowq} 个低质量`;
     fill.style.width = "100%"; bar.style.background = "#1a7f3733";
   } else if (t.status === "error" || t.status === "interrupted") {
     msg.textContent = t.error || "失败"; fill.style.width = "100%"; bar.style.background = "#d3355333";
   }
+
   const issues = (t.result && t.result.failed_files) || [];
   const skipped = (t.result && t.result.skipped_files) || [];
-  if (t.status === "done") {
-    const r = t.result || {};
-    if (r.files_indexed !== undefined) msg.textContent = `已入库 ${r.files_indexed} 个 · 跳过 ${r.files_skipped || 0} 个 · 去重 ${r.files_deduped || 0} 个 · ${issues.length} 个失败` + ((r.errors || []).length ? ` · ${r.errors.length} 条处理错误/警告` : "");
-    for (const issue of issues.concat(skipped)) {
-      const detail = document.createElement("div"); detail.className = "muted";
-      detail.textContent = `${issue.source_path}：${issue.message}。${issue.hint}`;
-      row.appendChild(detail);
-    }
-    if ((t.summary && t.summary.errors || []).length) {
-      const details = document.createElement("details");
-      const summary = document.createElement("summary"); summary.textContent = "查看处理错误/警告";
-      const text = document.createElement("pre"); text.textContent = t.summary.errors.join("\\n");
-      details.append(summary, text); row.appendChild(details);
-    }
-    if (issues.some(i => i.retryable)) {
-      const retry = document.createElement("button"); retry.textContent = "重试失败文件";
-      retry.disabled = retriedTasks.has(t.id);
-      retry.onclick = async () => {
-        retry.disabled = true;
-        retriedTasks.add(t.id);
-        try { await api("/api/tasks/" + encodeURIComponent(t.id) + "/retry", {method: "POST"}); await refreshServerTasks(); }
-        catch (err) { retriedTasks.delete(t.id); alert(err.message); retry.disabled = false; }
-      };
-      row.appendChild(retry);
-    }
+  const problems = issues.concat(skipped);
+  if (problems.length) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `查看 ${problems.length} 个失败/跳过文件`;
+    const pre = document.createElement("pre");
+    pre.textContent = problems.map((i) => `${i.source_path}：${i.message}${i.hint ? "。" + i.hint : ""}`).join("\\n");
+    details.append(summary, pre); row.appendChild(details);
   }
-  if (t.recovery) msg.textContent += "。" + t.recovery.hint;
+  const errors = (t.summary && t.summary.errors) || [];
+  if (errors.length) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `查看 ${errors.length} 条处理错误/警告`;
+    const pre = document.createElement("pre");
+    pre.textContent = errors.join("\\n");
+    details.append(summary, pre); row.appendChild(details);
+  }
+  if (issues.some((i) => i.retryable) || (t.user_summary && t.user_summary.retry_available)) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = retriedTasks.has(t.id) ? "已提交重试" : "重试失败文件";
+    retry.disabled = retriedTasks.has(t.id);
+    retry.onclick = async () => {
+      retriedTasks.add(t.id);
+      retry.disabled = true; retry.textContent = "已提交重试";
+      try {
+        await api("/api/tasks/" + encodeURIComponent(t.id) + "/retry", { method: "POST" });
+        toast("已提交重试任务", "ok");
+        await refreshServerTasks(true);
+      } catch (err) {
+        retriedTasks.delete(t.id); retry.disabled = false; retry.textContent = "重试失败文件";
+        toast(err.message, "error");
+      }
+    };
+    row.appendChild(retry);
+  }
+  if (t.recovery && t.recovery.hint) msg.textContent += "。" + t.recovery.hint;
   if (t.outcome === "failed" || t.outcome === "partial_success") bar.style.background = "#d3355333";
   return row;
 }
 
-async function refreshServerTasks() {
+function renderServerTasks(list) {
   const box = $("srvTasks");
+  box.dataset.loaded = "1";
+  if (!list.length) { box.innerHTML = '<span class="muted">暂无</span>'; return; }
+  const order = { running: 0, queued: 1, done: 2, error: 2, interrupted: 2 };
+  list.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || (b.created_at || 0) - (a.created_at || 0));
+  box.innerHTML = "";
+  for (const t of list) box.appendChild(taskRow(t));
+}
+
+async function refreshServerTasks(force = false) {
+  const box = $("srvTasks");
+  if (document.hidden && !force) return;
   try {
     const list = await api("/api/tasks?limit=20");
-    if (!list.length) { box.innerHTML = '<span class="muted">暂无</span>'; return; }
-    const order = { running: 0, queued: 1, done: 2, error: 2 };
-    list.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || (b.created_at || 0) - (a.created_at || 0));
-    box.innerHTML = "";
-    for (const t of list) box.appendChild(taskRow(t));
-  } catch (err) { box.innerHTML = '<span class="muted">无法获取任务</span>'; }
+    const signature = list.map((t) => [
+      t.id, t.status, t.outcome || "",
+      (t.progress && t.progress.processed) || 0, (t.progress && t.progress.percent) || 0,
+      t.error || "", t.finished_at || 0, (t.result && t.result.files_indexed) || 0,
+    ].join(":")).join("|");
+    if (!force && signature === lastTaskSignature) return;
+    lastTaskSignature = signature;
+    renderServerTasks(list);
+  } catch (err) {
+    if (!box.dataset.loaded) box.innerHTML = '<span class="muted">无法获取任务</span>';
+  }
 }
 
 let staged = [];
@@ -692,13 +939,48 @@ function humanSize(n) {
   return (n / 1048576).toFixed(1) + " MB";
 }
 
+let caps = null;
+
+async function loadCapabilities() {
+  try { caps = await api("/api/capabilities"); } catch (_) { caps = null; }
+}
+
+function ignoredPath(rel) {
+  return !!caps && rel.split("/").slice(0, -1).some((p) => caps.ignored_dirs.includes(p));
+}
+
+function rejectReason(it) {
+  if (!caps) return null;
+  const dot = it.file.name.lastIndexOf(".");
+  const ext = dot >= 0 ? it.file.name.slice(dot).toLowerCase() : "";
+  if (ext && caps.blocked_extensions.includes(ext)) return "不支持的文件类型 " + ext + "，请转换为 PDF/Word/Excel/文本等格式";
+  if (it.file.size === 0) return "空文件";
+  if (it.file.size > caps.max_file_bytes) return "超过大小上限 " + humanSize(caps.max_file_bytes) + "，请拆分后再上传";
+  return null;
+}
+
 function addToStaging(items) {
   if (!items || !items.length) return;
   const seen = new Set(staged.map((x) => x.rel + "|" + x.file.size));
+  const rejected = [];
+  let ignored = 0, overLimit = 0;
+  const limit = caps ? caps.max_scan_files : 0;
   for (const it of items) {
+    if (ignoredPath(it.rel)) { ignored++; continue; }
+    const reason = rejectReason(it);
+    if (reason) { rejected.push([it.rel, reason]); continue; }
     const key = it.rel + "|" + it.file.size;
-    if (!seen.has(key)) { seen.add(key); staged.push(it); }
+    if (seen.has(key)) continue;
+    if (limit && staged.length >= limit) { overLimit++; continue; }
+    seen.add(key); staged.push(it);
   }
+  rejected.slice(0, 5).forEach(([rel, reason]) => addErrorRow(rel, reason));
+  if (rejected.length > 5) addErrorRow("另有 " + (rejected.length - 5) + " 个文件", "同样被拒绝（格式不支持/为空/过大）");
+  const notes = [];
+  if (rejected.length) notes.push(rejected.length + " 个文件被拒绝");
+  if (ignored) notes.push(ignored + " 个来自 .git/node_modules 等目录的文件已忽略");
+  if (overLimit) notes.push(overLimit + " 个文件超过单次上限 " + limit + "，请分批上传");
+  if (notes.length) toast(notes.join("；"), "error", 8000);
   renderStaging();
 }
 
@@ -721,6 +1003,10 @@ function filesFromInput(fileList) {
 }
 
 async function walkEntry(entry, prefix, out) {
+  // Stop early on huge folders / skip junk dirs instead of reading them all.
+  const cap = caps ? caps.max_scan_files * 2 : 20000;
+  if (out.length >= cap) { out.truncated = true; return; }
+  if (entry.isDirectory && caps && caps.ignored_dirs.includes(entry.name)) return;
   if (entry.isFile) {
     const file = await new Promise((res, rej) => entry.file(res, rej));
     out.push({ file, rel: prefix + file.name });
@@ -740,6 +1026,7 @@ async function dropEntries(dt) {
   if (!entries.length) return filesFromInput(dt ? dt.files : []);
   const out = [];
   for (const e of entries) await walkEntry(e, "", out);
+  if (out.truncated) toast("文件夹内文件过多，只读取了前 " + out.length + " 个；请分批上传子文件夹", "error", 8000);
   return out;
 }
 
@@ -769,14 +1056,14 @@ function finishProgress(row, ok) {
 
 async function startUpload() {
   const collection = targetCollection();
-  if (!collection) { alert("请先选择或输入目标集合"); return; }
-  if (!staged.length) return;
+  if (!collection) { toast("请先选择或输入目标集合", "error"); $("upColl").focus(); return; }
+  if (!staged.length) { toast("请先添加要上传的文件", "error"); return; }
   const list = staged.slice();
   clearStaging();
   const btn = $("startUpload");
   btn.disabled = true;
   const row = addProgressRow(`上传中 0/${list.length} …`);
-  let done = 0, fail = 0;
+  let done = 0, fail = 0, submitted = false;
   // 1) 逐个上传（仅落盘，不逐个建索引）
   for (const item of list) {
     const url = "/api/upload?collection=" + encodeURIComponent(collection)
@@ -797,9 +1084,10 @@ async function startUpload() {
     setProgress(row, `已上传 ${done - fail} 个文件，正在提交批量建索引…`);
     try {
       const job = await api("/api/reindex", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ collection }) });
-      await refreshServerTasks();
+      submitted = true;
+      await refreshServerTasks(true);
       row.querySelector(".st").textContent = "已上传";
-      setProgress(row, `已上传 ${done-fail} 个文件${fail ? `，${fail} 个上传失败` : ""}；正在建立索引，请查看后台任务 ${job.task_id}。处理结束前不能视为全部入库。`);
+      setProgress(row, `已上传 ${done - fail} 个文件${fail ? `，${fail} 个上传失败` : ""}；正在建立索引（任务 ${job.task_id}），处理结束前不能视为全部入库。`);
     } catch (err) {
       addErrorRow(collection, err.message);
       finishProgress(row, false);
@@ -808,46 +1096,67 @@ async function startUpload() {
     finishProgress(row, false);
   }
   btn.disabled = false;
-  loadCollections();
+  await loadCollections({ force: true });
+  if (submitted) toast(`已上传 ${done - fail} 个文件，后台正在建立索引`, "ok");
+  else if (done - fail === 0) toast("所有文件上传失败", "error");
+  else toast(`已上传 ${done - fail} 个文件，但批量索引提交失败`, "error");
 }
 
-async function doSearch() {
+async function doSearch(button) {
   const collection = $("qColl").value;
   const q = $("qText").value.trim();
-  if (!q) return;
+  if (!q) { $("qText").focus(); return; }
   $("results").innerHTML = '<div class="muted">检索中…</div>';
-  try {
-    const url = "/api/search?collection=" + encodeURIComponent(collection)
-      + "&q=" + encodeURIComponent(q)
-      + "&mode=" + encodeURIComponent($("qMode").value)
-      + "&limit=5";
-    const data = await api(url);
-    $("results").innerHTML = data.results.length
-      ? data.results.map((r) => `<div class="res">
-          <div class="meta">${esc(citationText(r))}${r.indexed_at ? " · 入库 " + esc(r.indexed_at) : ""}</div>
-          <pre>${esc(r.text.slice(0, 600))}</pre>
-          <details><summary>展开返回片段全文${r.truncated ? "（返回内容已截断）" : ""}</summary><pre>${esc(r.text)}</pre></details>
-          <button data-copy>复制引用</button><button data-context>读取相邻上下文</button><div class="context"></div>
-          <details><summary>检索详情</summary><span>实际模式 ${esc(data.effective_mode || r.matched_by)} · score ${Number(r.score).toFixed(3)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}</span></details>
-          </div>`).join("")
-      : '<div class="muted">当前未找到足够证据，请调整问法或检查知识库资料范围。</div>';
-    $("results").querySelectorAll(".res").forEach((row, index) => {
-      const r = data.results[index];
-      row.querySelector("[data-copy]").onclick = async () => {
-        try { await navigator.clipboard.writeText(citationText(r)); row.querySelector("[data-copy]").textContent = "已复制引用"; }
-        catch (_) { alert("无法访问剪贴板，请复制来源文字。"); }
-      };
-      row.querySelector("[data-context]").onclick = async () => {
-        const target = row.querySelector(".context"); target.textContent = "正在读取上下文…";
-        try {
-          const context = await api("/api/context?collection=" + encodeURIComponent(r.collection) + "&chunk_id=" + encodeURIComponent(r.id));
-          target.innerHTML = context.status === "not_found" ? "片段已更新或删除，请重新搜索。" : context.results.map(item => `<div class="meta">${esc(citationText(item))}</div><pre>${esc(item.text)}</pre>`).join("") + (context.truncated ? '<div class="muted">上下文达到字符预算，部分内容已截断。</div>' : "");
-        } catch (err) { target.textContent = err.message; }
-      };
-    });
-  } catch (err) {
-    $("results").innerHTML = `<div class="error">${esc(err.message)}</div>`;
+  await withBusy(button, async () => {
+    try {
+      const url = "/api/search?collection=" + encodeURIComponent(collection)
+        + "&q=" + encodeURIComponent(q)
+        + "&mode=" + encodeURIComponent($("qMode").value)
+        + "&limit=5";
+      const data = await api(url);
+      renderResults(data);
+    } catch (err) {
+      $("results").innerHTML = `<div class="error">${esc(err.message)}</div>`;
+    }
+  });
+}
+
+function renderResults(data) {
+  const summary = `<div class="muted" style="margin-bottom:8px">共 ${data.count} 条 · 实际模式 ${esc(data.effective_mode || "")}${data.truncated ? " · 部分片段已截断" : ""}</div>`;
+  if (!data.results.length) {
+    $("results").innerHTML = summary + '<div class="muted">当前未找到足够证据，请调整问法或检查知识库资料范围。</div>';
+    return;
   }
+  $("results").innerHTML = summary + data.results.map((r) => `<div class="res">
+      <div class="meta">${esc(citationText(r))}${r.indexed_at ? " · 入库 " + esc(r.indexed_at) : ""}</div>
+      <pre>${esc(r.text.slice(0, 600))}</pre>
+      <details><summary>展开返回片段全文${r.truncated ? "（返回内容已截断）" : ""}</summary><pre>${esc(r.text)}</pre></details>
+      <details><summary>检索详情</summary><span>实际模式 ${esc(data.effective_mode || r.matched_by)} · score ${Number(r.score).toFixed(3)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}</span></details>
+      <div class="row" style="margin:6px 0 0">
+        <button type="button" data-copy>复制引用</button>
+        <button type="button" data-context>读取相邻上下文</button>
+      </div>
+      <div class="context"></div>
+      </div>`).join("");
+  $("results").querySelectorAll(".res").forEach((row, index) => {
+    const r = data.results[index];
+    row.querySelector("[data-copy]").onclick = async () => {
+      const btn = row.querySelector("[data-copy]");
+      try { await navigator.clipboard.writeText(citationText(r)); btn.textContent = "已复制引用"; toast("已复制引用", "ok", 2000); }
+      catch (_) { toast("无法访问剪贴板，请手动复制来源文字", "error"); }
+    };
+    row.querySelector("[data-context]").onclick = async () => {
+      const target = row.querySelector(".context"); target.textContent = "正在读取上下文…";
+      try {
+        const context = await api("/api/context?collection=" + encodeURIComponent(r.collection) + "&chunk_id=" + encodeURIComponent(r.id));
+        target.innerHTML = context.status === "not_found" ? "片段已更新或删除，请重新搜索。" : context.results.map((item) => `<div class="meta">${esc(citationText(item))}</div><pre>${esc(item.text)}</pre>`).join("") + (context.truncated ? '<div class="muted">上下文达到字符预算，部分内容已截断。</div>' : "");
+      } catch (err) { target.textContent = err.message; }
+    };
+  });
+}
+
+function clearResults() {
+  $("results").innerHTML = "";
 }
 
 function citationText(result) {
@@ -868,14 +1177,18 @@ $("drop").addEventListener("drop", async (e) => {
   e.preventDefault(); dragDepth = 0; $("drop").classList.remove("over");
   addToStaging(await dropEntries(e.dataTransfer));
 });
-$("qText").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
+$("qText").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch($("searchBtn")); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { loadCollections(); refreshServerTasks(true); }
+});
 
 loadHealth();
+loadCapabilities();
 loadCollections();
-refreshServerTasks();
-setInterval(loadCollections, 5000);
-setInterval(loadHealth, 15000);
-setInterval(refreshServerTasks, 2000);
+refreshServerTasks(true);
+setInterval(() => { if (!document.hidden) loadCollections(); }, 5000);
+setInterval(() => { if (!document.hidden) loadHealth(); }, 15000);
+setInterval(refreshServerTasks, 2500);
 </script>
 </body>
 </html>

@@ -1,5 +1,7 @@
 # KnowMCP（CPU 本地版）
 
+**普通用户请先阅读：[介绍与使用说明](使用说明.md)**。包含启动、上传、查询、AI 助手连接、资料更新与常见问题，无需编程知识。
+
 本地优先（local-first）的**多源知识库检索服务**，通过 **MCP（SSE / Streamable HTTP）** 对外，
 供多个 agent（Claude Desktop / Cursor / opencode / 自研 agent 等）接入复用。
 
@@ -306,8 +308,9 @@ read_context(collection="myproject", chunk_id="<search 结果的 id>", before=1,
 | `KNOWMCP_INDEXING__CHUNK_SIZE` | `1000` | 分块长度（字符）；若 > 模型 token 上限，块尾会被截断、不参与检索（bge-small 512 token 下尾部有损；要全覆盖用长上下文模型） |
 | `KNOWMCP_INDEXING__CHUNK_OVERLAP` | `166` | 分块重叠（字符） |
 | `KNOWMCP_INDEXING__MAX_WORKERS` | `4` | 并行解析线程数（CPU 内存紧张时调小） |
-| `KNOWMCP_INDEXING__MAX_FILE_BYTES` | `2000000`（`.env.example` 用 `104857600`=100MB） | 单文件大小上限（字节）；越大越慢，见 [`项目审查报告1010.md`](项目审查报告1010.md) |
+| `KNOWMCP_INDEXING__MAX_FILE_BYTES` | `104857600`(100MB) | 单文件大小上限（字节）；越大越慢，见 [`项目审查报告1010.md`](项目审查报告1010.md) |
 | `KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE` | `20000` | 单文件最大分块数（0=不限）；超出截断并告警，兜底超大文档耗时 |
+| `KNOWMCP_INDEXING__INDEX_BATCH_FILES` / `__INDEX_BATCH_BYTES` | `64` / `64000000` | 分批解析+嵌入的窗口上限（文件数 / 源字节，0=不限）：峰值内存随窗口而非整目录增长 |
 | `KNOWMCP_INDEXING__PARSE_IN_SUBPROCESS` | `false`（`.env.example`/`.env` 用 `true`） | 每个文件在子进程解析：卡死可超时强杀、原生库崩溃不带走服务（P0 健壮性） |
 | `KNOWMCP_INDEXING__PARSE_TIMEOUT` / `__PARSE_TIMEOUT_PER_MB` | `120` / `10` | 每文件解析超时 = 前者 + 后者 × 文件大小(MB) |
 | `KNOWMCP_INDEXING__PARSE_MAX_TASKS_PER_CHILD` | `50` | 解析子进程每 N 个文件回收一次（归还内存、缩小崩溃影响面） |

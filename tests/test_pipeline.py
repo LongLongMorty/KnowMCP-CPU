@@ -70,6 +70,29 @@ def test_index_path_reports_progress(app, corpus):
     assert embeds and embeds[-1][0] == embeds[-1][1] > 0
 
 
+def test_index_windows_preserve_files_and_progress(app, corpus):
+    # Force one file per window: batching must not drop files, lose stats, or
+    # reset the cumulative "parse" progress back per window.
+    app.settings.indexing.index_batch_files = 1
+    app.settings.indexing.index_batch_bytes = 0
+    events: list[tuple[int, int, str]] = []
+    stats = app.pipeline.index_path(
+        "windowed", corpus, progress=lambda p, t, phase: events.append((p, t, phase))
+    )
+    assert stats.files_indexed == 2
+    assert stats.chunks_written > 0
+    parses = [e for e in events if e[2] == "parse"]
+    assert parses[-1] == (2, 2, "parse")
+    assert len(app.store.source_counts("windowed")) == 2
+
+
+def test_index_batch_limits_of_zero_disable_batching(app, corpus):
+    app.settings.indexing.index_batch_files = 0
+    app.settings.indexing.index_batch_bytes = 0
+    stats = app.pipeline.index_path("unbatched", corpus)
+    assert stats.files_indexed == 2
+
+
 def test_task_manager_reports_progress():
     import time
 

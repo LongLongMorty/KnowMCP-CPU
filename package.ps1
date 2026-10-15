@@ -22,10 +22,17 @@ Write-Host "打包源码 -> $dst"
 if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
 New-Item -ItemType Directory -Path $dst -Force | Out-Null
 
-# 只备份「源码 + 文档 + 配置模板 + 示例语料」；排除运行期数据 / 虚拟环境 / 大测试语料
+# 只备份「源码 + 文档 + 配置模板 + 示例语料」；排除运行期数据 / 虚拟环境 / 大测试语料 / 开发用目录。
+# 说明：面向非技术用户的交付包，剔除本机开发遗留（测试语料、单测、内部工作稿、编辑器/CI 配置）。
 $excludeDirs = @('.venv', 'venv', 'data', 'qdrant_data', '__pycache__', '.pytest_cache',
-    '.ruff_cache', '.mypy_cache', '.git', '.claude', 'dist', 'models', 'test', 'wheels')
-$excludeFiles = @('.env', '*.pyc')
+    '.ruff_cache', '.mypy_cache', '.git', '.github', '.claude', '.mcp',
+    'dist', 'models', 'test', 'tests', 'wheels', '408-main')
+$excludeFiles = @('.env', '*.pyc', 'opencode.json', 'test_cpu.py', 'start-cpu.sh',
+    'requirements-dev.txt', 'requirements-full.txt', 'requirements.txt',
+    'chunk_optimization_report.md',
+    '1010工作.md', '1012工作.md', '工作1008.md',
+    '本地知识库 MCP 项目审查指南.md', '真实业务约定与约束.md',
+    '项目审查报告1010.md', '真实业务测试集测试结果.md')
 robocopy $src $dst /E /XD $excludeDirs /XF $excludeFiles /NFL /NDL /NJH /NJS /NP | Out-Null
 
 # 内置模型：默认打包 bge-small-zh-v1.5 的 HF 快照（start.ps1 会设 HF_HOME 离线加载）
@@ -66,44 +73,95 @@ if (-not $SkipModel) {
     }
 }
 
-# 可选：把依赖 wheel 下到包内，目标机首次运行可离线安装（与构建机 Python/平台一致）
+# 可选：把依赖 wheel 下到包内，目标机首次运行可离线安装。
+# 注意 wheel 与「构建机 Python 版本 + 平台」绑定：本脚本按 CPython 3.12 / win_amd64 下载，
+# 目标机也需用 Python 3.12（否则离线安装会因版本不匹配失败）。
 if ($Wheels) {
+    $req = Join-Path $src 'requirements-package.txt'
+    # 持久缓存：放到仓库根 wheels\（.gitignore 已忽略），下载失败或重复打包时无需重新下载。
+    $whlCache = Join-Path $src 'wheels'
+    # 必须用 CPython 3.12 下载，否则 wheel 版本/平台与目标机不匹配。
+    # 优先用项目自带 .venv（已确认是 3.12），其次 python3.12/py。
+    $venvPy = Join-Path $src '.venv\Scripts\python.exe'
+    if (Test-Path $venvPy) {
+        $py = $venvPy
+    } else {
+        $cmd = Get-Command python3.12 -ErrorAction SilentlyContinue
+        if (-not $cmd) { $cmd = Get-Command py -ErrorAction SilentlyContinue }
+        if (-not $cmd) { throw '未找到 Python 3.12，无法下载匹配的 wheels' }
+        $py = $cmd.Source
+    }
+    Write-Host "使用 Python 下载 wheels：$py"
+    & $py -c "import sys; assert sys.version_info[:2]==(3,12), 'need 3.12, got %s' % (sys.version,)"
+    if ($LASTEXITCODE -ne 0) { throw '打包机 Python 不是 3.12，wheels 会与目标机不匹配' }
+
+    if ((Get-ChildItem $whlCache -Filter *.whl -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0) {
+        Write-Host "复用 wheel 缓存 $whlCache（跳过下载；如需重下先删除该目录）"
+    } else {
+        New-Item -ItemType Directory -Force -Path $whlCache | Out-Null
+        Write-Host "下载依赖 wheel -> $whlCache（较慢，取决于网络，约 0.3-0.7 GB）"
+        $ok = $false
+        # 多个源依次尝试，规避单镜像中途断流（ChunkedEncodingError）。
+        foreach ($index in @($null, 'https://pypi.tuna.tsinghua.edu.cn/simple', 'https://pypi.org/simple')) {
+            $pipArgs = @('-m', 'pip', 'download', '--retries', '5', '-d', $whlCache, '-r', $req)
+            if ($index) { $pipArgs += @('-i', $index, '--no-cache-dir') }
+            Write-Host ("    源：{0}" -f ($(if ($index) { $index } else { '默认(pip 配置)' })))
+            & $py @pipArgs
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Write-Warning "该源下载失败，换源重试…"
+        }
+        if (-not $ok) { throw 'pip download 失败（已尝试多个源），请检查网络后重试' }
+        $sdist = Get-ChildItem $whlCache -File | Where-Object { $_.Extension -ne '.whl' }
+        if ($sdist) {
+            Write-Warning ("以下依赖没有 wheel，仅有源码包，目标机离线安装可能需要编译工具：" +
+                (($sdist | Select-Object -ExpandProperty Name) -join ', '))
+        }
+    }
+
     $whlDst = Join-Path $dst 'wheels'
     New-Item -ItemType Directory -Path $whlDst -Force | Out-Null
-    $cmd = Get-Command python3.12 -ErrorAction SilentlyContinue
-    if (-not $cmd) { $cmd = Get-Command python -ErrorAction SilentlyContinue }
-    if (-not $cmd) { throw '未找到 Python，无法下载 wheels' }
-    $py = $cmd.Source
-    Write-Host "下载依赖 wheel -> $whlDst（较慢，取决于网络）"
-    & $py -m pip download -d $whlDst ".[docs,ocr,code,watch]"
-    & $py -m pip download -d $whlDst sentence-transformers
-    Copy-Item (Join-Path $src 'pyproject.toml') $whlDst -Force
-    Copy-Item (Join-Path $src 'readme.md') $whlDst -Force
+    robocopy $whlCache $whlDst /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    Write-Host ("wheel 数量：{0}" -f (Get-ChildItem $whlDst -Filter *.whl | Measure-Object).Count)
 }
 
+$offlineLine = if ($Wheels) {
+    "  - 本包已内置依赖（wheels\ 目录），首次运行【无需联网】。"
+} else {
+    "  - 本包【未】内置依赖，首次运行需联网（或用 -Wheels 重新打包以离线安装）。"
+}
 $readme = @"
-KnowMCP（CPU 本地版）分发包
-==========================
-内容：源码 + 内置 embedding 模型（bge-small-zh-v1.5，models\hf）+ 示例语料（sample\）
+KnowMCP（CPU 本地版）分发包 —— 非技术用户使用步骤
+=================================================
+这是运行在你电脑本地的资料检索工具，可离线使用。
+更详细的图文说明见本文件夹内的：使用说明.md
+
+【第一步】安装 Python 3.12（只做一次）
+  1. 打开 https://www.python.org/downloads/windows/ ，下载 "Windows installer (64-bit)" 3.12.x
+  2. 安装时务必勾选 "Add python.exe to PATH"，再一路"下一步"
+  （电脑已装 Python 3.12 可跳过）
+
+【第二步】解压并启动
+  1. 解压本压缩包到一个文件夹（路径尽量不含空格/中文，例如 D:\KnowMCP）
+  2. 双击 start.cmd
+  3. 首次运行会自动准备环境（约几分钟），完成后自动打开浏览器控制台
+  4. 若浏览器没有自动打开，手动访问：http://127.0.0.1:8001/
+
+【第三步】试用
+  - 本包内置了示例资料（sample\），首次启动会自动建立一个 demo 知识库，可直接搜索
+  - 想使用自己的资料：见 使用说明.md 的"创建一个知识库 / 上传资料"
 
 环境要求：
-  - Windows + Python 3.11/3.12（装 Python 时勾选 "Add python.exe to PATH"）
-  - 首次运行需要能访问 pip 源（或用 -Wheels 打包的 wheel 目录离线安装）
+  - Windows 10/11 64 位 + Python 3.12（64 位）；建议内存 16GB，无需独立显卡
+$offlineLine
+  - 运行期间请保留启动窗口；关闭该窗口即停止服务
 
-首次运行：
-  双击 start.cmd
-    - 自动创建 .venv（优先 Python 3.12）、安装依赖与 sentence-transformers
-    - 使用内置 bge-small 模型（离线，无需联网）
-    - 首次会用内置 sample\ 建一个 demo 集合（有数据可直接搜）
-    - 启动服务并打开控制台
-  控制台：http://127.0.0.1:8001/    MCP(SSE)：http://127.0.0.1:8001/sse
+地址：
+  - 控制台：http://127.0.0.1:8001/
+  - 连接 AI 助手（可选/进阶）：http://127.0.0.1:8001/mcp （见 使用说明.md 第七章）
 
-接入 agent（Claude Code / Codex / opencode 等）见 docs\clients.md。
-
-注意：
-  - 默认仅本机监听（127.0.0.1）。局域网访问需改 KNOWMCP_SERVER__HOST 并设 TOKEN（见 docs\clients.md）。
-  - 数据（向量库/上传文件）在 data\，与源码分离，可整体删除重建。
-  - 追检索质量可切 Qwen3-Embedding GGUF（见 readme，需另下 .gguf）。
+说明：
+  - 默认只在本机（127.0.0.1）监听；局域网访问需改配置并设置访问令牌（见 docs\clients.md）
+  - 资料与向量库保存在 data\ 目录，与程序分离，可整体删除重建
 "@
 Set-Content -Path (Join-Path $dst 'DIST-README.txt') -Value $readme -Encoding UTF8
 

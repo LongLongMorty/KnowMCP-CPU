@@ -4,7 +4,7 @@ import hashlib
 import os
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from fnmatch import fnmatch
@@ -29,6 +29,20 @@ from .state import IndexState
 logger = get_logger(__name__)
 
 _MATCH_ALL = {"**/*", "**", "*"}
+
+# Unsupported files listed one by one in a result; the rest are only counted.
+MAX_UNSUPPORTED_LISTED = 200
+# Probe name used to test whether an exclude pattern covers a whole directory.
+_DIR_PROBE = "__knowmcp_probe__"
+
+
+class ScanLimitError(Exception):
+    """A folder is too large (or too broad) to index safely in one run."""
+
+    def __init__(self, code: str, message: str, hint: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.hint = hint
 
 
 def _stamp(chunks: list[Chunk], *, modified_at: float) -> None:
@@ -159,6 +173,10 @@ class IndexPipeline:
     def ocr(self):
         return self._ocr
 
+    @property
+    def registry(self) -> ParserRegistry:
+        return self._registry
+
     def close(self) -> None:
         if self._parser_pool is not None:
             self._parser_pool.close()
@@ -278,7 +296,20 @@ class IndexPipeline:
         exclude_patterns = list(exclude) if exclude else list(self._settings.indexing.exclude)
         allowed_types = set(content_types) if content_types else None
 
-        files = list(self._discover(scan_root, base_root, include_patterns, exclude_patterns))
+        unsupported: list[tuple[Path, str]] = []
+        try:
+            files = self._discover(
+                scan_root, base_root, include_patterns, exclude_patterns, unsupported
+            )
+        except ScanLimitError as exc:
+            logger.warning("Refusing to index %s: %s", scan_root, exc)
+            stats.errors.append(f"{scan_root}: {exc}")
+            stats.failed_files.append(
+                self._file_issue(scan_root, exc.code, str(exc), exc.hint, retryable=False)
+            )
+            stats.elapsed_seconds = round(time.perf_counter() - started, 3)
+            return stats
+        self._report_unsupported(stats, scan_root, unsupported)
         discovered = {str(file_path) for file_path in files}
         scan_hashes: dict[str, str] = {}
         candidates: list[_Candidate] = []
@@ -307,26 +338,65 @@ class IndexPipeline:
             else:
                 candidates.append(candidate)
 
+        if unsupported and not files and not stats.failed_files:
+            # Everything found was an unsupported format: say so, don't "succeed".
+            stats.errors.append(
+                f"{scan_root}: 未找到可导入的文件（{len(unsupported)} 个文件格式不受支持）"
+            )
+
         parse_started = time.perf_counter()
         stats.phase_seconds["scan"] = round(parse_started - started, 3)
-        works, errors = self._build_works(collection, base_root, candidates, progress)
-        self._reocr_low_quality(collection, base_root, works)
-        stats.phase_seconds["parse_chunk"] = round(time.perf_counter() - parse_started, 3)
-        stats.errors.extend(errors)
-        for candidate in candidates:
-            prefix = str(candidate.file_path) + ": "
-            for error in errors:
-                if error.startswith(prefix):
-                    stats.failed_files.append(self._file_issue(candidate.file_path, "parse_failed", error[len(prefix):], "检查文件格式或解析超时设置后重试"))
-        empty = [work for work in works if not work.chunks]
-        for work in empty:
-            stats.errors.append(f"{work.source_path}: no extracted text")
-            stats.failed_files.append(self._file_issue(Path(work.source_path), "no_text", "未提取到可检索文字", "扫描件请启用 OCR，其他文件请检查内容后重试"))
-        works = [work for work in works if work.chunks]
-        stats.files_indexed = len(works)
-        stats.low_quality_files = sorted(
-            work.relative_path for work in works if work.low_quality
-        )
+
+        # Parse + embed in bounded windows so peak RAM tracks the window, not the
+        # whole folder. Within a window the two stages still run sequentially
+        # (parse then embed): overlapping them was measured slower (133s -> 147s
+        # on data/corpus), since OCR and the embedding model each already use
+        # every core. Progress "parse" is cumulative (files/total files);
+        # "ocr"/"embed" progress is per window.
+        total_files = len(candidates)
+        parsed_before = 0
+        parse_seconds = 0.0
+        store_seconds = 0.0
+        low_quality: list[str] = []
+
+        def on_parse(done: int, _total: int, _phase: str) -> None:
+            if progress is not None:
+                progress(parsed_before + done, total_files, "parse")
+
+        for window in self._candidate_windows(candidates):
+            window_started = time.perf_counter()
+            works, errors = self._build_works(
+                collection, base_root, window, on_parse if progress is not None else None
+            )
+            self._reocr_low_quality(collection, base_root, works, progress)
+            parse_seconds += time.perf_counter() - window_started
+            parsed_before += len(window)
+
+            stats.errors.extend(errors)
+            for candidate in window:
+                prefix = str(candidate.file_path) + ": "
+                for error in errors:
+                    if error.startswith(prefix):
+                        stats.failed_files.append(self._file_issue(candidate.file_path, "parse_failed", error[len(prefix):], "检查文件格式或解析超时设置后重试"))
+            for work in works:
+                if not work.chunks:
+                    stats.errors.append(f"{work.source_path}: no extracted text")
+                    stats.failed_files.append(self._file_issue(Path(work.source_path), "no_text", "未提取到可检索文字", "扫描件请启用 OCR，其他文件请检查内容后重试"))
+            live = [work for work in works if work.chunks]
+            stats.files_indexed += len(live)
+            low_quality.extend(work.relative_path for work in live if work.low_quality)
+
+            store_started = time.perf_counter()
+            stats.chunks_written += self._store_works(collection, live, progress)
+            store_seconds += time.perf_counter() - store_started
+
+        if not candidates and progress is not None:
+            progress(0, 0, "parse")
+            progress(0, 0, "embed")
+
+        stats.phase_seconds["parse_chunk"] = round(parse_seconds, 3)
+        stats.phase_seconds["embed_store"] = round(store_seconds, 3)
+        stats.low_quality_files = sorted(low_quality)
         if stats.low_quality_files:
             logger.warning(
                 "Low-quality text extraction in %d file(s): %s. Scanned/CNKI PDFs "
@@ -334,12 +404,6 @@ class IndexPipeline:
                 len(stats.low_quality_files),
                 ", ".join(stats.low_quality_files),
             )
-        # Parse everything first, then embed. Overlapping the two was measured
-        # slower (133s -> 147s on data/corpus): OCR and the embedding model each
-        # already use every core, so running them together only adds contention.
-        store_started = time.perf_counter()
-        stats.chunks_written = self._store_works(collection, works, progress)
-        stats.phase_seconds["embed_store"] = round(time.perf_counter() - store_started, 3)
         # Drop any vectors/manifest left for files that were deduped this run
         # (they may have been indexed before the duplicate appeared).
         for path in deduped_paths:
@@ -627,7 +691,11 @@ class IndexPipeline:
         return max(0.0, idx.parse_timeout + idx.parse_timeout_per_mb * megabytes)
 
     def _reocr_low_quality(
-        self, collection: str, root: Path, works: list[_FileWork]
+        self,
+        collection: str,
+        root: Path,
+        works: list[_FileWork],
+        progress: ProgressReporter | None = None,
     ) -> None:
         """Re-extract PDFs whose text layer looks garbled by OCRing every page.
 
@@ -636,11 +704,15 @@ class IndexPipeline:
         exists, so the normal OCR fallback (page text < ``min_text_chars``) never
         triggers; here we force per-page OCR and, if the result is clean, swap in
         the new chunks. No-op when OCR is disabled or ``reocr_low_quality=false``.
+
+        This is by far the slowest stage (seconds per page), so it reports
+        ``progress(ocr_pages_done, total_pages, "ocr")`` to keep the UI alive.
         """
         if not self._settings.ocr.enabled or not self._settings.ocr.reocr_low_quality:
             return
         if self._ocr is None:
             return
+        targets: list[tuple[_FileWork, Path, Parser, Callable]] = []
         for work in works:
             if not work.low_quality or work.content_type != ContentType.DOCUMENT:
                 continue
@@ -649,12 +721,39 @@ class IndexPipeline:
                 continue
             parser = self._registry.parser_for(source)
             reparse = getattr(parser, "reparse_with_ocr", None)
-            if not callable(reparse):
-                continue
+            if callable(reparse):
+                targets.append((work, source, parser, reparse))
+        if not targets:
+            return
+        logger.warning(
+            "Text layer looks garbled in %d PDF(s); re-extracting via per-page OCR "
+            "(this is slow): %s",
+            len(targets),
+            "、".join(work.relative_path for work, *_ in targets),
+        )
+        page_totals = {
+            str(source): self._pdf_page_count(source) for _, source, _, _ in targets
+        }
+        total_pages = sum(page_totals.values()) or len(targets)
+
+        def report(done: int) -> None:
+            if progress is not None:
+                progress(done, total_pages, "ocr")
+
+        done_pages = 0
+        for work, source, parser, reparse in targets:
+            base = done_pages
+            file_pages = page_totals.get(str(source), 0)
+
+            def on_page(page: int, _total: int, _base: int = base) -> None:
+                report(_base + page)
+
             try:
-                blocks = reparse(source)
+                blocks = reparse(source, progress=on_page)
             except Exception:  # noqa: BLE001
                 logger.exception("Forced OCR re-parse failed for %s", source)
+                done_pages = base + file_pages
+                report(done_pages)
                 continue
             candidate = _Candidate(
                 file_path=source,
@@ -667,6 +766,8 @@ class IndexPipeline:
                 fixed = self._assemble_work(collection, root, candidate, blocks)
             except Exception:  # noqa: BLE001
                 logger.exception("Failed to rebuild work for %s", source)
+                done_pages = base + file_pages
+                report(done_pages)
                 continue
             if not fixed.low_quality:
                 logger.info(
@@ -677,6 +778,49 @@ class IndexPipeline:
                 work.chunks = fixed.chunks
                 work.low_quality = False
                 work.truncated = fixed.truncated
+            done_pages = base + file_pages
+            report(done_pages)
+
+    @staticmethod
+    def _pdf_page_count(path: Path) -> int:
+        try:
+            import pymupdf
+
+            with pymupdf.open(path) as document:
+                return int(document.page_count)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def _candidate_windows(
+        self, candidates: list[_Candidate]
+    ) -> Iterator[list[_Candidate]]:
+        """Split candidates into parse+embed windows that bound peak memory.
+
+        A window closes when it reaches ``index_batch_files`` files or
+        ``index_batch_bytes`` of source (whichever first). Either limit set to 0
+        disables it; both 0 yields the whole list as a single window.
+        """
+        if not candidates:
+            return
+        cfg = self._settings.indexing
+        max_files = max(0, cfg.index_batch_files)
+        max_bytes = max(0, cfg.index_batch_bytes)
+        if not max_files and not max_bytes:
+            yield list(candidates)
+            return
+        window: list[_Candidate] = []
+        size = 0
+        for candidate in candidates:
+            window.append(candidate)
+            size += max(0, candidate.size)
+            if (max_files and len(window) >= max_files) or (
+                max_bytes and size >= max_bytes
+            ):
+                yield window
+                window = []
+                size = 0
+        if window:
+            yield window
 
     def _build_works(
         self,
@@ -921,20 +1065,130 @@ class IndexPipeline:
         base: Path,
         include: Sequence[str],
         exclude: Sequence[str],
+        unsupported: list[tuple[Path, str]] | None = None,
     ) -> list[Path]:
+        """List indexable files under *root*.
+
+        Excluded directories are pruned (never entered), symlinked/junctioned
+        directories are not followed, and the walk aborts with ScanLimitError
+        once it exceeds the configured entry/file/byte limits. Files that cannot
+        be indexed (binary / unknown format) are appended to *unsupported*.
+        """
+        unsupported = unsupported if unsupported is not None else []
         if root.is_file():
-            if self._registry.is_binary(root):
+            reason = self._registry.unsupported_reason(root)
+            if reason is not None:
+                unsupported.append((root, reason))
                 return []
             return [root] if self._keep(root, base, include, exclude) else []
+        self._refuse_broad_root(root)
+        cfg = self._settings.indexing
         results: list[Path] = []
-        for candidate in root.rglob("*"):
-            if not candidate.is_file():
-                continue
-            if self._registry.is_binary(candidate):
-                continue
-            if self._keep(candidate, base, include, exclude):
+        entries = total_bytes = 0
+        for current, dirs, names in os.walk(root, followlinks=False):
+            here = Path(current)
+            kept_dirs = []
+            for name in sorted(dirs):
+                entries += 1
+                child = here / name
+                if _is_link(child) or self._dir_excluded(child, base, exclude):
+                    continue
+                kept_dirs.append(name)
+            dirs[:] = kept_dirs
+            for name in sorted(names):
+                entries += 1
+                if cfg.max_scan_entries and entries > cfg.max_scan_entries:
+                    raise ScanLimitError(
+                        "folder_too_large",
+                        f"目录过大：已遍历超过 {cfg.max_scan_entries} 个条目仍未结束",
+                        "请选择更具体的子文件夹，或在 exclude 中排除无关目录；"
+                        "也可调大 KNOWMCP_INDEXING__MAX_SCAN_ENTRIES",
+                    )
+                candidate = here / name
+                if not self._keep(candidate, base, include, exclude):
+                    continue
+                reason = self._registry.unsupported_reason(candidate)
+                if reason is not None:
+                    unsupported.append((candidate, reason))
+                    continue
+                size = self._file_size(candidate)
+                if size is None:
+                    continue
                 results.append(candidate)
+                if size <= cfg.max_file_bytes:
+                    total_bytes += size
+                self._check_scan_totals(len(results), total_bytes)
         return results
+
+    @staticmethod
+    def _file_size(path: Path) -> int | None:
+        try:
+            return path.stat().st_size
+        except OSError:
+            return None
+
+    def _check_scan_totals(self, files: int, total_bytes: int) -> None:
+        cfg = self._settings.indexing
+        if cfg.max_scan_files and files > cfg.max_scan_files:
+            raise ScanLimitError(
+                "folder_too_large",
+                f"目录过大：待索引文件超过 {cfg.max_scan_files} 个",
+                "请分批导入子文件夹、用 include/exclude 缩小范围；"
+                "确认机器能承受后可调大 KNOWMCP_INDEXING__MAX_SCAN_FILES",
+            )
+        if cfg.max_scan_bytes and total_bytes > cfg.max_scan_bytes:
+            raise ScanLimitError(
+                "folder_too_large",
+                f"目录过大：待索引内容超过 {cfg.max_scan_bytes // 1_000_000} MB",
+                "请分批导入子文件夹；确认机器能承受后可调大 "
+                "KNOWMCP_INDEXING__MAX_SCAN_BYTES",
+            )
+
+    @staticmethod
+    def _refuse_broad_root(root: Path) -> None:
+        """Never walk a filesystem/drive root: it is never what the user meant."""
+        if root.parent == root:
+            raise ScanLimitError(
+                "path_too_broad",
+                f"路径过于宽泛，拒绝索引整个磁盘或根目录：{root}",
+                "请选择具体的资料文件夹",
+            )
+
+    @staticmethod
+    def _dir_excluded(directory: Path, base: Path, exclude: Sequence[str]) -> bool:
+        """True when an exclude pattern covers everything inside *directory*.
+
+        Tested with a probe file name so ``**/node_modules/**`` prunes the whole
+        subtree instead of visiting every file just to drop it.
+        """
+        try:
+            relative = directory.relative_to(base).as_posix()
+        except ValueError:
+            relative = directory.name
+        return _matches_any(f"{relative}/{_DIR_PROBE}", exclude)
+
+    @staticmethod
+    def _report_unsupported(
+        stats: IndexStats, scan_root: Path, unsupported: list[tuple[Path, str]]
+    ) -> None:
+        """Surface files that cannot be indexed instead of dropping them silently."""
+        if not unsupported:
+            return
+        stats.files_scanned += len(unsupported)
+        stats.files_skipped += len(unsupported)
+        hint = "该格式暂不支持检索；请转换为 PDF/Word/Excel/文本等受支持格式后再导入"
+        for path, reason in unsupported[:MAX_UNSUPPORTED_LISTED]:
+            stats.skipped_files.append(
+                IndexPipeline._file_issue(path, "unsupported_type", reason, hint, retryable=False)
+            )
+        extra = len(unsupported) - MAX_UNSUPPORTED_LISTED
+        if extra > 0:
+            stats.skipped_files.append(
+                IndexPipeline._file_issue(
+                    scan_root, "unsupported_type", f"另有 {extra} 个不支持的文件未逐一列出", hint,
+                    retryable=False,
+                )
+            )
 
     @staticmethod
     def _relative(file_path: Path, base: Path) -> str:
@@ -956,6 +1210,14 @@ class IndexPipeline:
         if _matches_any(relative, exclude):
             return False
         return True
+
+
+def _is_link(path: Path) -> bool:
+    """Symlink or Windows junction (os.walk would otherwise loop or escape)."""
+    if path.is_symlink():
+        return True
+    isjunction = getattr(os.path, "isjunction", None)  # Python 3.12+
+    return bool(isjunction and isjunction(path))
 
 
 def _matches_any(relative: str, patterns: Sequence[str]) -> bool:

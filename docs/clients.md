@@ -1,79 +1,139 @@
-# 客户端接入指南
+# 将 AI 助手连接到 KnowMCP
 
-KnowMCP 对外提供 MCP，任何支持 MCP 的客户端都可接入。同一端口同时支持两种传输：
+连接后，你可以直接对 AI 助手说“查一下我的资料”，让它搜索本机知识库、读取相关内容，并在回答中标明来源。
 
-- **HTTP+SSE**：`http://localhost:8001/sse`（`GET` 建流 + `POST /messages/`）
-- **Streamable HTTP**：`http://localhost:8001/mcp`（MCP 新版 HTTP 传输，适合只支持它的客户端）
-- **REST（HTTP 兜底）**：`http://localhost:8001/api/*`（默认与 MCP 同端口，`KNOWMCP_UI__API_ON_MCP`；
-  给完全不支持 MCP、但能发 HTTP 的 agent/工具用，例如 `GET /api/search?collection=default&q=...&mode=hybrid`）
-- 认证：默认仅本机、不鉴权；绑定非回环地址时必须设 `KNOWMCP_SERVER__TOKEN`，否则服务拒绝启动。
-  设了 token 后，所有请求需带 `Authorization: Bearer <token>`（见 §2.3）。
-- 端口由 `KNOWMCP_SERVER__PORT` 决定（默认 CPU 本地版为 `8001`）。
+**连接通常只需配置一次。每次使用时，先启动 KnowMCP，再打开 AI 助手即可。** 如果只想在浏览器中查资料，不需要配置连接，直接阅读[介绍与使用说明](../使用说明.md)。
 
-> 给出 agent 的“系统提示词”见 [`agent-prompt.md`](agent-prompt.md)（管理员配置一次，用户只说人话）。
+## 1. 先确认 KnowMCP 已启动
 
-## 本地 Agent 调用协议
+1. 在程序文件夹中双击 `start.cmd`，保留运行服务的窗口。
+2. 在浏览器中打开 **http://127.0.0.1:8001/**。
+3. 等待控制台提示模型已就绪，可以先在“检索测试”中搜索一次已有资料。
 
-先启动 KnowMCP，再让客户端连接 `/mcp` 或 `/sse`。服务增加工具后重新连接客户端，刷新工具列表。默认 bge-small 模型必须存在于本地缓存；首次安装/下载与后续离线运行是两个步骤。
+如果页面打不开，先解决启动问题，再配置 AI 助手。若页面提示需要令牌，请向交付者确认访问方式，见[访问令牌与其他电脑接入](#6-访问令牌与其他电脑接入)。
 
-典型流程：`list_collections` → `collection_stats` → `search` → 按需 `read_context` → 基于证据回答。搜索结果 `citation` 包含片段 ID、来源位置和时间；`read_context` 参数为集合、结果 id、前后块数（各 0–5）与字符预算（1–12000）。检查 `truncated`，ID 失效时重新搜索。
+本页默认 KnowMCP 和 AI 助手运行在**同一台电脑**，端口为 `8001`。如果交付者改过端口，请替换示例中的端口。浏览器控制台地址和 AI 连接地址不同，不要混用。
 
-授权导入后，`index_path` 通常返回 `task_id`。调用 `task_status` 并遵循 `poll_after_seconds`，`done` 后检查 `outcome` 和 `summary.errors`。部分成功不能当作全文已入库；`interrupted` 表示重启中断，不自动续跑，按需增量重试。`not_found` 可能是历史淘汰，不能当作导入成功。
+## 2. 在 AI 助手中添加连接
 
-`citation` 同样出现在 REST 搜索结果中；`read_context` 也可通过 REST GET /api/context 调用；失败文件可通过 MCP retry_failed 或 REST POST /api/tasks/{task_id}/retry 重试。检索分数不是答案置信度，顶层健康状态也不保证模型加载成功，应检查组件状态。
+打开 AI 助手设置，寻找“MCP”“工具”“连接器”或“外部服务”入口。菜单名称随软件和版本不同，请按实际提供的选项选择：
 
-> 附带的**本地 Web 控制台**（浏览器上传资料、管理集合、检索测试）默认与 MCP **同端口**：
-> `http://127.0.0.1:8001/`（`KNOWMCP_UI__API_ON_MCP=true`）。如需独立端口（8002），设 `KNOWMCP_UI__ENABLED=true`。
+| 设置页面提供的方式 | 填写内容 |
+|---|---|
+| HTTP / Streamable HTTP 服务地址 | `http://127.0.0.1:8001/mcp` |
+| SSE 服务地址 | `http://127.0.0.1:8001/sse` |
+| 启动命令和参数，或标注 stdio | 查看下方命令连接示例，可请维护人员协助 |
+| 没有 MCP 或外部工具入口 | 当前客户端可能不支持，可以先用浏览器控制台 |
 
-命令行快速调用（可复用，无需每次生成脚本）：
+连接名称填写 **KnowMCP**，保存并启用。两个地址按客户端要求选一种，不需要为同一服务重复添加连接。
 
-```bash
-python scripts/mcp_call.py --list
-python scripts/mcp_call.py health
-python scripts/mcp_call.py search '{"collection":"default","query":"混合检索","limit":3}'
-# Streamable HTTP：
-python scripts/mcp_call.py health --transport http --url http://127.0.0.1:8001/mcp
+有些客户端把 HTTP 方式称为“远程服务”。地址是 `127.0.0.1` 或 `localhost` 时，连接的仍是当前电脑上的 KnowMCP。
+
+### 常见客户端配置示例
+
+展开你正在使用的客户端即可。命令请在电脑的终端中执行，不是在 AI 对话框中输入。不熟悉终端或配置文件时，请交给维护人员处理。**已有其他连接时，应合并配置，避免覆盖原有内容。**
+
+<details>
+<summary><strong>Claude Code：用一条命令添加连接</strong></summary>
+
+先启动 KnowMCP，再在终端执行：
+
+```shell
+claude mcp add --transport http --scope user knowmcp http://127.0.0.1:8001/mcp
 ```
 
-## 1. 启动服务
+`--scope user` 表示当前用户的其他项目也能使用。只想给某个项目配置时，在该项目目录执行，并将 `user` 改为 `project`；Claude Code 会将项目连接写入 `.mcp.json`。两种范围选一种即可。
 
-```bash
-python -m knowmcp.server      # 启动 MCP Server(SSE)
+检查是否添加成功：
+
+```shell
+claude mcp list
+claude mcp get knowmcp
 ```
 
-验证端点是否可用：
+回到 Claude Code，重新打开会话，并输入 `/mcp` 查看连接状态，然后按本页第 3 节实际查询一次。仅显示“已添加”表示配置已保存，不代表已经连通。
 
-```bash
-curl -N http://localhost:8001/sse
-# 立即返回: event: endpoint / data: /messages/?session_id=...
+**可选：服务设置了访问令牌时**，添加连接的命令改为：
+
+```shell
+claude mcp add --transport http --scope user knowmcp http://127.0.0.1:8001/mcp --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
-或运行仓库自带冒烟客户端（会实际调用工具）：
+将 `YOUR_TOKEN` 替换为交付者提供的令牌；已经添加过同名连接时，先检查现有配置，再更新请求头，避免重复添加。
 
-```bash
-python scripts/smoke_client.py http://localhost:8001/sse
+详细选项见 [Claude Code 官方 MCP 接入说明](https://code.claude.com/docs/en/mcp)。
+
+</details>
+
+<details>
+<summary><strong>Codex：通过命令或 config.toml 添加连接</strong></summary>
+
+先启动 KnowMCP，再在终端执行：
+
+```shell
+codex mcp add knowmcp --url http://127.0.0.1:8001/mcp
 ```
 
-## 2. 客户端配置
+检查保存的连接：
 
-> 不同客户端对 SSE 的支持程度不同。**原生支持**的直接填 `url`；
-> **仅支持 stdio** 的用 `mcp-remote` 桥接。
+```shell
+codex mcp list
+codex mcp get knowmcp
+```
 
-### 2.1 原生支持 SSE 的客户端（Cursor / opencode / 通用）
+也可以直接编辑用户目录下的 `.codex/config.toml`，加入：
 
-**Cursor**（`.cursor/mcp.json` 或全局 `mcp.json`）：
+```toml
+[mcp_servers.knowmcp]
+url = "http://127.0.0.1:8001/mcp"
+```
+
+默认 Windows 路径是 `%USERPROFILE%\.codex\config.toml`。命令和手动编辑二选一；已有 `[mcp_servers.knowmcp]` 时修改原条目，不要重复添加同名段落。Codex CLI 和 IDE 扩展共用该配置；修改后重新打开会话或重新加载扩展，再实际查询一次。
+
+**可选：服务设置了访问令牌时**，在上述配置段落中增加：
+
+```toml
+bearer_token_env_var = "KNOWMCP_TOKEN"
+```
+
+这里填写的是环境变量名称。使用 PowerShell 时，在启动 Codex 的同一窗口中设置实际令牌：
+
+```powershell
+$env:KNOWMCP_TOKEN = "YOUR_TOKEN"
+codex
+```
+
+替换 `YOUR_TOKEN`；这个设置只对当前终端及其启动的程序生效。使用 IDE 扩展时，也需要让启动 IDE 的环境包含该变量，必要时请维护人员协助。
+
+详细选项见 [OpenAI 官方 Codex MCP 配置说明](https://developers.openai.com/codex/mcp/)。
+
+</details>
+
+Windows PowerShell 如果提示“禁止运行脚本”，可将上述命令中的 `claude`、`codex` 分别换为 `claude.cmd`、`codex.cmd`。如果提示找不到命令，请先确认对应客户端已经安装。
+
+<details>
+<summary><strong>Cursor：添加 MCP 连接</strong></summary>
+
+在 Cursor 的 MCP 设置中打开配置文件，加入下面的连接。项目配置通常为 `.cursor/mcp.json`；如果希望其他项目也能使用，可通过客户端设置管理全局配置。
 
 ```json
 {
   "mcpServers": {
     "knowmcp": {
-      "url": "http://localhost:8001/sse"
+      "url": "http://127.0.0.1:8001/mcp"
     }
   }
 }
 ```
 
-**opencode**（`opencode.json`）：
+保存后检查连接是否启用。如果所用版本明确要求 SSE，将地址替换为 `http://127.0.0.1:8001/sse`。入口与配置方式以 [Cursor 官方说明](https://cursor.com/help/customization/mcp)为准。
+
+</details>
+
+<details>
+<summary><strong>OpenCode：使用 opencode.json</strong></summary>
+
+本仓库的 `opencode.json` 已包含 KnowMCP 连接。在本项目中使用 OpenCode 时，先检查已有配置，避免重复添加。其他项目可合并以下内容：
 
 ```json
 {
@@ -81,212 +141,160 @@ python scripts/smoke_client.py http://localhost:8001/sse
   "mcp": {
     "knowmcp": {
       "type": "remote",
-      "url": "http://localhost:8001/sse",
+      "url": "http://127.0.0.1:8001/mcp",
       "enabled": true
     }
   }
 }
 ```
 
-**通用 MCP 客户端**：选择 "SSE" 传输并填写 `http://localhost:8001/sse`。
+这里的 `remote` 表示通过 HTTP 连接；示例地址仍指向本机。保存后重新连接或重启 OpenCode，再检查工具是否可用。更多选项见 [OpenCode 官方说明](https://opencode.ai/docs/mcp-servers/)。
 
-**Streamable HTTP 客户端**：选择 "Streamable HTTP"（或 "HTTP"）传输并填写
-`http://localhost:8001/mcp`（与 SSE 同端口）。
+</details>
 
-### 2.2 仅支持 stdio 的客户端（Claude Desktop 等）
+<details>
+<summary><strong>只能填写命令的客户端：使用 mcp-remote</strong></summary>
 
-用 [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) 把 SSE 桥接为 stdio：
+如果客户端只允许填写“命令”和“参数”，可使用 `mcp-remote` 作为连接桥梁。请先让维护人员准备 Node.js，并确认客户端能找到 `npx` 命令。
+
+支持 `mcpServers` 配置格式的客户端可参考：
 
 ```json
 {
   "mcpServers": {
     "knowmcp": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://localhost:8001/sse"]
+      "args": [
+        "-y",
+        "mcp-remote",
+        "http://127.0.0.1:8001/mcp"
+      ]
     }
   }
 }
 ```
 
-> 若服务监听在其他主机或端口，请将地址替换为实际地址。
+首次使用可能需要联网下载桥接组件。此配置不会替你启动 KnowMCP，仍需先运行 `start.cmd`。
 
-### 2.3 设置了访问令牌（`KNOWMCP_SERVER__TOKEN`）
+是否需要桥接，按客户端实际选项判断，不按软件名称一概而论。详细配置和令牌传递方式见 [mcp-remote 项目说明](https://github.com/punkpeye/mcp-remote)。
 
-默认只监听 `127.0.0.1`、无需令牌。若要通过局域网/远程访问，必须设 `HOST` 与 `TOKEN`，
-此时**每个请求都要带** `Authorization: Bearer <token>`：
+</details>
 
-```jsonc
-// Cursor / 通用（原生 SSE/HTTP 客户端都支持 headers）
-{
-  "mcpServers": {
-    "knowmcp": { "url": "http://<host>:8001/mcp",
-                 "headers": { "Authorization": "Bearer <token>" } }
-  }
-}
-```
+## 3. 用一句话验证连接
 
-```jsonc
-// opencode
-{ "mcp": { "knowmcp": { "type": "remote", "url": "http://<host>:8001/mcp",
-                        "headers": { "Authorization": "Bearer <token>" }, "enabled": true } } }
-```
+保存配置后，回到对话界面，输入：
 
-```bash
-# 仅 stdio 的客户端用 mcp-remote 桥接时加 --header
-npx -y mcp-remote http://<host>:8001/sse --header "Authorization: Bearer <token>"
-# REST / curl
-curl -H "Authorization: Bearer <token>" "http://<host>:8001/api/search?collection=default&q=关键词"
-```
+> 请使用 KnowMCP，查看我有哪些知识库，并说明各自的资料范围。
 
-> 未带 token / token 错误返回 `401`；Host/Origin 不在白名单返回 `403`。
+如果客户端要求允许调用工具，确认是刚配置的 KnowMCP 后，再按提示授权。
 
-## 3. 典型工作流
+| 助手的反应 | 如何判断 |
+|---|---|
+| 实际调用 KnowMCP，列出知识库 | 已连接，可以继续查资料 |
+| 实际调用后告知还没有知识库 | 连接已成功，接下来导入资料即可 |
+| 说无法访问工具，或没有 KnowMCP 工具 | 检查连接是否启用，必要时重新连接或重启助手 |
+| 只解释“什么是知识库”，没有调用工具 | 尚未验证成功，请明确要求使用 KnowMCP，并检查工具调用设置 |
 
-```
-# 1) 索引一个项目目录
-index_path(collection="myproject", path="D:/code/myproject")
+也可以在客户端的工具列表中查找 `list_collections`、`search`、`read_context`。工具出现不代表每次调用都成功，最好实际查询一次。
 
-# 2) 检索
-search(collection="myproject", query="向量检索是如何实现的", limit=5)
-search(collection="myproject", query="class QdrantVectorStore", filter="type=code AND lang=python")
+## 4. 连接好以后，怎样提问
 
-# 3) 跨库检索
-search_across(collections=["myproject","notes"], query="混合检索 RRF", limit=5)
+日常直接说需求，不需要输入程序命令。指定知识库和回答要求，通常更容易得到合适结果。
 
-# 4) 网页入库
-add_url(collection="notes", url="https://example.com/article")
+**查找资料：**
 
-# 5) 维护
-collection_stats(collection="myproject")
-delete_document(collection="myproject", source="D:/code/myproject/old.py")
-```
+> 请查“公司制度”知识库，整理出差报销需要提交的材料，并标明来源文件和位置。
 
-`search` 返回：
+**比较和解释：**
+
+> 请根据“408课程”的讲义，比较分页和分段的区别。需要时读取前后文；资料没提到的内容请说明。
+
+**导入资料：**
+
+> 请把 `D:/资料/设备手册` 导入“设备手册”知识库。处理结束后，告诉我成功、跳过和失败的文件数量。
+
+导入需要你授权读取对应文件夹，且目录应在交付者允许访问的范围内。也可以先在浏览器上传，再让助手查询。
+
+**更新资料：**
+
+> 我刚修改了“设备手册”的原文件夹，请同步完成后，再回答设备重启步骤。
+
+这适用于已登记同步的原文件夹。**浏览器上传的是副本，修改原文件后仍需重新上传。** 详见[使用说明](../使用说明.md)。
+
+**处理失败文件：**
+
+> 请告诉我哪些文件处理失败、原因是什么。我修正后，请只重试这些失败文件，保留已成功的资料。
+
+上传成功与处理完成是两回事。助手应在后台任务结束后报告结果；部分失败时，其他成功资料可能已可查询。程序停止导致的中断任务不会自动继续，需要检查已有内容后再补充导入。
+
+## 5. 回答有出处，才方便核对
+
+你可以要求助手：
+
+> 请引用资料名称及已有页码或行号；证据不足时不要补写结论。
+
+KnowMCP 会返回来源信息，助手还可以读取附近内容。并非所有文件都有页码，缺失的位置不能凭空补齐。搜索分数只用于排序，不代表答案正确的概率。
+
+KnowMCP 负责查找资料，答案由 AI 助手组织。如果使用云端 AI 模型，检索到的片段可能发送给相应服务；本地保存知识库不代表整个对话都在本地处理。
+
+希望助手始终遵循引用、任务反馈等规则时，可请维护人员参考 [Agent 提示词](agent-prompt.md)做一次配置。普通用户无需每次粘贴整段规则。
+
+## 6. 访问令牌与其他电脑接入
+
+默认同机使用无需令牌。如果交付者启用了令牌，请在客户端的认证或请求头设置中填写：
+
+| 字段 | 内容 |
+|---|---|
+| 请求头名称 | `Authorization` |
+| 请求头值 | `Bearer 你的访问令牌` |
+
+注意保留 `Bearer` 后面的一个空格。使用交付者提供的实际令牌，不要照抄“你的访问令牌”。
+
+<details>
+<summary><strong>需要编辑配置文件时：带令牌的连接示例</strong></summary>
+
+使用 `mcpServers` 且支持自定义请求头的客户端，可参考：
 
 ```json
 {
-  "collection": "myproject",
-  "query": "...",
-  "mode": "hybrid",
-  "count": 3,
-  "elapsed_ms": 42.7,
-  "truncated": false,
-  "results": [
-    {
-      "id": "...",
-      "score": 0.83,
-      "text": "...chunk...",
-      "source_path": "D:/code/myproject/src/x.py",
-      "relative_path": "src/x.py",
-      "content_type": "code",
-      "chunk_index": 2,
-      "metadata": {"lang": "python", "kind": "function", "symbol": "X.run"},
-      "matched_by": "hybrid",
-      "rerank_score": 0.91,
-      "truncated": false
+  "mcpServers": {
+    "knowmcp": {
+      "url": "http://127.0.0.1:8001/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_TOKEN"
+      }
     }
-  ]
+  }
 }
 ```
 
-> **返回预算**：`limit` 会被 `KNOWMCP_RETRIEVAL__MAX_LIMIT`（默认 20）截断；单次响应文本总量受
-> `KNOWMCP_RETRIEVAL__MAX_RESPONSE_CHARS`（默认 12000 字符）约束——超出的结果被丢弃，跨界的那条
-> 会被截断并把 `truncated` 置为 `true`（顶层与片段级都有）。要拿完整片段可减小 `limit`/缩小查询范围。
+OpenCode 使用自己的 `mcp` 配置格式，在对应的 KnowMCP 条目中添加 `headers`。命令桥接方式请按 mcp-remote 项目说明配置令牌。
 
-## 4. 过滤表达式速查
+</details>
 
-| 表达式 | 含义 |
+如果助手运行在**另一台电脑、虚拟机或容器中**，`127.0.0.1` 指向的是它自己的运行环境，不能直接代表运行 KnowMCP 的电脑。请让维护人员提供可访问地址，并完成监听地址、令牌、允许访问的主机名和网络设置。
+
+## 7. 常见问题
+
+| 遇到的问题 | 建议处理方式 |
 |---|---|
-| `type=code` | 仅代码（`markdown`/`text`/`code`/`document`/`web`/`image`/`spreadsheet`） |
-| `type=markdown,code` | 多类型（any-of） |
-| `lang=python` | 代码语言（元数据） |
-| `kind=function` | 代码块类型（`function`/`class`/`file_context`） |
-| `path^=src/` | 相对路径前缀 |
-| `path~**/*.py` | 相对路径 glob |
-| `source!=build.log` | 排除来源 |
-| `heading="Getting Started"` | 元数据精确匹配 |
-| `A AND B` | 组合（当前仅支持 AND） |
+| 连接失败或被拒绝 | 先检查控制台能否打开、服务是否仍在运行，再核对端口和连接方式对应的 `/mcp` 或 `/sse` |
+| 控制台正常，助手连不上 | 检查连接是否启用、是否支持所选方式，以及助手是否在同一台电脑或同一运行环境 |
+| 提示 `401` 或“未授权” | 检查令牌和 `Bearer ` 前缀，不清楚时联系交付者 |
+| 提示 `403` 或“不允许的主机” | 联系维护人员检查允许访问的地址和目录；反复重启通常不能解决 |
+| 提示找不到 `npx` | 仅影响命令桥接方式；请准备 Node.js，或改用客户端支持的 HTTP 连接 |
+| 连接正常，但首次查询很慢或无法查询 | 模型可能尚未加载或缓存缺失；查看控制台，等待加载或联系维护人员。服务正常不等于模型就绪 |
+| 没看到升级后新增的工具 | 重新连接 KnowMCP，必要时重启 AI 助手 |
+| 助手没有主动查询资料 | 明确说“请使用 KnowMCP 查询”，并确认当前对话允许调用工具 |
+| 搜索结果为空 | 核对知识库、导入结果和问法；没有命中不代表资料中绝对没有相关内容 |
+| 新资料或修改内容查不到 | 等待导入或同步结束；浏览器上传的资料需要更新副本 |
+| 任务部分失败或已中断 | 查看原因，修正后重试失败文件或增量导入，无需立即删除整库 |
 
-## 5. 保持更新（自动同步 + 文件监听）
+请求协助时，提供客户端名称及版本、连接方式、错误提示，以及控制台能否正常打开。截图中请遮住访问令牌。
 
-**默认就会自动同步，不用额外配置。** 用 `index_path` 或 Web 控制台索引过的文件夹会登记为同步源，之后：
+## 进一步阅读
 
-- 服务启动时对账一次：补上关机期间的新增、修改、删除；
-- 之后每 10 分钟对账一次（`KNOWMCP_SYNC__INTERVAL_MINUTES`），顺带重试之前失败的文件（如当时被 Word 占用）；
-- 向量缺失的文件（迁移、崩溃、手动删除导致）会被自动重新索引；
-- 文件夹暂时找不到时只标记为 `missing`，不会删除已索引的内容。
-
-对账是增量的：没变的文件只比较大小和修改时间，1000 个文件约 0.16 秒。相关工具：
-
-```
-sync(collection="myproject")          # 立即同步（后台执行，返回 task_id）
-sync_status()                         # 各文件夹上次同步时间、状态（ok / partial / error / missing）和错误
-unsync(collection="myproject")        # 停止同步（已索引的内容保留）
-index_path(..., keep_synced=false)    # 一次性导入，不登记
-```
-
-**想让改动在几秒内生效**，再开启文件监听（这里配置的目录也会自动登记为同步源）：
-
-```env
-KNOWMCP_WATCH__ENABLED=true
-KNOWMCP_WATCH__TARGETS=[{"path":"D:/code/myproject","collection":"myproject"}]
-```
-
-写入/修改文件后会自动重索引，删除文件会同步清理向量。
-
-## 6. 常见问题
-
-| 现象 | 排查 |
-|---|---|
-| 连接被拒绝 | 确认服务已启动、端口 `8001` 未被占用；`health` 工具应返回 `status: ok` |
-| 返回 `401 Unauthorized` | 服务设了 `KNOWMCP_SERVER__TOKEN`，客户端未带 `Authorization: Bearer <token>`（见 §2.3） |
-| 返回 `403 forbidden: host not allowed` | 绑定 0.0.0.0 但该 IP/主机名不在 `KNOWMCP_SERVER__ALLOWED_HOSTS` |
-| `index_path` 结果里某文件报 `parse timed out` | 该文件解析超时被跳过（其余照常索引）；可调大 `KNOWMCP_INDEXING__PARSE_TIMEOUT` / `__PARSE_TIMEOUT_PER_MB` |
-| 网页界面改了却看不到变化 | 浏览器缓存旧页面，按 **Ctrl+F5** 强制刷新；并确认只有一个服务实例在跑（重复实例会抢不锁） |
-| 首次检索很慢 | BGE-M3 首次加载/下载模型；可预先下载模型或挂载模型缓存 |
-| 无外网时首次调用卡住数分钟 | 默认 `LOCAL_FILES_ONLY=true` 已禁止联网；若曾设为 `false` 且无网络，改回 `true` 或先预下载模型 |
-| 分块文本看着像乱码 | 先区分真假：`index_path` 返回的 `low_quality_files` 含该文件才是真·抽取损坏（可确认 `KNOWMCP_OCR__ENABLED=true` 对无文本页走 OCR）；否则多为终端/客户端非 UTF-8 显示问题 |
-| `health` 中 `supports_sparse=false` | 本地无模型快照或未装 FlagEmbedding，混合检索退化为 dense；预下载模型，或设 `KNOWMCP_EMBEDDING__SPARSE=false` 走纯 dense |
-| `health` 返回 `degraded` | 向量库不可用：默认 SQLite 后端检查 `KNOWMCP_STORE__PATH`（默认 `data/vectors.db`）是否可写；`STORE__BACKEND=qdrant` 时检查 `KNOWMCP_QDRANT__PATH` / `LOCATION` / `URL` |
-| 升级后检索全空、重新索引也全部"跳过" | 旧数据还在内嵌 Qdrant（`qdrant_data`）里，而 manifest 记着"已索引"。停服务后运行 `python scripts/migrate_qdrant_to_sqlite.py`（不重算向量），或对集合 `force=true` 重新索引 |
-| Windows 路径 | JSON/表达式中用正斜杠 `/` 或转义反斜杠 `\\` |
-| 不想下载模型 | 保持 `KNOWMCP_EMBEDDING__DEVICE=cpu`；或先用 `provider=hashing` 验证链路 |
-| 过滤较慢 | 默认 SQLite 后端在 10 万块时：路径过滤约 11ms，内容类型过滤约 61ms。仍嫌慢或规模超过 50 万块，改用远程 Qdrant（`STORE__BACKEND=qdrant` + `QDRANT__URL`） |
-| 想换模型 | 改 `KNOWMCP_EMBEDDING__PROVIDER/MODEL_NAME`；详见 `docs/design.md` |
-
-## 7. 工具清单
-
-| Tool | 用途 |
-|---|---|
-| `search` | 单库检索（`mode`/`filter`/`rerank`） |
-| `search_across` | 跨库检索合并 |
-| `index_path` | 索引文件/目录（增量、`force`）；**异步返回 `task_id`**；目录默认登记为同步源（`keep_synced=false` 不登记） |
-| `task_status` | 查异步索引任务状态/结果 |
-| `sync` | 立即同步已登记的文件夹（后台，返回 `task_id`） |
-| `sync_status` | 同步源列表及各自上次同步时间、状态、错误 |
-| `unsync` | 停止同步某个集合 / 文件夹（内容保留） |
-| `add_text` | 写入一段文本；≥ `KNOWMCP_SERVER__ADD_TEXT_ASYNC_CHARS`（默认 50000 字）转后台返回 `task_id` |
-| `add_url` | 抓取网页并索引；默认后台返回 `task_id`（`MCP_INDEX_ASYNC=false` 时同步） |
-| `list_collections` | 列出所有集合，返回 `{count, collections[]}` |
-| `collection_stats` | 单集合文件/分块/向量统计 |
-| `create_collection` / `delete_collection` | 建/删库 |
-| `delete_document` | 按来源删文档 |
-| `health` | 健康状态（含版本、模型、重排、监听、同步：源数量与失败的源） |
-
-## 8. 配置速查表
-
-| 客户端 | 配置文件 / 位置 | 写法 |
-|---|---|---|
-| Claude Desktop | `claude_desktop_config.json` | `mcpServers` + `command: npx, args: ["-y","mcp-remote","http://localhost:8001/sse"]`（仅 stdio 需桥接） |
-| Cursor | `.cursor/mcp.json` 或全局 `mcp.json` | `{"mcpServers":{"knowmcp":{"url":"http://localhost:8001/sse"}}}` |
-| Cline / Windsurf / Continue | 各自的 `mcpServers` 配置 | 同上（`url` 填 SSE 端点） |
-| Claude Code | `claude mcp add --transport sse knowmcp http://localhost:8001/sse` | CLI 注册 |
-| opencode | 项目 `opencode.json` 或全局 `~/.config/opencode/opencode.json` | `{"mcp":{"knowmcp":{"type":"remote","url":"http://localhost:8001/mcp","enabled":true}}}`（remote 走 Streamable HTTP；**本仓库已内置**该文件） |
-| 支持 Streamable HTTP 的 | 任意 | `url` 换成 `http://localhost:8001/mcp`、传输选 “Streamable HTTP / HTTP” |
-| 仅 stdio 的（万能） | 任意 | `command: npx`，`args: ["-y","mcp-remote", "<sse/mcp url>"]` |
-| 完全不支持 MCP 的 | 任意 HTTP 工具 | 直接调 REST：`GET http://localhost:8001/api/search?collection=default&q=关键词` |
-
-> 跨机访问：设 `KNOWMCP_SERVER__HOST=0.0.0.0`、**必须设 `KNOWMCP_SERVER__TOKEN`**（否则拒绝启动），
-> 放行 8001（MCP+REST+控制台）；仅当另设 `UI__ENABLED=true` 时才再加 8002。把该局域网 IP/主机名加入
-> `KNOWMCP_SERVER__ALLOWED_HOSTS`（否则会被 Host 校验返回 403），并在客户端加 `Authorization` 头（见 §2.3）。
-> 注册后**重启客户端**；之后 agent 会把 knowmcp 的工具当原生工具用，**不会再生成临时脚本**。
+- [介绍与使用说明](../使用说明.md)：启动、上传、查询、备份与日常操作。
+- [用户交互说明](user-workflow.md)：任务与接口行为，适合维护人员参考。
+- [Agent 提示词](agent-prompt.md)：为助手配置引用与调用规则。
+- [项目 README](../readme.md)：安装、模型和服务配置。

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Callable
 from pathlib import Path
 
 from ..logging import get_logger
@@ -51,19 +52,28 @@ class DocumentParser(Parser):
     def parse(self, path: Path) -> list[TextBlock]:
         return self._parse(path, force_ocr=False)
 
-    def reparse_with_ocr(self, path: Path) -> list[TextBlock]:
+    def reparse_with_ocr(
+        self, path: Path, *, progress: Callable[[int, int], None] | None = None
+    ) -> list[TextBlock]:
         """Force full-page OCR (ignore the text layer).
 
         Used to rescue PDFs flagged low-quality — their text layer exists but is
         garbled (embedded fonts without a ToUnicode CMap), so ``get_text`` returns
-        wrong code points that cannot be retrieved.
+        wrong code points that cannot be retrieved. ``progress(page, total_pages)``
+        is called after each page so callers can surface a live progress bar.
         """
-        return self._parse(path, force_ocr=True)
+        return self._parse(path, force_ocr=True, progress=progress)
 
-    def _parse(self, path: Path, *, force_ocr: bool) -> list[TextBlock]:
+    def _parse(
+        self,
+        path: Path,
+        *,
+        force_ocr: bool,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> list[TextBlock]:
         suffix = path.suffix.lower()
         if suffix in PDF_EXTENSIONS:
-            return self._parse_pdf(path, force_ocr=force_ocr)
+            return self._parse_pdf(path, force_ocr=force_ocr, progress=progress)
         if suffix in DOCX_EXTENSIONS:
             return self._parse_docx(path)
         if suffix in PPTX_EXTENSIONS:
@@ -99,7 +109,13 @@ class DocumentParser(Parser):
 
     # ------------------------------------------------------------------ PDF
 
-    def _parse_pdf(self, path: Path, *, force_ocr: bool = False) -> list[TextBlock]:
+    def _parse_pdf(
+        self,
+        path: Path,
+        *,
+        force_ocr: bool = False,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> list[TextBlock]:
         try:
             import pymupdf
         except ImportError as exc:  # pragma: no cover
@@ -110,6 +126,8 @@ class DocumentParser(Parser):
         blocks: list[TextBlock] = []
         seen_images: set[int] = set()
         with pymupdf.open(path) as document:
+            if progress is not None:
+                progress(0, document.page_count)
             for page_index, page in enumerate(document, start=1):
                 text = page.get_text().strip()
                 raw_len = len(text)
@@ -147,6 +165,8 @@ class DocumentParser(Parser):
                     blocks.extend(
                         self._pdf_embedded_images(document, page, page_index, seen_images)
                     )
+                if progress is not None:
+                    progress(page_index, document.page_count)
         return blocks
 
     def _page_text_rich(self, chars: int) -> bool:
@@ -287,11 +307,20 @@ class DocumentParser(Parser):
             ) from exc
 
         presentation = Presentation(str(path))
+
+        def iter_shapes(shapes):
+            # Slides built with "native" templates often nest everything inside
+            # group shapes; iterating only top-level shapes would extract nothing.
+            for shape in shapes:
+                yield shape
+                if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.GROUP:
+                    yield from iter_shapes(shape.shapes)
+
         blocks: list[TextBlock] = []
         for slide_index, slide in enumerate(presentation.slides, start=1):
             parts: list[str] = []
             image_parts: list[str] = []
-            for shape in slide.shapes:
+            for shape in iter_shapes(slide.shapes):
                 if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
                     text = shape.text_frame.text.strip()
                     if text:

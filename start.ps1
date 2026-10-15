@@ -15,6 +15,10 @@ $py = Join-Path $venv 'Scripts\python.exe'
 $envFile = Join-Path $PSScriptRoot '.env'
 $wheels = Join-Path $PSScriptRoot 'wheels'
 
+# 0) 让 src\ 可导入：发行包不安装自身，直接把源码目录放进 sys.path。
+#    这样离线安装时无需构建本地包（不依赖 setuptools/联网）。
+$env:PYTHONPATH = (Join-Path $PSScriptRoot 'src')
+
 # 1) Python 虚拟环境（默认 small 使用 sentence-transformers；优先已验证的 Python 3.12）
 if (-not (Test-Path $py)) {
     $sysPython = $null; $sysArgs = @()
@@ -26,19 +30,18 @@ if (-not (Test-Path $py)) {
     Write-Host "[1/3] 创建虚拟环境 .venv（$sysPython $($sysArgs -join ' ')）..."
     & $sysPython @sysArgs -m venv $venv
     Write-Host '[2/3] 安装依赖（首次较慢，请耐心等待）...'
-    & $py -m pip install --upgrade pip
+    $req = Join-Path $PSScriptRoot 'requirements-package.txt'
     if (Test-Path $wheels) {
-        # 离线安装：使用包内预置的 wheel
+        # 离线安装：使用包内预置的 wheel（需目标机 Python 版本/平台与打包机一致）
         Write-Host '     使用内置 wheels\ 离线安装...'
-        & $py -m pip install --no-index --find-links $wheels -e '.[docs,ocr,code,watch]'
-        & $py -m pip install --no-index --find-links $wheels sentence-transformers
+        & $py -m pip install --no-index --find-links $wheels -r $req
     } else {
-        & $py -m pip install -e '.[docs,ocr,code,watch]'
-        Write-Host '     安装 sentence-transformers（默认 embedding：bge-small-zh-v1.5）...'
-        & $py -m pip install sentence-transformers
+        Write-Host '     联网安装依赖...'
+        & $py -m pip install --upgrade pip
+        & $py -m pip install -r $req
     }
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning 'sentence-transformers 安装失败：请手动 pip install sentence-transformers 后重试。'
+        Write-Warning '依赖安装失败：请确认已安装 Python 3.12（与 wheels 匹配），或联网后重试。'
     }
 } else {
     Write-Host '[1/3] 复用已有虚拟环境 .venv'

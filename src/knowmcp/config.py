@@ -272,10 +272,34 @@ class IndexingSettings(BaseModel):
     chunk_overlap: int = 166
     batch_size: int = 32
     max_workers: int = 4
-    max_file_bytes: int = 2_000_000
+    # Skip files larger than this. 100 MB default matches the shipped .env: real
+    # PDFs/PPT decks are routinely 3-35 MB, and uploads stream to disk, so a
+    # small default would reject normal material on a fresh install.
+    max_file_bytes: int = 104_857_600
+    # ---- Folder-size guards (0 = unlimited). A scan that exceeds any of them is
+    # refused up front with an actionable error instead of grinding the machine.
+    # Max files that would be indexed from one folder scan.
+    max_scan_files: int = 10_000
+    # Max total bytes of those files.
+    max_scan_bytes: int = 2_000_000_000
+    # Max filesystem entries (files + dirs) visited while walking; bounds the walk
+    # itself when include/exclude rules match little (e.g. a whole drive).
+    max_scan_entries: int = 200_000
+    # Max bytes a single collection's upload folder may hold (Web console).
+    max_upload_collection_bytes: int = 2_000_000_000
+    # Refuse uploads that would leave less than this much free disk space.
+    min_free_disk_bytes: int = 500_000_000
     # Safety cap on chunks produced by a single file (0 = unlimited). Bounds the
     # CPU/time cost of very large documents; extra chunks are dropped with a warning.
     max_chunks_per_file: int = 20_000
+    # ---- Bounded-memory indexing (0 = unlimited). Candidates are parsed and
+    # embedded in windows so peak RAM scales with the window, not the whole
+    # folder — a 10k-file scan must not hold every chunk in memory before the
+    # first embed. A window ends at whichever limit (files or bytes) is hit first.
+    # Max files parsed+embedded per window.
+    index_batch_files: int = 64
+    # Max source bytes per window (roughly bounds the text held in RAM).
+    index_batch_bytes: int = 64_000_000
     # Skip files whose content (sha256) already exists in the same collection
     # under a different path (dedupe copies/renames). Ignored when force=True.
     dedup_by_content: bool = True
