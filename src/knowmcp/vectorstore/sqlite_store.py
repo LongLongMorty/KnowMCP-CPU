@@ -27,40 +27,13 @@ from pathlib import Path
 
 import numpy as np
 
+from ..db_schema import VECTOR_MIGRATIONS, migrate
 from ..embeddings.base import SparseVector
 from ..logging import get_logger
 from ..models import Chunk, ContentType, SearchFilter, SearchResult, iso_time
 from .base import SearchMode, VectorStore
 
 logger = get_logger(__name__)
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS collections (
-    name       TEXT PRIMARY KEY,
-    dim        INTEGER NOT NULL,
-    sparse     INTEGER NOT NULL DEFAULT 0,
-    created_at REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS chunks (
-    rowid         INTEGER PRIMARY KEY,
-    id            TEXT NOT NULL,
-    collection    TEXT NOT NULL,
-    source_path   TEXT NOT NULL,
-    relative_path TEXT NOT NULL,
-    content_type  TEXT NOT NULL,
-    chunk_index   INTEGER NOT NULL,
-    file_hash     TEXT NOT NULL,
-    text          TEXT NOT NULL,
-    metadata      TEXT NOT NULL,
-    dense         BLOB NOT NULL,
-    sparse        TEXT,
-    modified_at   REAL,
-    indexed_at    REAL,
-    UNIQUE (collection, id)
-);
-CREATE INDEX IF NOT EXISTS ix_chunks_source ON chunks (collection, source_path);
-CREATE INDEX IF NOT EXISTS ix_chunks_type ON chunks (collection, content_type);
-"""
 
 # Created separately so a platform whose SQLite lacks FTS5 still works (keyword
 # search is optional and off by default).
@@ -285,12 +258,11 @@ class SqliteVectorStore(VectorStore):
         if self._path != ":memory:":
             self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=5000")
-        self._conn.executescript(_SCHEMA)
-        # Databases created before timestamps were stored lack these columns.
-        existing = {row[1] for row in self._conn.execute("PRAGMA table_info(chunks)")}
-        for column in ("modified_at", "indexed_at"):
-            if column not in existing:
-                self._conn.execute(f"ALTER TABLE chunks ADD COLUMN {column} REAL")
+        try:
+            migrate(self._conn, "vectors", VECTOR_MIGRATIONS)
+        except BaseException:
+            self._conn.close()
+            raise
         self._fts = self._create_fts()
         self._conn.commit()
         self._lock = threading.RLock()

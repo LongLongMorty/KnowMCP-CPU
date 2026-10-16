@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from ..db_schema import INDEX_MIGRATIONS, migrate
 from ..models import ContentType
 
 
@@ -37,49 +38,14 @@ class IndexState:
 
     def _initialize(self) -> None:
         with self._lock:
-            self._connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS manifest (
-                    collection   TEXT NOT NULL,
-                    source_path  TEXT NOT NULL,
-                    file_hash    TEXT NOT NULL,
-                    chunk_count  INTEGER NOT NULL DEFAULT 0,
-                    content_type TEXT NOT NULL,
-                    mtime        REAL NOT NULL DEFAULT 0,
-                    size         INTEGER NOT NULL DEFAULT 0,
-                    indexed_at   REAL NOT NULL,
-                    PRIMARY KEY (collection, source_path)
-                )
-                """
-            )
-            # Folders kept in sync with disk (periodic reconcile + watcher).
-            self._connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS sync_sources (
-                    collection     TEXT NOT NULL,
-                    path           TEXT NOT NULL,
-                    include        TEXT,
-                    exclude        TEXT,
-                    content_types  TEXT,
-                    created_at     REAL NOT NULL,
-                    last_sync_at   REAL,
-                    last_status    TEXT,
-                    last_error     TEXT,
-                    last_indexed   INTEGER,
-                    last_removed   INTEGER,
-                    last_errors    INTEGER,
-                    last_elapsed   REAL,
-                    PRIMARY KEY (collection, path)
-                )
-                """
-            )
-            self._connection.commit()
+            try:
+                migrate(self._connection, "index state", INDEX_MIGRATIONS)
+            except BaseException:
+                self._connection.close()
+                raise
 
     def collection_info(self, collection: str) -> dict:
         with self._lock:
-            self._connection.execute(
-                "CREATE TABLE IF NOT EXISTS collection_info (name TEXT PRIMARY KEY, description TEXT NOT NULL)"
-            )
             row = self._connection.execute(
                 "SELECT description FROM collection_info WHERE name = ?", (collection,)
             ).fetchone()
