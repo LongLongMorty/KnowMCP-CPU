@@ -300,6 +300,10 @@ class IndexingSettings(BaseModel):
     index_batch_files: int = 64
     # Max source bytes per window (roughly bounds the text held in RAM).
     index_batch_bytes: int = 64_000_000
+    # Reject indexing batches when system memory usage > this % (0 = no check).
+    # Bounds peak RAM on i5+16GB machines; requires psutil. For machines with
+    # large swap or testing, set KNOWMCP_INDEXING__MEMORY_THRESHOLD_PERCENT=0.
+    memory_threshold_percent: float = 85.0
     # Skip files whose content (sha256) already exists in the same collection
     # under a different path (dedupe copies/renames). Ignored when force=True.
     dedup_by_content: bool = True

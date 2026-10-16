@@ -24,6 +24,7 @@ from ..quality import assess_text
 from ..services.web import WebFetcher
 from ..vectorstore.base import VectorStore
 from .cpu_priority import indexing_priority
+from .memory_guard import check_memory
 from .state import IndexState
 
 logger = get_logger(__name__)
@@ -364,6 +365,10 @@ class IndexPipeline:
                 progress(parsed_before + done, total_files, "parse")
 
         for window in self._candidate_windows(candidates):
+            check_memory(
+                self._settings.indexing.memory_threshold_percent,
+                context=f"Before parsing window of {len(window)} file(s)",
+            )
             window_started = time.perf_counter()
             works, errors = self._build_works(
                 collection, base_root, window, on_parse if progress is not None else None

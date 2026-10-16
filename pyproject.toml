@@ -50,6 +50,9 @@ llama = [
 watch = [
     "watchdog>=4.0.0",
 ]
+monitor = [
+    "psutil>=5.9.0",
+]
 all = [
     "sentence-transformers>=2.7.0",
     "FlagEmbedding>=1.2.10",
@@ -67,6 +70,7 @@ all = [
     "rapidocr-onnxruntime>=1.3.0",
     "pillow>=10.0",
     "watchdog>=4.0.0",
+    "psutil>=5.9.0",
 ]
 dev = [
     "pytest>=8.0",
