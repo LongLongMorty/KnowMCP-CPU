@@ -288,6 +288,67 @@ class BgeM3EmbeddingProvider(EmbeddingProvider):
 
     # ------------------------------------------------------------------ embedding
 
+    def split_documents(self, texts: Sequence[str], *, overlap: int = 0) -> list[list[str]]:
+        """Check final ST inputs without truncation; split only oversized texts.
+
+        Slice original strings rather than decoding tokens, preserving citations
+        and formatting even when embedding normalization changes the input.
+        """
+        if not texts:
+            return []
+        # Do not load a second model for the optional FlagEmbedding backend.
+        if self._want_sparse and not self._sparse_failed:
+            return super().split_documents(texts, overlap=overlap)
+        model = self._load_st()
+        tokenizer = model.tokenizer
+        limit = model.max_seq_length
+        prompt_name = getattr(model, "default_prompt_name", None)
+        prefix = (getattr(model, "prompts", None) or {}).get(prompt_name, "")
+
+        def lengths(parts):
+            prepared = [prefix + text for text in self._prep(parts)]
+            encoded = tokenizer(prepared, add_special_tokens=True, truncation=False,
+                                padding=False)
+            return [len(ids) for ids in encoded["input_ids"]]
+
+        counts = lengths(texts)
+        result = []
+        for text, count in zip(texts, counts, strict=True):
+            if count <= limit:
+                result.append([text])
+                continue
+            pieces = []
+            start = 0
+            while start < len(text):
+                # Every accepted boundary is measured, including normalization,
+                # the default document prompt and special tokens.
+                low, high = start + 1, len(text)
+                end = start
+                while low <= high:
+                    middle = (low + high) // 2
+                    if lengths([text[start:middle]])[0] <= limit:
+                        end = middle
+                        low = middle + 1
+                    else:
+                        high = middle - 1
+                if end == start:
+                    raise ValueError("Document token budget cannot fit one character; check prompt/limit")
+                if end < len(text):
+                    lower = start + max(1, (end - start) * 4 // 5)
+                    boundary = max(text.rfind("\n", lower, end),
+                                   text.rfind("。", lower, end),
+                                   text.rfind(". ", lower, end))
+                    if boundary >= lower:
+                        candidate = boundary + 1
+                        if lengths([text[start:candidate]])[0] <= limit:
+                            end = candidate
+                pieces.append(text[start:end])
+                if end == len(text):
+                    break
+                start = max(start + 1, end - max(0, min(overlap, (end - start) // 2)))
+            result.append(pieces)
+        return result
+
     def _dense_via_flag(self, texts: Sequence[str], *, with_sparse: bool):
         model = self._load_flag()
         if model is None:

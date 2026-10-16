@@ -127,7 +127,6 @@ class IndexPipeline:
         )
         self._fetcher = fetcher
         self._html_parser = HtmlParser()
-        self._warned_chunk_truncation = False
         # Optional subprocess parse isolation (timeout + crash containment). Only
         # when using the default registry (an injected registry isn't picklable).
         self._parser_pool = None
@@ -193,29 +192,6 @@ class IndexPipeline:
                 self._locks[collection] = lock
             return lock
 
-    def _warn_chunk_truncation(self) -> None:
-        """Warn once if chunks can exceed the embedding model's token budget.
-
-        Chunks are split by characters; if a chunk is longer than the model's
-        token limit, sentence-transformers silently truncates it at encode time,
-        so the tail is stored but never embedded (and cannot be retrieved).
-        """
-        if self._warned_chunk_truncation:
-            return
-        self._warned_chunk_truncation = True
-        try:
-            limit = self._embedding.health().get("max_seq_length")
-        except Exception:  # noqa: BLE001
-            return
-        size = self._settings.indexing.chunk_size
-        if limit and size > int(limit):
-            logger.warning(
-                "KNOWMCP_INDEXING__CHUNK_SIZE=%d 字符 超过嵌入模型的 token 上限 %d："
-                "每块超出部分不会被嵌入、无法检索。建议把 CHUNK_SIZE 降到 ≤ %d"
-                "（或换成长上下文模型）。",
-                size, int(limit), int(limit),
-            )
-
     def _check_allowed(self, path: Path) -> None:
         roots = [
             Path(root).expanduser().resolve()
@@ -278,7 +254,6 @@ class IndexPipeline:
         started = time.perf_counter()
         scan_root = Path(path).expanduser().resolve()
         self._check_allowed(scan_root)
-        self._warn_chunk_truncation()
         if base is not None:
             base_root = Path(base).expanduser().resolve()
         elif scan_root.is_dir():
@@ -1039,13 +1014,24 @@ class IndexPipeline:
         file_hash: str,
     ) -> list[Chunk]:
         chunks: list[Chunk] = []
-        for index, piece in enumerate(self._splitter.split(blocks)):
-            metadata = dict(piece.metadata)
+        pieces = self._splitter.split(blocks)
+        safe_texts = self._embedding.split_documents(
+            [piece.text for piece in pieces], overlap=self._splitter.chunk_overlap
+        )
+        safe_pieces = []
+        for piece, parts in zip(pieces, safe_texts, strict=True):
+            for part_index, text in enumerate(parts):
+                metadata = dict(piece.metadata)
+                if len(parts) > 1:
+                    metadata.update(token_part=part_index, token_parts=len(parts))
+                safe_pieces.append((text, metadata))
+        for index, (text, piece_metadata) in enumerate(safe_pieces):
+            metadata = piece_metadata
             metadata["relative_path"] = relative_path
             chunks.append(
                 Chunk(
                     id=Chunk.make_id(collection, source_path, file_hash, index),
-                    text=piece.text,
+                    text=text,
                     collection=collection,
                     source_path=source_path,
                     relative_path=relative_path,

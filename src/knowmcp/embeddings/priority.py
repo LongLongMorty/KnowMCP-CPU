@@ -71,6 +71,9 @@ class PriorityEmbeddingProvider(EmbeddingProvider):
     def max_length(self) -> int:
         return self._inner.max_length
 
+    def split_documents(self, texts: Sequence[str], *, overlap: int = 0) -> list[list[str]]:
+        return self._inner.split_documents(texts, overlap=overlap)
+
     def _run(self, high: bool, fn, *args):
         self._gate.acquire(high)
         try:

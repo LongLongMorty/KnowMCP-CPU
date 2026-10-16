@@ -102,6 +102,79 @@ class _FakeSTModel:
         return np.ones((len(texts), 4), dtype="float32")
 
 
+def _length_checked_provider(limit=12, normalize_text=False, prefix=""):
+    provider, model = _st_provider({"document": prefix}, normalize_text=normalize_text)
+    model.max_seq_length = limit
+    model.default_prompt_name = "document"
+
+    def tokenizer(texts, **kwargs):
+        assert kwargs == {"add_special_tokens": True, "truncation": False, "padding": False}
+        # Two tokens per character plus two special tokens: even a short
+        # character chunk can exceed the model's input limit.
+        return {"input_ids": [[0] * (2 * len(text) + 2) for text in texts]}
+
+    model.tokenizer = tokenizer
+    return provider, model
+
+
+def test_token_guard_preserves_original_text_and_counts_document_prompt():
+    provider, model = _length_checked_provider(prefix="D:")
+    text = "abcdefghij尾部"
+    parts = provider.split_documents([text], overlap=0)[0]
+    assert "".join(parts) == text
+    assert len(parts) > 1
+    assert all(len(ids) <= model.max_seq_length for ids in
+               model.tokenizer(["D:" + part for part in parts], add_special_tokens=True,
+                               truncation=False, padding=False)["input_ids"])
+
+
+def test_token_guard_leaves_normalized_safe_text_unchanged():
+    provider, _ = _length_checked_provider(normalize_text=True)
+    original = "a    \n😀 b"
+    assert provider.split_documents([original]) == [[original]]
+    assert provider.split_documents([]) == []
+
+
+def test_token_guard_overlap_covers_tail_and_always_advances():
+    provider, _ = _length_checked_provider()
+    text = "abcdefghijklmnopqrst"
+    parts = provider.split_documents([text], overlap=100)[0]
+    assert parts[0] == "abcde"
+    assert parts[-1].endswith("t")
+    assert all(len(part) <= 5 for part in parts)
+    assert all(part in text for part in parts)
+    with pytest.raises(ValueError, match="token budget"):
+        _length_checked_provider(limit=3)[0].split_documents(["x"])
+
+
+def test_token_guard_through_all_wrappers_and_pipeline(app, tmp_path):
+    from knowmcp.embeddings.disk_cache import DiskCachedEmbeddingProvider, EmbeddingDiskCache
+    from knowmcp.embeddings.priority import PriorityEmbeddingProvider
+    from knowmcp.models import ContentType
+    from knowmcp.parsers.base import TextBlock
+
+    provider, _ = _length_checked_provider()
+    disk = DiskCachedEmbeddingProvider(
+        PriorityEmbeddingProvider(provider),
+        cache=EmbeddingDiskCache(tmp_path / "guard.db", fingerprint="guard"),
+    )
+    app.pipeline._embedding = CachedEmbeddingProvider(disk)
+    try:
+        text = "abcdefghij尾部"
+        chunks = app.pipeline._build_chunks(
+            "test", "source", "relative", ContentType.TEXT,
+            [TextBlock(text=text, metadata={"page": 3})], "hash",
+        )
+        assert len(chunks) > 1
+        assert len({chunk.id for chunk in chunks}) == len(chunks)
+        assert [chunk.chunk_index for chunk in chunks] == list(range(len(chunks)))
+        assert all(chunk.metadata["page"] == 3 for chunk in chunks)
+        assert all(len(chunk.text) <= 5 for chunk in chunks)
+        assert chunks[-1].text.endswith("尾部")
+    finally:
+        disk.close()
+
+
 _HARRIER_PROMPTS = {
     "web_search_query": "Instruct: web search\nQuery: ",
     "sts_query": "Instruct: sts\nQuery: ",

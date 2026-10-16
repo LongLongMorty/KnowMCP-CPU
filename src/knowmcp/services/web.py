@@ -21,14 +21,27 @@ class WebFetcher:
         if not url.startswith(("http://", "https://")):
             url = f"https://{url}"
         headers = {"User-Agent": self._settings.user_agent}
+        limit = max(0, self._settings.max_bytes)
         with httpx.Client(
             timeout=self._settings.timeout,
             follow_redirects=True,
             headers=headers,
         ) as client:
-            response = client.get(url)
-            response.raise_for_status()
-            content = response.text
-        if len(content) > self._settings.max_bytes:
-            content = content[: self._settings.max_bytes]
-        return FetchedPage(url=str(response.url), html=content)
+            with client.stream("GET", url) as response:
+                response.raise_for_status()
+                # Stream and stop at `max_bytes` **bytes**: a huge (or hostile)
+                # response never has to be fully buffered or decoded first.
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    if not chunk:
+                        continue
+                    remaining = limit - len(body)
+                    if remaining <= 0:
+                        break
+                    body += chunk[:remaining]
+                    if len(body) >= limit:
+                        break
+                final_url = str(response.url)
+                encoding = response.encoding or "utf-8"
+        content = bytes(body).decode(encoding, errors="replace")
+        return FetchedPage(url=final_url, html=content)

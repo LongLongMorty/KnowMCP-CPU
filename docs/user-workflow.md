@@ -16,6 +16,14 @@ task_status 的 user_summary 汇总 indexed/skipped/deduped/failed、error_count
 
 未捕获的任务异常通过 recovery.code/hint 提供恢复建议；它不保证已获取所有失败文件，也不会自动改变 OCR、模型或文件大小配置。旧历史任务可能没有新字段。
 
+## 分块升级与重建
+
+当前默认按 480 字符、重叠 166 字符进行结构分块；dense sentence-transformers 在生成片段 ID 前复用模型 tokenizer 检查最终输入，只拆实际超限块。它与响应字符预算、`truncated` 字段属于不同环节。
+
+从旧配置升级时，维护人员需修改现有 `.env` 的 CHUNK_SIZE/CHUNK_OVERLAP、重启服务，再由 MCP 对原目录调用 `index_path(collection, path, force=True)`。默认异步时取得 task_id，等待 task_status 结束并检查 outcome 和 summary.errors。普通增量同步会跳过内容未变化的文件；失败文件重试不能替代整个旧库的分块升级。
+
+重建后重新搜索获取引用，避免复用旧 chunk ID。本轮更新覆盖 408 独立评测库，不代表 Web 业务库已经重建。评测条件与结果见 [完整报告](token-guard-benchmark-2026-10-16.md)。
+
 ## 重试失败文件
 
 MCP `retry_failed(task_id)`、REST `POST /api/tasks/{task_id}/retry` 从已结束任务的结构化结果读取失败路径，提交新任务。只重试记录为 retryable 的失败文件，强制重新处理这些文件但保留嵌入缓存、原索引根路径及同集合其他文件，不重传整批。

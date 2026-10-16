@@ -52,6 +52,27 @@ def test_roundtrip_and_ordering(store):
     assert [r.score for r in top] == sorted((r.score for r in top), reverse=True)
 
 
+def test_ties_are_broken_by_content_not_insertion_order(tmp_path):
+    from knowmcp.vectorstore.sqlite_store import _stable_key
+
+    def build(order):
+        store = SqliteVectorStore(tmp_path / f"v{order[0]}.db")
+        store.ensure_collection("c", dense_dim=DIM)
+        chunks = [_chunk(i) for i in order]
+        store.upsert(chunks, [_vec(0)] * len(order))  # identical vectors -> exact score ties
+        ids = [r.id for r in store.search(
+            "c", query_dense=_vec(0), query_sparse=None, limit=5, mode=SearchMode.DENSE
+        )]
+        store.close()
+        return ids
+
+    forward = build(list(range(10)))
+    reverse = build(list(reversed(range(10))))
+    assert forward == reverse  # rebuild in a different order -> identical top-k
+    expected = sorted((c.id for c in (_chunk(i) for i in range(10))), key=_stable_key)[:5]
+    assert forward == expected
+
+
 def test_upsert_same_id_updates_in_place(store):
     store.upsert([_chunk(0, text="old")], [_vec(0)])
     store.upsert([_chunk(0, text="new")], [_vec(1)])

@@ -42,6 +42,9 @@ class CachedEmbeddingProvider(EmbeddingProvider):
     def max_length(self) -> int:
         return self._inner.max_length
 
+    def split_documents(self, texts: Sequence[str], *, overlap: int = 0) -> list[list[str]]:
+        return self._inner.split_documents(texts, overlap=overlap)
+
     def _get_dense(self, text: str) -> list[float] | None:
         with self._lock:
             if text in self._dense:

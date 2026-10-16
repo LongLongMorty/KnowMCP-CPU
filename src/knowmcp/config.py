@@ -262,13 +262,10 @@ class OcrSettings(BaseModel):
 
 
 class IndexingSettings(BaseModel):
-    # Chunk length (chars). Ideally <= the embedding model's token budget, else
-    # the tail of each chunk is truncated (not embedded, not retrievable) — the
-    # pipeline warns when chunk_size exceeds it. Measured on 408-main with
-    # bge-small (512 tokens): larger chunks (800/1000) actually ranked slightly
-    # better than size-fitting (400/480), so the loss is tail-only; for full
-    # coverage use a long-context model (Qwen3-Embedding, 8192 tokens).
-    chunk_size: int = 1000
+    # Structure-aware character chunks; ST providers split oversized final
+    # inputs again using the actual model tokenizer before assigning chunk IDs.
+    chunk_size: int = 480
+    # Preserve the overlap used by the validated 132-query 480-char baseline.
     chunk_overlap: int = 166
     batch_size: int = 32
     max_workers: int = 4

@@ -220,6 +220,9 @@ class DiskCachedEmbeddingProvider(EmbeddingProvider):
     def max_length(self) -> int:
         return self._inner.max_length
 
+    def split_documents(self, texts: Sequence[str], *, overlap: int = 0) -> list[list[str]]:
+        return self._inner.split_documents(texts, overlap=overlap)
+
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         dense, _ = self.embed_documents_full(texts)
         return dense

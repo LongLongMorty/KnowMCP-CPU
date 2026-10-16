@@ -69,6 +69,10 @@ class EmbeddingProvider(ABC):
     def max_length(self) -> int:
         return 8192
 
+    def split_documents(self, texts: Sequence[str], *, overlap: int = 0) -> list[list[str]]:
+        """Return length-safe original-text pieces (unsupported backends pass through)."""
+        return [[text] for text in texts]
+
     def health(self) -> dict:
         return {
             "provider": type(self).__name__,

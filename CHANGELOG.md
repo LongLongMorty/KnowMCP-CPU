@@ -5,6 +5,8 @@
 ## [Unreleased]
 
 ### Added
+- dense sentence-transformers 的 tokenizer 长度检查：复用模型实例，计入归一化、默认文档 prompt 和特殊 token，仅对超限块二次切分，保留原文和元数据。
+- `scripts/bench_token_guard.py`：独立评测库全量重建、132 问三轮查询、固定块尾配对及资源测量。2026-10-16 实测与原评测库复核见 [报告](docs/token-guard-benchmark-2026-10-16.md)。
 - 知识库持久描述、资料类型及同步记录，MCP describe_collection 与 REST PATCH 编辑。
 - 结构化 failed_files/skipped_files、任务 user_summary 与恢复建议；MCP / REST 支持仅重试已记录失败文件。
 - 控制台区分上传完成和索引处理中，展示处理摘要、来源位置、全文、引用复制及相邻上下文；REST GET /api/context 共用读取服务。
@@ -21,12 +23,13 @@
 - 模型选型实测（168 条标注）：`bge-base-zh` / `bge-small-zh` / `bge-m3` / `harrier` / `Qwen3-Embedding`（torch 与 GGUF）。
 - 真实业务集测试：`scripts/eval_queries_408.json`（`408-main`，132 条标注）+ `scripts/bench_index_folder.py`（内存/CPU 监控）。
   结果：`408-main` 182 文件 / 312MB，Qwen3 建库 23 分钟；**Qwen3 top-1 领先 bge-small 约 10.6 分**（0.917 vs 0.811），但建库慢 30×。
-  详见 [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
-- 被判定乱码的 PDF **自动整页 OCR 重抽**（`KNOWMCP_OCR__REOCR_LOW_QUALITY`，默认开）；`HealthStatus.retrieval_ready`；
-  分块超过嵌入模型 token 上限时**告警**（`indexing/pipeline.py`）。
+  详见 [`真实业务测试集测试结果.md`](docs/真实业务测试集测试结果.md)。
+- 被判定乱码的 PDF **自动整页 OCR 重抽**（`KNOWMCP_OCR__REOCR_LOW_QUALITY`，默认开）；`HealthStatus.retrieval_ready`。早期按字符数与 token 上限比较的分块告警，已由 dense sentence-transformers 的实际 tokenizer 检查替代。
 
 ### Changed
-- **项目默认 embedding = `bge-small-zh-v1.5`（sentence-transformers，512 维）**：408 OCR 关闭实测，2301 块建库约 45 秒、平均查询 7.7ms。
+- 默认分块从 1000/166 改为 **480/166 字符**。408-main 的 3499 块全部未超限，132 问 Hit@1 0.826、R@5/R@10 0.992、MRR 0.897（确定性并列排序下的规范值；旧行序记录为 0.833/0.901）；检查额外累计 0.95 秒。曾试用的 480/80 因 R@5 降至 0.962 未采用。升级现有 `.env` 后需重启并强制重建旧索引；普通增量不会重新处理内容未变的文件。
+- **SQLite 检索改为确定性并列排序**：`vectorstore/sqlite_store.py` 按内容键（chunk id 哈希）并列、对排名分数量化（6 位小数）以消除矩阵乘法 ~1 ULP 的行序噪声，使 top-k 与插入/行序无关、可复现。
+- **项目默认 embedding = `bge-small-zh-v1.5`（sentence-transformers，512 维）**：历史 1000 字符 / OCR 关闭实测，2301 块建库约 45 秒、平均查询 7.7ms；不代表新默认 480/166 的耗时。
   **质量档可选 `Qwen3-Embedding-0.6B` GGUF（llama.cpp）**：真实集 top-1 更高（408 集 0.917 vs 0.811），但建库慢 ~30×。
   （注：早先“GGUF 建库编码快 2.4–3.8×”系重复短文本测值、不可信。）
 - 代码默认配置对齐发运默认（`config.EmbeddingSettings` = bge-small），裸跑不再默认尝试 BGE-M3/FlagEmbedding。

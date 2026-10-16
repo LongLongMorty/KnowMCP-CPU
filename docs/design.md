@@ -275,9 +275,15 @@ class TextBlock:
 
 ### 4.4 ChunkSplitter（`chunking/splitter.py`）
 
-在 `TextBlock` 内部按字符长度切分，带重叠（默认 `chunk_size=1000`、`overlap=166`；若超过嵌入模型 token 上限，块尾会被截断、不参与检索，长上下文模型可避免），
+在 `TextBlock` 内部按字符长度切分，带重叠（管线默认 `chunk_size=480`、`overlap=166`），
 优先在段落/空行边界断开，避免破坏语义。`kind=function` 的代码块配额翻倍（2×chunk_size），
 超过才继续切分。
+
+`IndexPipeline._build_chunks` 在生成 chunk ID 前调用 `EmbeddingProvider.split_documents`，检查完整结构分块。dense sentence-transformers 复用已加载模型的 tokenizer，按归一化后的文本、默认文档 prompt 及特殊 token 计算实际长度，关闭计数截断；仅对超过模型有效 `max_seq_length` 的块继续切分，优先换行或句末边界，切片始终来自原文，不经过 token decode。二次切分的字符重叠最多为当前片段的一半，保证前进；元数据保留，并增加 `token_part/token_parts`，最后统一分配连续 chunk_index 和 ID。
+
+查询缓存、文档磁盘缓存及优先级包装器均透传该接口。解析子进程不加载 tokenizer；检查在主服务进程内完成（可能位于其解析线程）。不支持该检查的后端默认原样透传，目前不覆盖 FlagEmbedding sparse 和 llama.cpp。结构分块与 token 限长是两步，480 字符不等于 480 tokens。
+
+更新分块设置后需对旧索引执行 `force=True`；内容哈希不变的文件不会因修改分块配置自动重建。2026-10-16 全量评测结果及边界见 [tokenizer 检查报告](token-guard-benchmark-2026-10-16.md)。
 
 ### 4.5 OCR（`ocr/`）
 
@@ -544,7 +550,7 @@ KNOWMCP_EMBEDDING__LOCAL_FILES_ONLY=true    # 仅对 ST 系生效；llama-cpp �
 KNOWMCP_EMBEDDING__PRELOAD=true             # 启动后台线程预热模型（不阻塞启动）
 KNOWMCP_EMBEDDING__NORMALIZE_TEXT=true      # 去 Emoji/折叠空白后再 embedding
 KNOWMCP_EMBEDDING__SPARSE=false             # 仅 provider=bge-m3 时开启（dense+sparse）
-KNOWMCP_INDEXING__CHUNK_SIZE=1000
+KNOWMCP_INDEXING__CHUNK_SIZE=480
 KNOWMCP_INDEXING__CHUNK_OVERLAP=166
 KNOWMCP_INDEXING__BATCH_SIZE=32
 KNOWMCP_INDEXING__MAX_WORKERS=4

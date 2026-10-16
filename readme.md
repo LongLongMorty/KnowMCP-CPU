@@ -1,6 +1,6 @@
 # KnowMCP（CPU 本地版）
 
-**普通用户请先阅读：[介绍与使用说明](使用说明.md)**。包含启动、上传、查询、AI 助手连接、资料更新与常见问题，无需编程知识。
+**普通用户请先阅读：[介绍与使用说明](docs/使用说明.md)**。包含启动、上传、查询、AI 助手连接、资料更新与常见问题，无需编程知识。
 
 本地优先（local-first）的**多源知识库检索服务**，通过 **MCP（SSE / Streamable HTTP）** 对外，
 供多个 agent（Claude Desktop / Cursor / opencode / 自研 agent 等）接入复用。
@@ -13,7 +13,7 @@
 
 ## 特性
 
-- **纯 CPU 运行**：默认 `BAAI/bge-small-zh-v1.5`（512 维，sentence-transformers / torch）。408 实测中关闭 OCR、2301 块建库约 45 秒，平均查询 7.7ms；这些数值不包含首次安装和模型下载，不代表扫描件性能。质量档可切 `Qwen3-Embedding-0.6B`（GGUF/llama.cpp，当前实测 top-1 更高但建库慢约 30 倍）；也支持 bge-base、bge-m3、harrier。`hashing` 是需显式选择的无模型调试方案，不是模型缺失时的自动语义检索回退。选型见「[检索质量实测](#检索质量实测cpu-模型选型)」。
+- **纯 CPU 运行**：默认 `BAAI/bge-small-zh-v1.5`（512 维，sentence-transformers / torch），分块 480 字符、重叠 166 字符，并复用模型 tokenizer 检查最终输入，仅对超限块二次切分。408-main 最新全量评测为 3499 块、Hit@1 0.826、R@5/R@10 0.992；建库 126.6 秒、查询平均 16.6ms（8 推理线程、OCR 缓存预置、嵌入冷缓存，不含模型加载）。完整条件见[重建评测报告](docs/token-guard-benchmark-2026-10-16.md)。质量档可切 `Qwen3-Embedding-0.6B`（GGUF/llama.cpp）；也支持 bge-base、bge-m3、harrier。`hashing` 是需显式选择的无模型调试方案，不是模型缺失时的自动语义检索回退。历史模型对照见「[检索质量实测](#检索质量实测cpu-模型选型)」。
 - **内嵌向量库**：默认 SQLite + 内存 numpy 矩阵，单文件、零依赖，10 万块检索约 9ms；需要共享或超大规模时可一行切到远程 Qdrant。
 - **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel(`.xlsx/.xls`，表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
 - **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
@@ -96,7 +96,7 @@ cp .env.example .env
 CPU 版本的关键配置（完整项见 [`.env.example`](.env.example)）：
 
 ```env
-# 本地 CPU 模型（默认：bge-small-zh-v1.5，512 维；408 OCR 关闭实测建库约 45 秒）
+# 本地 CPU 模型（默认：bge-small-zh-v1.5，512 维；实测条件见性能章节）
 # 需 Python 3.11/3.12 且已装 sentence-transformers；查询指令只作用于 query。
 KNOWMCP_EMBEDDING__PROVIDER=sentence-transformers
 KNOWMCP_EMBEDDING__MODEL_NAME=BAAI/bge-small-zh-v1.5
@@ -116,6 +116,8 @@ KNOWMCP_STORE__BACKEND=sqlite
 > 但 CPU 建库慢约 30×。设 `PROVIDER=llama-cpp`、`MODEL_PATH=models/gguf/Qwen3-Embedding-0.6B.Q4_K_M.gguf`、
 > `MODEL_NAME=Qwen3-Embedding-0.6B.Q4_K_M.gguf`、`DIMENSION=1024`、`N_THREADS=8`，清空 `QUERY_PROMPT`、`QUERY_PROMPT_NAME=auto`。
 > 切换任意模型后都要**重建集合重新索引**（维度不同会报 `Recreate the collection and re-index after switching models`）。
+
+> 从旧分块配置升级：在现有 `.env` 中设置 `KNOWMCP_INDEXING__CHUNK_SIZE=480`、`KNOWMCP_INDEXING__CHUNK_OVERLAP=166`，重启服务，然后对原索引目录调用 `index_path(collection, path, force=True)` 并等待任务成功。仅重启或普通增量同步会跳过未变化文件。重建后重新搜索获取片段 ID。tokenizer 保护目前覆盖 dense sentence-transformers；FlagEmbedding sparse、llama.cpp 不在此保护范围。本轮重建的是 408 评测库，已有 Web 业务库仍需各自重建。
 
 存储的三种选择见下文「[存储](#存储)」。
 
@@ -305,10 +307,10 @@ read_context(collection="myproject", chunk_id="<search 结果的 id>", before=1,
 | `KNOWMCP_INDEXING__ALLOWED_ROOTS` | `[]` | 限制 `index_path` 可索引的根目录（空=不限制；REST `/api/index` 默认仅允许 data 目录） |
 | `KNOWMCP_INDEXING__SPREADSHEET_ROWS_PER_BLOCK` | `40` |  Excel 每块行数（表头在每块重复，保留列上下文） |
 | `KNOWMCP_OFFICE__ENABLED` / `__SOFFICE_PATH` / `__TIMEOUT` | `true` / 空(自动探测) / `120` | 旧版 `.doc/.ppt` 经 LibreOffice 转换（需本机装 LibreOffice） |
-| `KNOWMCP_INDEXING__CHUNK_SIZE` | `1000` | 分块长度（字符）；若 > 模型 token 上限，块尾会被截断、不参与检索（bge-small 512 token 下尾部有损；要全覆盖用长上下文模型） |
-| `KNOWMCP_INDEXING__CHUNK_OVERLAP` | `166` | 分块重叠（字符） |
+| `KNOWMCP_INDEXING__CHUNK_SIZE` | `480` | 结构分块长度（字符）；dense sentence-transformers 在嵌入前使用模型 tokenizer 检查并二次切分超限块 |
+| `KNOWMCP_INDEXING__CHUNK_OVERLAP` | `166` | 分块重叠（字符，132 问验证配置）；二次切分时限制为当前片段长度的一半，确保前进 |
 | `KNOWMCP_INDEXING__MAX_WORKERS` | `4` | 并行解析线程数（CPU 内存紧张时调小） |
-| `KNOWMCP_INDEXING__MAX_FILE_BYTES` | `104857600`(100MB) | 单文件大小上限（字节）；越大越慢，见 [`项目审查报告1010.md`](项目审查报告1010.md) |
+| `KNOWMCP_INDEXING__MAX_FILE_BYTES` | `104857600`(100MB) | 单文件大小上限（字节）；越大越慢，见 [资源调优说明](docs/PERFORMANCE.md) |
 | `KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE` | `20000` | 单文件最大分块数（0=不限）；超出截断并告警，兜底超大文档耗时 |
 | `KNOWMCP_INDEXING__INDEX_BATCH_FILES` / `__INDEX_BATCH_BYTES` | `64` / `64000000` | 分批解析+嵌入的窗口上限（文件数 / 源字节，0=不限）：峰值内存随窗口而非整目录增长 |
 | `KNOWMCP_INDEXING__PARSE_IN_SUBPROCESS` | `false`（`.env.example`/`.env` 用 `true`） | 每个文件在子进程解析：卡死可超时强杀、原生库崩溃不带走服务（P0 健壮性） |
@@ -403,18 +405,26 @@ python -m ruff check src tests scripts
 
 ## 性能
 
-下面区分默认 small 与历史 Qwen3 实测；具体语料及 OCR 条件见模型对比表：
+2026-10-16 全量重建：408-main，182 文件 / 312.4MB，bge-small、SQLite、hybrid + 词法重排，480/166 分块，8 推理线程、4 解析进程。OCR 开启并预置同一缓存，嵌入缓存为空；模型加载不计入建库。hybrid 在当前无 sparse、未开启 FTS5 的配置下实际走 dense 召回。
 
-在 24 核 CPU、`BAAI/bge-small-zh-v1.5`（512 维，sentence-transformers）、SQLite 向量库、默认词法重排下实测：
+| 指标 | 1000/166 旧分块（本轮重跑） | 480/166 + tokenizer 检查 |
+|---|---:|---:|
+| 块数 / 超限块数 | 2463 / 418 | 3499 / **0** |
+| Hit@1 / R@5 / R@10 | 0.833 / 0.992 / 0.992 | 0.826 / 0.992 / 0.992 |
+| MRR | 0.899 | 0.897 |
+| 建库耗时 | 113.3 秒 | 126.6 秒 |
+| 查询均值（三轮） | 18.1ms | 16.6ms |
+| 进程树峰值 RSS | 2.11GB | 2.03GB |
 
-- **首次调用**：模型加载数秒（`harrier`/`bge-m3` torch 约十几秒）；`EMBEDDING__PRELOAD=true` 时在后台预热。
-- **检索**：单次 `search` 约 8ms（默认 bge-small）；向量库本身 10 万块约 9ms。
-- **索引**：默认 `bge-small` 的 OCR 关闭整库平均约 **0.02 秒/块**（不是单独编码耗时）（312MB / 2301 块约 **45 秒**）；`Qwen3` GGUF 质量档约 **0.2–1.0 秒/块**（慢 ~30×，见真实测试）；需要 OCR 的页每页 3.5–11 秒。
-- **内存**：`bge-small` 约 0.5GB、`Qwen3 Q4` 约 0.4GB（GGUF）、`bge-base-zh` 约 0.8GB、`harrier` 约 1.8GB、`bge-m3` 约 2.3GB。small 原始 float32 向量约 2KB/块、1024 维模型约 4KB/块，另有容量预留与文本开销。
-- **规模**：SQLite 后端在 10 万块内检索保持毫秒级；50 万块以上建议远程 Qdrant。
-- 各环节瓶颈与调优建议详见 [`项目审查报告1010.md`](项目审查报告1010.md)。
+> 480/166 的 Hit@1 采用**确定性并列排序**下的规范值 0.826（连跑可复现）。此前记录的 0.833 依赖矩阵物理行序：分数近似并列时旧实现按行序取舍，且矩阵乘法逐行有 ~1 ULP 噪声。现按内容键（chunk id 哈希）并列、分数量化（6 位小数）取 top-k，与行序无关。详见 [本轮报告](docs/token-guard-benchmark-2026-10-16.md) 与 [性能文档](docs/PERFORMANCE.md)。
+
+tokenizer 检查累计 0.95 秒，约占建库时间 0.75%；原超限块的固定尾部问题 Hit@10 从 0.830 升至 0.909。各组建库仅测一次，不能据此宣称查询更快或内存更省；本轮不测首次 OCR 耗时。模型加载另计约 15 秒。完整参数、磁盘容量、配对块尾评测和原评测库复核见[完整报告](docs/token-guard-benchmark-2026-10-16.md)，调优见 [PERFORMANCE.md](docs/PERFORMANCE.md)。
+
+small 原始 float32 向量约 2KB/块，另有矩阵容量预留、文本及模型/解析进程开销。历史 10 万块 SQLite 单项约 9ms，不含模型编码及完整 MCP 开销；更大容量和并发共享需求应另测后再选择远程 Qdrant。
 
 ### 检索质量实测（CPU 模型选型）
+
+以下保留历史模型选型结果，不代表当前 480/166 默认配置；本轮没有重跑其他模型。
 
 同一语料（`test/`，9 个文件 / 320 块，中英混合）与同一份 168 条标注（[`scripts/eval_queries_test.json`](scripts/eval_queries_test.json)）、
 默认词法重排、`limit=10`，在 24 核 CPU 上对比六组配置：
@@ -429,7 +439,7 @@ python -m ruff check src tests scripts
 | bge-m3（+sparse，hybrid） | 0.679 | 0.940 | 0.958 | 0.798 | 77.8 | 264 s | 2.27 GB |
 
 > 注：「索引 320 块」是 eval 对 `test/` 的**整体墙钟时间（含解析/OCR）**，不是纯 embedding；纯 embedding 速度见下方 GGUF 小节与
-> [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
+> [`真实业务测试集测试结果.md`](docs/真实业务测试集测试结果.md)。
 
 关掉词法重排（裸向量排序）时的 Hit@1：harrier 0.673、bge-m3 hybrid **0.708**、bge-m3 dense 0.643、
 Qwen3-Embedding-0.6B 0.637、bge-base-zh **0.536**、bge-small-zh 0.524。即词法重排对除 `bge-m3` sparse 外的模型
@@ -444,12 +454,12 @@ Qwen3-Embedding-0.6B 0.637、bge-base-zh **0.536**、bge-small-zh 0.524。即词
 | **Qwen3-0.6B Q4 GGUF（质量档）** | **0.917** | **0.985** | **0.985** | **0.946** | 72.4 | 1378 s |
 
 真实数据上 **Qwen3 的 top-1 领先 bge-small 约 10.6 分**（逐条 20:4），但**建库慢 30×**；base 的 Hit@1/MRR 未优于 small，但 R@10 略高（0.977 vs 0.962）。
-详见 [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
+详见 [`真实业务测试集测试结果.md`](docs/真实业务测试集测试结果.md)。
 
-**选型结论**：**项目默认 = `BAAI/bge-small-zh-v1.5`**（512 维、约 0.1GB、查询 ~8ms、建库 312MB ≈ **45 秒**；408 真实集 Hit@1 0.811 / R@5 0.962）。
+**选型结论**：**项目默认 = `BAAI/bge-small-zh-v1.5`**（512 维、模型文件约 0.1GB）。上表 45 秒、7.7ms、Hit@1 0.811 属于历史 1000 字符 / OCR 关闭配置；当前 480/166 的数据见上方性能表，不能与历史 Qwen3 数值直接计算新方案的速度或质量差距。
 **质量档 = `Qwen3-Embedding-0.6B` GGUF（llama.cpp）**——真实语料 top-1 更高（408 集 Hit@1 **0.917**，+10.6 分）、
 体积约 0.4GB、无需 torch，但 **CPU 建库慢 ~30×**（312MB ≈ 23 分钟）——大库或频繁重建时用 bge-small。
-408 实验只比较上述三模型，不能据此判断 harrier 或 bge-m3；关键词融合与重排组合需另测。复现：
+408 实验只比较上述三模型，不能据此判断 harrier 或 bge-m3。关键词融合与交叉编码器重排的对比见 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)：两者在 408 集上都没有超过默认的 dense + 词法重排。复现：
 `python scripts/eval_retrieval.py --corpus test --queries scripts/eval_queries_test.json --rebuild`。
 
 ### GGUF / llama.cpp（Qwen3-Embedding 量化）
@@ -477,7 +487,7 @@ Qwen3-Embedding-0.6B 量化前后（`test/`，168 条，默认词法重排）：
 
 **结论**：质量与 torch 完全一致（Hit@1 0.738），体积降到 1/2~1/3；单条查询略慢（Q8 94ms、Q4 72ms）。
 > ⚠️ **建库编码并不快**：早先“比 torch 快 2.4–3.8× / 22.8ms 块”是用**重复短文本**测的、不可信。**真实块上是
-> 0.2–1.0 秒/块（随块长）**，是索引时间的主要瓶颈；详见 [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
+> 0.2–1.0 秒/块（随块长）**，是索引时间的主要瓶颈；详见 [`真实业务测试集测试结果.md`](docs/真实业务测试集测试结果.md)。
 GGUF 可用官方 `Qwen/Qwen3-Embedding-0.6B-GGUF`（Q8_0）或社区 Q4_K_M。
 > ⚠️ **需 Python 3.11/3.12**：`llama-cpp-python` 目前无 CPython 3.14 的 wheel（本节实验在 3.12 完成）。
 > ⚠️ 默认 `N_BATCH=512` 会让长序列（>512 token）向量失真（实测 cos 0.34）——本项目已自动取 `N_BATCH=N_CTX`。
@@ -510,7 +520,7 @@ GGUF 可用官方 `Qwen/Qwen3-Embedding-0.6B-GGUF`（Q8_0）或社区 Q4_K_M。
 - **M12（已完成）**：embedding 模型选型实测（bge-base-zh / bge-small-zh / bge-m3 / harrier / Qwen3-Embedding，
   168 条 + 408 真实集 132 条）；新增 **`llama-cpp`/GGUF provider**（`LlamaCppEmbeddingProvider`）；
   **默认改为 `bge-small-zh-v1.5`**（快，demo 用），**质量档 = Qwen3-Embedding-0.6B GGUF Q4_K_M**（真实集 top-1 更高、建库慢 ~30×）。
-  详见 [`真实业务测试集测试结果.md`](真实业务测试集测试结果.md)。
+  详见 [`真实业务测试集测试结果.md`](docs/真实业务测试集测试结果.md)。
 
 ## 参考的开源项目
 

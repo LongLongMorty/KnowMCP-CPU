@@ -118,6 +118,17 @@ if ($Wheels) {
         }
     }
 
+    # 一致性校验：缓存必须能离线满足 requirements-package.txt，否则目标机
+    # start.ps1 的 `pip install --no-index` 会整条失败、什么都装不上。
+    # --ignore-installed 是关键：否则 pip 会把"打包机已装好的包"算作满足，
+    # 即使它的 wheel 并不在缓存里，校验也会假通过。
+    Write-Host "校验 wheel 缓存是否离线满足 requirements-package.txt …"
+    & $py -m pip install --dry-run --ignore-installed --no-index --find-links $whlCache -r $req --quiet
+    if ($LASTEXITCODE -ne 0) {
+        throw 'wheels\ 缓存与 requirements-package.txt 不一致（可能有新增/变更依赖）。请删除 wheels\ 后重新打包。'
+    }
+    Write-Host "    校验通过"
+
     $whlDst = Join-Path $dst 'wheels'
     New-Item -ItemType Directory -Path $whlDst -Force | Out-Null
     robocopy $whlCache $whlDst /E /NFL /NDL /NJH /NJS /NP | Out-Null

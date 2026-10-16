@@ -6,10 +6,10 @@
 
 ## 已完成的改动
 
-### 1. 新增 psutil 可选依赖
+### 1. psutil 依赖
 
-- `pyproject.toml`: 新增 `[project.optional-dependencies] monitor = ["psutil>=5.9.0"]`，并加入 `all` 组
-- 说明：用于监控系统内存占用，非强制依赖（缺失时内存守卫自动禁用）
+- `pyproject.toml`: 作为**核心依赖**加入（`dependencies`），并同步进 `requirements.txt` / `requirements-package.txt`
+- 说明：用于监控系统内存占用。缺失时代码仍可运行（内存守卫自动禁用并告警一次），但交付包已内置，正常安装即可用
 
 ### 2. 新增内存守卫模块
 
@@ -91,6 +91,14 @@ KNOWMCP_INDEXING__MAX_FILE_BYTES=52428800  # 50MB
 - `max_scan_entries = 200000`
 
 ## 已知限制
+
+### 2026-10-16 默认分块评测补充
+
+默认分块现为 480/166 字符；dense sentence-transformers 在主服务进程复用模型 tokenizer，仅对超限块二次切分，不在解析子进程内另加载 tokenizer。408 全量评测由 2463 增至 3499 块（+42.1%），但不能据此推算进程内存同比增加。
+
+本轮新方案进程树峰值 RSS 约 2.03GB，建库时向量矩阵预留 4096 行、稠密数组 8MiB；另有模型、解析进程、文本及缓存开销。tokenizer 检查累计 0.95 秒。此为本机单次观测，不是 i5/16GB 的硬上限；详细条件见 [全量报告](token-guard-benchmark-2026-10-16.md)。
+
+### 仍存边界
 
 1. **窗口内不流式**：单个窗口内仍然是"所有文件解析完 → 所有 chunks embed 完"，不是逐文件写入。
    当前 `_store_works` 已逐文件写入，但 `_build_works` 的并行解析仍会在内存里积累所有文件的 chunks。

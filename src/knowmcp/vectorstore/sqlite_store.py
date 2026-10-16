@@ -16,6 +16,7 @@ All public methods take one lock: writes are short (embedding happens before
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -124,6 +125,17 @@ def _passes_path(relative_path: str, f: SearchFilter | None) -> bool:
     return True
 
 
+def _stable_key(chunk_id: str) -> int:
+    """Deterministic, content-derived tie-break key (independent of row order).
+
+    Equal scores must not be ordered by physical matrix/insertion order, or the
+    same data rebuilt in a different order yields different top-k. A 63-bit
+    hash of the chunk id is stable across processes and rebuilds.
+    """
+    digest = hashlib.blake2b(chunk_id.encode("utf-8"), digest_size=8).digest()
+    return int.from_bytes(digest, "big") & ((1 << 63) - 1)
+
+
 class _Matrix:
     """Alive dense vectors of one collection, addressable by SQLite rowid."""
 
@@ -131,6 +143,7 @@ class _Matrix:
         self.dim = dim
         self.vectors = np.zeros((0, dim), dtype=np.float32)
         self.rowids = np.zeros(0, dtype=np.int64)
+        self.keys = np.zeros(0, dtype=np.int64)
         self.alive = np.zeros(0, dtype=bool)
         self.size = 0
         self.dead = 0
@@ -147,11 +160,13 @@ class _Matrix:
         vectors[: self.size] = self.vectors[: self.size]
         rowids = np.zeros(new_cap, dtype=np.int64)
         rowids[: self.size] = self.rowids[: self.size]
+        keys = np.zeros(new_cap, dtype=np.int64)
+        keys[: self.size] = self.keys[: self.size]
         alive = np.zeros(new_cap, dtype=bool)
         alive[: self.size] = self.alive[: self.size]
-        self.vectors, self.rowids, self.alive = vectors, rowids, alive
+        self.vectors, self.rowids, self.keys, self.alive = vectors, rowids, keys, alive
 
-    def put(self, rowid: int, vector: np.ndarray, sparse) -> None:
+    def put(self, rowid: int, vector: np.ndarray, sparse, key: int) -> None:
         position = self.pos.get(rowid)
         if position is None:
             self._grow(self.size + 1)
@@ -161,6 +176,7 @@ class _Matrix:
             self.rowids[position] = rowid
             self.alive[position] = True
         self.vectors[position] = vector
+        self.keys[position] = key
         if sparse is not None:
             self.sparse[rowid] = sparse
         else:
@@ -182,6 +198,7 @@ class _Matrix:
         keep = np.flatnonzero(self.alive[: self.size])
         self.vectors = self.vectors[keep].copy()
         self.rowids = self.rowids[keep].copy()
+        self.keys = self.keys[keep].copy()
         self.alive = np.ones(len(keep), dtype=bool)
         self.size = len(keep)
         self.dead = 0
@@ -212,27 +229,52 @@ class _Matrix:
 
 
 class _Ranking:
-    """Scores of allowed vectors; ``top(k)`` sorts only the best k (argpartition)."""
+    """Scores of allowed vectors; ``top(k)`` sorts only the best k (argpartition).
 
-    def __init__(self, rowids: np.ndarray, scores: np.ndarray, mask: np.ndarray, *, positive=False):
+    Ties are broken by a stable content key (never by physical row order), so the
+    same corpus produced in a different order returns the same top-k.
+    """
+
+    def __init__(
+        self, rowids: np.ndarray, scores: np.ndarray, keys: np.ndarray, mask: np.ndarray,
+        *, positive=False,
+    ):
         valid = mask & (scores > 0) if positive else mask
         positions = np.flatnonzero(valid)
         self._rowids = rowids[positions]
         self._scores = scores[positions]
+        self._keys = keys[positions]
 
     def __len__(self) -> int:
         return len(self._scores)
 
     def top(self, k: int) -> tuple[np.ndarray, np.ndarray]:
-        k = min(k, len(self._scores))
+        n = len(self._scores)
+        k = min(k, n)
         if k <= 0:
             return self._rowids[:0], self._scores[:0]
-        if k < len(self._scores):
-            idx = np.argpartition(-self._scores, k - 1)[:k]
+        # Rank on scores quantized to 6 decimals: the matrix product can differ
+        # by ~1 ULP between rows (BLAS row order/SIMD), which would otherwise let
+        # floating noise outrank a genuinely tied vector and make top-k depend on
+        # physical row order. Real score gaps are >> 1e-6; ties fall through to
+        # the stable key below.
+        rank = np.round(self._scores, 6)
+        if k < n:
+            # Find the k-th best score, then keep *every* candidate at or above it
+            # so ties at the cutoff are not dropped by argpartition's arbitrary
+            # k-subset. Selection among the tie group is then by stable key.
+            part = np.argpartition(-rank, k - 1)
+            threshold = rank[part[k - 1]]
+            candidate = np.flatnonzero(rank >= threshold)
         else:
-            idx = np.arange(len(self._scores))
-        idx = idx[np.argsort(-self._scores[idx], kind="stable")]
-        return self._rowids[idx], self._scores[idx]
+            candidate = np.arange(n)
+        # Order by key ascending first, then a *stable* score sort: equal scores
+        # keep key order, so the top-k never depends on physical row order.
+        # (Not np.lexsort: it would promote int64 keys + float32 scores to a
+        # single float64 array and lose the keys' precision.)
+        candidate = candidate[np.argsort(self._keys[candidate], kind="stable")]
+        order = candidate[np.argsort(-rank[candidate], kind="stable")][:k]
+        return self._rowids[order], self._scores[order]
 
 
 def _normalize(vector: Sequence[float]) -> np.ndarray:
@@ -345,7 +387,7 @@ class SqliteVectorStore(VectorStore):
         started = time.perf_counter()
         matrix = _Matrix(dim)
         rows = self._conn.execute(
-            "SELECT rowid, dense, sparse FROM chunks WHERE collection = ? ORDER BY rowid", (name,)
+            "SELECT rowid, dense, sparse, id FROM chunks WHERE collection = ? ORDER BY rowid", (name,)
         ).fetchall()
         if rows:
             # Bulk build: one join + frombuffer instead of a Python loop per vector.
@@ -353,6 +395,7 @@ class SqliteVectorStore(VectorStore):
                 b"".join(row["dense"] for row in rows), dtype=np.float32
             ).reshape(len(rows), dim).copy()
             matrix.rowids = np.fromiter((row["rowid"] for row in rows), np.int64, len(rows))
+            matrix.keys = np.fromiter((_stable_key(row["id"]) for row in rows), np.int64, len(rows))
             matrix.alive = np.ones(len(rows), dtype=bool)
             matrix.size = len(rows)
             matrix.pos = {int(r): i for i, r in enumerate(matrix.rowids)}
@@ -426,10 +469,10 @@ class SqliteVectorStore(VectorStore):
                             "INSERT INTO chunks_fts (rowid, tokens) VALUES (?, ?)",
                             (rowid, fts_tokens(chunk.text)),
                         )
-                    staged.append((rowid, vector, sparse))
+                    staged.append((rowid, vector, sparse, _stable_key(chunk.id)))
             # Memory only changes after the transaction committed.
-            for rowid, vector, sparse in staged:
-                matrix.put(rowid, vector, sparse)
+            for rowid, vector, sparse, key in staged:
+                matrix.put(rowid, vector, sparse, key)
         return len(chunks)
 
     def _delete_where(self, collection: str, clause: str, params: tuple) -> None:
@@ -560,7 +603,8 @@ class SqliteVectorStore(VectorStore):
 
     @staticmethod
     def _rank(matrix: _Matrix, scores: np.ndarray, mask: np.ndarray, *, positive: bool = False):
-        return _Ranking(matrix.rowids[: matrix.size], scores, mask, positive=positive)
+        size = matrix.size
+        return _Ranking(matrix.rowids[:size], scores, matrix.keys[:size], mask, positive=positive)
 
     def _fetch(self, rowids: Sequence[int]) -> dict[int, sqlite3.Row]:
         rows: dict[int, sqlite3.Row] = {}
