@@ -37,3 +37,6 @@ tree-sitter-cpp>=0.23.0
 
 # --- 文件夹监听 (watch) ---
 watchdog>=4.0.0
+
+# --- 内存监控 (monitor，防止 OOM) ---
+psutil>=5.9.0

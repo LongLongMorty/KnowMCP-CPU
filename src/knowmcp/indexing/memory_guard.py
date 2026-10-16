@@ -4,6 +4,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+_warned_missing = False
+
 
 def check_memory(threshold_percent: float, context: str = "") -> None:
     """Raise MemoryError if system memory usage exceeds threshold.
@@ -20,6 +22,13 @@ def check_memory(threshold_percent: float, context: str = "") -> None:
     try:
         import psutil
     except ImportError:
+        global _warned_missing
+        if not _warned_missing:
+            _warned_missing = True
+            logger.warning(
+                "psutil is not installed: the memory guard is inactive. "
+                "Run `pip install psutil` to enable it."
+            )
         return
     vm = psutil.virtual_memory()
     if vm.percent > threshold_percent:

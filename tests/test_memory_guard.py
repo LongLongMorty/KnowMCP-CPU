@@ -40,6 +40,18 @@ def test_check_memory_skips_without_psutil(monkeypatch) -> None:
     assert check_memory(85.0) is None
 
 
+def test_missing_psutil_warns_once(monkeypatch, caplog) -> None:
+    from knowmcp.indexing import memory_guard
+
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    monkeypatch.setattr(memory_guard, "_warned_missing", False)
+    with caplog.at_level("WARNING", logger=memory_guard.logger.name):
+        check_memory(85.0)
+        check_memory(85.0)
+    warnings = [r for r in caplog.records if "psutil is not installed" in r.getMessage()]
+    assert len(warnings) == 1
+
+
 def test_memory_guard_stops_before_first_window(app, corpus, monkeypatch) -> None:
     monkeypatch.setattr(psutil, "virtual_memory", lambda: _vm(99.0))
     app.settings.indexing.memory_threshold_percent = 85
