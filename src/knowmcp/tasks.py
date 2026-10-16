@@ -144,9 +144,17 @@ class TaskManager:
         except Exception as exc:  # noqa: BLE001
             logger.exception("Task %s failed", task_id)
             message = str(exc)
-            missing_model = "model" in message.lower() and any(word in message.lower() for word in ("cache", "not found", "not available", "does not exist"))
-            recovery = {"code": "model_unavailable" if missing_model else "task_failed",
-                        "hint": "模型缓存缺失，请准备本地模型后增量重试。" if missing_model else "查看错误详情，修正配置或文件后增量重试。"}
+            lowered = message.lower()
+            missing_model = "model" in lowered and any(word in lowered for word in ("cache", "not found", "not available", "does not exist"))
+            out_of_memory = isinstance(exc, MemoryError) or "out of memory" in lowered or "cannot allocate memory" in lowered
+            if missing_model:
+                recovery = {"code": "model_unavailable",
+                            "hint": "模型缓存缺失，请准备本地模型后增量重试。"}
+            elif out_of_memory:
+                recovery = {"code": "memory_low",
+                            "hint": "内存不足：释放内存，或降低 KNOWMCP_INDEXING__MAX_WORKERS / 关闭 OCR 后重试。"}
+            else:
+                recovery = {"code": "task_failed", "hint": "查看错误详情，修正配置或文件后增量重试。"}
             self._update(task_id, status="error", outcome="failed", error=message,
                          recovery=recovery, finished_at=time.time())
         finally:

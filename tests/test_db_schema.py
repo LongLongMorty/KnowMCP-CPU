@@ -92,3 +92,41 @@ def test_legacy_vector_rows_survive():
         "SELECT text, dense, modified_at, indexed_at FROM chunks"
     ).fetchone() == ("body", b"\x00\x00", None, None)
     connection.close()
+
+
+def test_backup_created_before_migration(tmp_path):
+    path = tmp_path / "manifest.db"
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA journal_mode=WAL")
+    INDEX_MIGRATIONS[0](connection)  # legacy DB: tables present, user_version=0
+    connection.execute("INSERT INTO manifest VALUES ('c', 'src/a.md', 'h', 1, 'text', 0, 0, 0)")
+    connection.commit()
+    connection.close()
+
+    connection = sqlite3.connect(path)
+    try:
+        migrate(connection, "index state", INDEX_MIGRATIONS, backup_path=path)
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == len(INDEX_MIGRATIONS)
+    finally:
+        connection.close()
+
+    backup = path.with_name(path.name + ".bak")
+    assert backup.exists()
+    restored = sqlite3.connect(backup)
+    try:
+        # The backup holds the pre-migration state: old version, data intact.
+        assert restored.execute("PRAGMA user_version").fetchone()[0] == 0
+        assert restored.execute("SELECT source_path FROM manifest").fetchone()[0] == "src/a.md"
+    finally:
+        restored.close()
+
+
+def test_no_backup_for_new_or_current_database(tmp_path):
+    path = tmp_path / "vectors.db"
+    connection = sqlite3.connect(path)
+    try:
+        migrate(connection, "vectors", VECTOR_MIGRATIONS, backup_path=path)  # brand new
+        migrate(connection, "vectors", VECTOR_MIGRATIONS, backup_path=path)  # already current
+    finally:
+        connection.close()
+    assert not path.with_name(path.name + ".bak").exists()

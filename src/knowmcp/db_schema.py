@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from .logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class SchemaVersionError(RuntimeError):
@@ -11,10 +17,20 @@ class SchemaVersionError(RuntimeError):
 
 
 def migrate(
-    connection: sqlite3.Connection, kind: str, steps: Sequence[Callable[[sqlite3.Connection], None]]
+    connection: sqlite3.Connection,
+    kind: str,
+    steps: Sequence[Callable[[sqlite3.Connection], None]],
+    *,
+    backup_path: Path | str | None = None,
 ) -> None:
     if connection.in_transaction:
         raise RuntimeError("Migration requires an idle connection")
+    # A file database that is about to be upgraded is first copied to
+    # "<name>.bak": the transaction keeps a failed migration from committing,
+    # but only a backup can rescue data from a migration that is *logically*
+    # wrong. Brand-new (empty) databases are not backed up.
+    if connection.execute("PRAGMA user_version").fetchone()[0] < len(steps):
+        _backup_before_migration(connection, backup_path)
     connection.execute("BEGIN IMMEDIATE")
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -30,6 +46,35 @@ def migrate(
     except BaseException:
         connection.rollback()
         raise
+    if version < len(steps):
+        logger.info(
+            "%s schema migrated v%d -> v%d (%d step(s))",
+            kind, version, len(steps), len(steps) - version,
+        )
+
+
+def _backup_before_migration(
+    connection: sqlite3.Connection, backup_path: Path | str | None
+) -> None:
+    """Best-effort copy of an existing database before it is migrated."""
+    if backup_path is None:
+        return
+    path = Path(backup_path)
+    if not path.is_file():
+        return
+    if connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None:
+        return  # brand-new database: no data to protect
+    try:
+        # Fold the WAL into the main file so the copy is a complete database.
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except sqlite3.OperationalError:
+        pass
+    target = path.with_name(path.name + ".bak")
+    try:
+        shutil.copy2(path, target)
+        logger.info("Backed up %s -> %s before migration", path, target)
+    except OSError:
+        logger.warning("Could not back up %s before migration", path, exc_info=True)
 
 
 def _sql(script: str) -> Callable[[sqlite3.Connection], None]:

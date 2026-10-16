@@ -364,11 +364,31 @@ class IndexPipeline:
             if progress is not None:
                 progress(parsed_before + done, total_files, "parse")
 
-        for window in self._candidate_windows(candidates):
-            check_memory(
-                self._settings.indexing.memory_threshold_percent,
-                context=f"Before parsing window of {len(window)} file(s)",
-            )
+        windows = list(self._candidate_windows(candidates))
+        for index, window in enumerate(windows):
+            try:
+                check_memory(
+                    self._settings.indexing.memory_threshold_percent,
+                    context=f"Before parsing window of {len(window)} file(s)",
+                )
+            except MemoryError as exc:
+                # A window boundary is a safe stop point: earlier windows are
+                # already committed, so report the remainder as retryable instead
+                # of failing the whole run (the task layer turns this into
+                # partial_success when any window succeeded).
+                deferred = [
+                    candidate for remaining in windows[index:] for candidate in remaining
+                ]
+                for candidate in deferred:
+                    stats.failed_files.append(
+                        self._file_issue(
+                            candidate.file_path, "memory_low", "内存不足，本次未处理",
+                            "释放内存，或降低 KNOWMCP_INDEXING__MAX_WORKERS / 关闭 OCR 后重试",
+                        )
+                    )
+                stats.errors.append(f"内存不足，已停止本次索引：{exc}")
+                logger.warning("Stopping index for '%s' early: %s", collection, exc)
+                break
             window_started = time.perf_counter()
             works, errors = self._build_works(
                 collection, base_root, window, on_parse if progress is not None else None

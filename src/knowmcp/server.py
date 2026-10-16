@@ -10,6 +10,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .app import get_app
 from .config import get_settings
+from .db_schema import SchemaVersionError
 from .http_guards import AuthGuard, HostGuard, validate_binding
 from .logging import get_logger, setup_logging
 from .models import ContentType
@@ -512,7 +513,15 @@ def main() -> None:
             settings.server.host,
         )
 
-    app = get_app()
+    try:
+        app = get_app()
+    except SchemaVersionError as exc:
+        logger.error(
+            "无法启动：本地数据库版本比当前程序更新（%s）。请升级 KnowMCP，或恢复升级前的 "
+            "备份（同名 .bak 文件）后重试。",
+            exc,
+        )
+        raise SystemExit(2) from exc
     app.bootstrap()
     app.watcher.start()
     app.sync.start()

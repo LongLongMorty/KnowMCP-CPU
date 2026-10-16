@@ -259,7 +259,12 @@ class SqliteVectorStore(VectorStore):
             self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=5000")
         try:
-            migrate(self._conn, "vectors", VECTOR_MIGRATIONS)
+            migrate(
+                self._conn,
+                "vectors",
+                VECTOR_MIGRATIONS,
+                backup_path=None if self._path == ":memory:" else self._path,
+            )
         except BaseException:
             self._conn.close()
             raise

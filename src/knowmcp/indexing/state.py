@@ -39,7 +39,7 @@ class IndexState:
     def _initialize(self) -> None:
         with self._lock:
             try:
-                migrate(self._connection, "index state", INDEX_MIGRATIONS)
+                migrate(self._connection, "index state", INDEX_MIGRATIONS, backup_path=self._path)
             except BaseException:
                 self._connection.close()
                 raise
