@@ -7,6 +7,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+from ..db_schema import OCR_MIGRATIONS, migrate
 from ..logging import get_logger
 from .base import OcrEngine
 
@@ -35,13 +36,11 @@ class CachingOcrEngine(OcrEngine):
             try:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
                 self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
-                self._conn.execute(
-                    "CREATE TABLE IF NOT EXISTS ocr_cache ("
-                    "hash TEXT PRIMARY KEY, text TEXT NOT NULL, created_at REAL NOT NULL)"
-                )
-                self._conn.commit()
+                migrate(self._conn, "OCR cache", OCR_MIGRATIONS)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("OCR cache disabled (%s)", exc)
+                if self._conn is not None:
+                    self._conn.close()
                 self._conn = None
 
     @property

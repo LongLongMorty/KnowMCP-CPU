@@ -8,6 +8,7 @@ from array import array
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..db_schema import EMBEDDING_MIGRATIONS, migrate
 from ..logging import get_logger
 from .base import EmbeddingProvider, SparseVector
 
@@ -48,16 +49,11 @@ class EmbeddingDiskCache:
             try:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
                 self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
-                self._conn.execute(
-                    "CREATE TABLE IF NOT EXISTS embedding_cache ("
-                    "text_hash TEXT NOT NULL, fingerprint TEXT NOT NULL, "
-                    "dim INTEGER NOT NULL, dense BLOB NOT NULL, "
-                    "sparse_index BLOB, sparse_value BLOB, created_at REAL NOT NULL, "
-                    "PRIMARY KEY (text_hash, fingerprint))"
-                )
-                self._conn.commit()
+                migrate(self._conn, "embedding cache", EMBEDDING_MIGRATIONS)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Embedding disk cache disabled (%s)", exc)
+                if self._conn is not None:
+                    self._conn.close()
                 self._conn = None
 
     @property
