@@ -34,6 +34,11 @@
   （注：早先“GGUF 建库编码快 2.4–3.8×”系重复短文本测值、不可信。）
 - 代码默认配置对齐发运默认（`config.EmbeddingSettings` = bge-small），裸跑不再默认尝试 BGE-M3/FlagEmbedding。
 - 文档全面更新：readme / MENTOR_DEMO / PERFORMANCE / design 与 `.env.example` 以新默认为准。
+- **解析进程数和线程数按硬件自动推算**（`hardware.py`）：`INDEXING__MAX_WORKERS` 默认改为 0（自动），`OCR__NUM_THREADS`、`EMBEDDING__NUM_THREADS`、`EMBEDDING__N_THREADS` 为 0 时也自动推算。
+  - 规则：worker = 物理核数 // 2，限制在 1–4，内存 <12GB 时为 1；每个 worker 的 OCR 线程数 = 物理核数 // worker 数；嵌入线程数 = 物理核数。
+  - 4 核的 11 代 i5 得到 2 个 worker × 2 个 OCR 线程；24 核机器仍为 4 个 worker。
+  - 实际取值见 `health.resources`。显式配置的值不受影响，已有 `.env` 中写了 `MAX_WORKERS=4` 的保持原行为。
+- **`qdrant-client` 改为可选依赖**（`pip install 'knowmcp[qdrant]'`，`all`/`dev` 已包含）。默认 sqlite 后端启动时不再导入它，`import knowmcp.app` 不再加载 qdrant_client。设置 `STORE__BACKEND=qdrant` 但未安装时会给出安装提示。
 
 ### Fixed
 - 上下文后端读取期间中心块消失时返回 `not_found`，不再抛出未处理异常。
@@ -43,6 +48,8 @@
 - llama.cpp 长序列向量失真：强制 `n_batch=n_ubatch=n_ctx`（默认 512 会让 >512 token 的块 cos 掉到 0.34）。
 - `.env.example` 中残留的 `DIMENSION=768`/`QUERY_PROMPT` 会覆盖默认（已清理）。
 - `package.ps1` 中局部 `$zip` 与 `[switch]$Zip` 变量名冲突（PowerShell 大小写不敏感）。
+- `start.ps1` 现在先设置内置模型缓存（`HF_HOME`、`HF_HUB_OFFLINE`），再运行首次 seed demo。之前顺序相反，没有用户级 HF 缓存的新机器上 seed 可能找不到模型。
+- `OCR__NUM_THREADS` 此前不生效：原来只设置 `OMP_NUM_THREADS`，而 RapidOCR 的 ONNX Runtime 不读这个变量，每个解析进程都占满所有核。现在改为把线程数作为 `intra_op_num_threads` 直接传给 RapidOCR。实测同一页识别 3 次：设为 2 时占用约 2.4 核、耗时 7.0 秒；设为 0（占满所有核）时约 22 核、9.1 秒。
 
 ### Removed
 - 放弃的 ONNX 量化实验产物、根目录误入库的示例 PDF、旧实验目录（`data/eval_chunk_opt` 等）。

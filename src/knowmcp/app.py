@@ -6,6 +6,7 @@ from pathlib import Path
 from . import __version__
 from .config import Settings, get_settings
 from .embeddings import build_embedding_provider
+from .hardware import resolve_resources
 from .indexing import IndexPipeline, IndexState
 from .logging import get_logger
 from .models import HealthStatus
@@ -22,6 +23,8 @@ logger = get_logger(__name__)
 class App:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        # Size auto (0) workers/threads to this machine before anything reads them.
+        self.resources = resolve_resources(settings)
         self.embedding = build_embedding_provider(
             settings.embedding, cache_dir=settings.data_dir
         )
@@ -160,6 +163,7 @@ class App:
                 ],
             },
             sync=self._sync_health(),
+            resources=self.resources,
         )
 
     def _sync_health(self) -> dict:

@@ -10,7 +10,6 @@ readme = "readme.md"
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.2.0,<2.0.0",
-    "qdrant-client>=1.10.0",
     "numpy>=1.24",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
@@ -51,6 +50,10 @@ llama = [
 watch = [
     "watchdog>=4.0.0",
 ]
+# Optional Qdrant backend (STORE__BACKEND=qdrant) and the migration script.
+qdrant = [
+    "qdrant-client>=1.10.0",
+]
 all = [
     "sentence-transformers>=2.7.0",
     "FlagEmbedding>=1.2.10",
@@ -68,6 +71,7 @@ all = [
     "rapidocr-onnxruntime>=1.3.0",
     "pillow>=10.0",
     "watchdog>=4.0.0",
+    "qdrant-client>=1.10.0",
 ]
 dev = [
     "pytest>=8.0",
@@ -75,6 +79,8 @@ dev = [
     "ruff>=0.5.0",
     "mypy>=1.10.0",
     "xlwt>=1.3.0",
+    # tests/scripts also cover the optional Qdrant backend
+    "qdrant-client>=1.10.0",
 ]
 
 [project.scripts]

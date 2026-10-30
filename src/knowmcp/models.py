@@ -170,3 +170,5 @@ class HealthStatus(BaseModel):
     watcher: dict[str, Any] = Field(default_factory=dict)
     sync: dict[str, Any] = Field(default_factory=dict)
     ocr: dict[str, Any] = Field(default_factory=dict)
+    # Effective worker/thread counts and which ones were auto-sized.
+    resources: dict[str, Any] = Field(default_factory=dict)

@@ -94,20 +94,20 @@ if ($running) {
     exit 0
 }
 
+# 内置 HF 模型缓存（分发包内 models\hf）：检测到则离线加载 bge-small 等，无需联网（须在 seed demo 之前设置）
+$bundledHf = Join-Path $PSScriptRoot 'models\hf'
+if (Test-Path $bundledHf) {
+    $env:HF_HOME = (Resolve-Path $bundledHf).Path
+    $env:HF_HUB_OFFLINE = '1'
+    Write-Host "使用内置模型缓存：$env:HF_HOME"
+}
+
 # 首次运行：若还没有索引数据且有内置 sample，自动 seed 一个 demo 集合（有数据可直接搜）
 $vectors = Join-Path $PSScriptRoot 'data\vectors.db'
 $sampleDir = Join-Path $PSScriptRoot 'sample'
 if ((-not (Test-Path $vectors)) -and (Test-Path $sampleDir)) {
     Write-Host '首次运行：用内置 sample\ 建立 demo 集合（需加载模型，约 10–30 秒）...'
     & $py (Join-Path $PSScriptRoot 'scripts\seed_demo.py')
-}
-
-# 内置 HF 模型缓存（分发包内 models\hf）：检测到则离线加载 bge-small 等，无需联网
-$bundledHf = Join-Path $PSScriptRoot 'models\hf'
-if (Test-Path $bundledHf) {
-    $env:HF_HOME = (Resolve-Path $bundledHf).Path
-    $env:HF_HUB_OFFLINE = '1'
-    Write-Host "使用内置模型缓存：$env:HF_HOME"
 }
 
 if (-not $NoBrowser) {
