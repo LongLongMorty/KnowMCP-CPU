@@ -44,7 +44,17 @@ class RapidOcrEngine(OcrEngine):
                     os.environ.setdefault("OMP_NUM_THREADS", str(self._num_threads))
                 from rapidocr_onnxruntime import RapidOCR
 
-                self._engine = RapidOCR(use_angle_cls=self._angle_cls)
+                kwargs = {}
+                if self._num_threads > 0:
+                    # RapidOCR's config.yaml pins intra_op_num_threads=-1 (all
+                    # cores) and ORT's own pool ignores OMP_NUM_THREADS, so the
+                    # cap must be passed explicitly. Measured: one engine used
+                    # ~21 cores regardless of OMP_NUM_THREADS; intra=2 used ~2.7.
+                    kwargs = {
+                        "intra_op_num_threads": self._num_threads,
+                        "inter_op_num_threads": 1,
+                    }
+                self._engine = RapidOCR(use_angle_cls=self._angle_cls, **kwargs)
         return self._engine
 
     def image_to_text(self, image: bytes) -> str:

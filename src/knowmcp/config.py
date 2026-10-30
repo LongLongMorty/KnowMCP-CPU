@@ -92,7 +92,7 @@ class EmbeddingSettings(BaseModel):
     # Path to a .gguf embedding model (empty = use model_name). GGUF must carry
     # its pooling type (Qwen3-Embedding sets last-token pooling).
     model_path: str = ""
-    # llama.cpp threads (0 = library default). For a 0.6B embedding model on CPU
+    # llama.cpp threads (0 = auto: physical cores, see hardware.py). For a 0.6B embedding model on CPU
     # ~4-8 threads is usually enough and keeps the host responsive.
     n_threads: int = 0
     n_ctx: int = 2048
@@ -110,7 +110,7 @@ class EmbeddingSettings(BaseModel):
     # Literal prefix text; overrides query_prompt_name when non-empty.
     # bge-*-zh-v1.5 (query instruction, only applied to queries).
     query_prompt: str = "为这个句子生成表示以用于检索相关文章："
-    # Cap torch compute threads (0 = leave the default). Prevents CPU
+    # Cap torch compute threads (0 = auto: physical cores). Prevents CPU
     # oversubscription when indexing + search + OCR run concurrently.
     num_threads: int = 0
     # Lightweight normalization before embedding (drop emoji, collapse
@@ -256,8 +256,8 @@ class OcrSettings(BaseModel):
     # Cache OCR results by image content hash (avoids re-OCR on re-index).
     cache_size: int = 1024
     cache_enabled: bool = True
-    # Cap ONNX Runtime compute threads for OCR (0 = default). Applied via
-    # OMP_NUM_THREADS before the OCR engine imports onnxruntime.
+    # ONNX Runtime intra-op threads per OCR engine, i.e. per parse worker
+    # (0 = auto: physical cores // max_workers). Passed to RapidOCR directly.
     num_threads: int = 0
 
 
@@ -268,7 +268,8 @@ class IndexingSettings(BaseModel):
     # Preserve the overlap used by the validated 132-query 480-char baseline.
     chunk_overlap: int = 166
     batch_size: int = 32
-    max_workers: int = 4
+    # Parse/OCR workers; 0 = auto from physical cores and RAM (see hardware.py).
+    max_workers: int = 0
     # Skip files larger than this. 100 MB default matches the shipped .env: real
     # PDFs/PPT decks are routinely 3-35 MB, and uploads stream to disk, so a
     # small default would reject normal material on a fresh install.

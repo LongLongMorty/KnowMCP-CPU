@@ -309,7 +309,7 @@ read_context(collection="myproject", chunk_id="<search 结果的 id>", before=1,
 | `KNOWMCP_OFFICE__ENABLED` / `__SOFFICE_PATH` / `__TIMEOUT` | `true` / 空(自动探测) / `120` | 旧版 `.doc/.ppt` 经 LibreOffice 转换（需本机装 LibreOffice） |
 | `KNOWMCP_INDEXING__CHUNK_SIZE` | `480` | 结构分块长度（字符）；dense sentence-transformers 在嵌入前使用模型 tokenizer 检查并二次切分超限块 |
 | `KNOWMCP_INDEXING__CHUNK_OVERLAP` | `166` | 分块重叠（字符，132 问验证配置）；二次切分时限制为当前片段长度的一半，确保前进 |
-| `KNOWMCP_INDEXING__MAX_WORKERS` | `4` | 并行解析线程数（CPU 内存紧张时调小） |
+| `KNOWMCP_INDEXING__MAX_WORKERS` | `0` | 解析/OCR 进程数；0=按物理核数和内存自动推算（实际值见 `health.resources`） |
 | `KNOWMCP_INDEXING__MAX_FILE_BYTES` | `104857600`(100MB) | 单文件大小上限（字节）；越大越慢，见 [资源调优说明](docs/PERFORMANCE.md) |
 | `KNOWMCP_INDEXING__MAX_CHUNKS_PER_FILE` | `20000` | 单文件最大分块数（0=不限）；超出截断并告警，兜底超大文档耗时 |
 | `KNOWMCP_INDEXING__INDEX_BATCH_FILES` / `__INDEX_BATCH_BYTES` | `64` / `64000000` | 分批解析+嵌入的窗口上限（文件数 / 源字节，0=不限）：峰值内存随窗口而非整目录增长 |

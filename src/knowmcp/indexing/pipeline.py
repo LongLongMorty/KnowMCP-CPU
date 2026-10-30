@@ -13,6 +13,7 @@ from pathlib import Path
 from ..chunking import ChunkSplitter
 from ..config import Settings
 from ..embeddings.base import EmbeddingProvider
+from ..hardware import resolve_resources
 from ..logging import get_logger
 from ..models import Chunk, ContentType, IndexStats
 from ..ocr import build_ocr
@@ -89,6 +90,9 @@ class IndexPipeline:
         splitter: ChunkSplitter | None = None,
         fetcher: WebFetcher | None = None,
     ) -> None:
+        # Fill auto (0) worker/OCR-thread settings before OCR and the parser
+        # pool read them; a no-op when App already resolved them.
+        resolve_resources(settings)
         self._settings = settings
         self._embedding = embedding
         self._store = store

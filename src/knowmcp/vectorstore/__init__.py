@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ..config import QdrantSettings, Settings
 from .base import SearchMode, VectorStore
-from .qdrant_store import QdrantVectorStore
 from .sqlite_store import SqliteVectorStore
+
+if TYPE_CHECKING:
+    from .qdrant_store import QdrantVectorStore
 
 __all__ = [
     "VectorStore",
@@ -13,6 +17,16 @@ __all__ = [
     "build_vector_store",
     "build_qdrant_store",
 ]
+
+
+def __getattr__(name: str):
+    # qdrant-client is optional (`pip install knowmcp[qdrant]`) and costs ~1s to
+    # import, so only load it when the Qdrant backend is actually used.
+    if name == "QdrantVectorStore":
+        from .qdrant_store import QdrantVectorStore
+
+        return QdrantVectorStore
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def build_vector_store(settings: Settings) -> VectorStore:
@@ -29,6 +43,13 @@ def build_vector_store(settings: Settings) -> VectorStore:
 
 
 def build_qdrant_store(settings: QdrantSettings) -> QdrantVectorStore:
+    try:
+        from .qdrant_store import QdrantVectorStore
+    except ImportError as exc:
+        raise RuntimeError(
+            "STORE__BACKEND=qdrant needs qdrant-client: pip install 'knowmcp[qdrant]' "
+            "(or qdrant-client>=1.10.0)"
+        ) from exc
     # 优先使用 path（本地文件存储），其次 location（:memory: 或远程）
     if settings.path:
         return QdrantVectorStore(path=settings.path, timeout=settings.timeout)
