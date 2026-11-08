@@ -1,12 +1,31 @@
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Sequence
+from difflib import SequenceMatcher
 
 from ..embeddings.base import EmbeddingProvider
 from ..filters import merge_filters, parse_filter_expr
 from ..models import ContentType, SearchFilter, SearchResult
 from ..rerank import NoopReranker, Reranker
 from ..vectorstore.base import SearchMode, VectorStore
+
+_NUMBER = re.compile(r"[+-]?\d+(?:[.,]\d+)*(?:[%％])?")
+_NEGATION = re.compile(r"\b(?:no|not|never|without)\b|[不无未非否]", re.IGNORECASE)
+_PERIOD = str.maketrans({"。": "."})
+
+
+def _near_key(text: str) -> tuple[str, str, tuple[str, ...], tuple[str, ...]] | None:
+    if "|" in text:
+        return None
+    normalized = " ".join(unicodedata.normalize("NFKC", text).split())
+    if not 100 <= len(normalized) <= 2000:
+        return None
+    # Only layout whitespace and equivalent full-stop styles may differ.
+    # Preserve all other original characters to avoid merging distinct facts.
+    strict = "".join(text.split()).translate(_PERIOD)
+    return normalized.translate(_PERIOD), strict, tuple(_NUMBER.findall(text)), tuple(_NEGATION.findall(text))
 
 
 def effective_mode(mode: SearchMode, supports_sparse: bool, keyword_search: bool) -> str:
@@ -28,6 +47,7 @@ class RetrievalService:
         max_per_source: int = 0,
         max_limit: int = 20,
         max_response_chars: int = 12_000,
+        near_dedup: bool = False,
     ) -> None:
         self._embedding = embedding
         self._store = store
@@ -37,6 +57,7 @@ class RetrievalService:
         self._max_per_source = max(0, max_per_source)
         self._max_limit = max(0, max_limit)
         self._max_response_chars = max(0, max_response_chars)
+        self._near_dedup = near_dedup
 
     @property
     def store(self) -> VectorStore:
@@ -169,16 +190,28 @@ class RetrievalService:
         ranked = self._limit_per_source(self._dedup(ranked))
         return self._apply_budget(ranked[:limit])
 
-    @staticmethod
-    def _dedup(results: list[SearchResult]) -> list[SearchResult]:
+    def _dedup(self, results: list[SearchResult]) -> list[SearchResult]:
         """Drop duplicate chunks (same text), keeping the highest-ranked one."""
         seen: set[str] = set()
         unique: list[SearchResult] = []
+        similar: dict[tuple[str, str], list[tuple[str, tuple[str, ...], tuple[str, ...]]]] = {}
         for result in results:
             key = (result.text or "").strip()
             if key in seen:
                 continue
             seen.add(key)
+            near = _near_key(result.text) if self._near_dedup else None
+            if near is not None:
+                normalized, strict, numbers, negation = near
+                group = similar.setdefault((result.collection, strict), [])
+                if any(
+                    numbers == old_numbers and negation == old_negation
+                    and min(len(normalized), len(old)) / max(len(normalized), len(old)) >= 0.95
+                    and SequenceMatcher(None, normalized, old, autojunk=False).ratio() >= 0.98
+                    for old, old_numbers, old_negation in group
+                ):
+                    continue
+                group.append((normalized, numbers, negation))
             unique.append(result)
         return unique
 

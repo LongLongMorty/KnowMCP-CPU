@@ -67,7 +67,75 @@ class IndexState:
     def delete_collection_info(self, collection: str) -> None:
         self.collection_info(collection)
         with self._lock, self._connection:
+            self._connection.execute("DELETE FROM index_recovery WHERE collection = ?", (collection,))
             self._connection.execute("DELETE FROM collection_info WHERE name = ?", (collection,))
+
+    def begin_recovery(
+        self, operation_id: str, collection: str, path: str, *, is_directory: bool,
+        include: list[str] | None, exclude: list[str] | None,
+        content_types: list[str] | None, force: bool, keep_synced: bool | None,
+        base_path: str | None = None,
+    ) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO index_recovery VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (operation_id, collection, path, base_path, int(is_directory),
+                 json.dumps(include) if include is not None else None,
+                 json.dumps(exclude) if exclude is not None else None,
+                 json.dumps(content_types) if content_types is not None else None,
+                 int(force), None if keep_synced is None else int(keep_synced),
+                 "pending", None, time.time()),
+            )
+
+    def list_recoveries(self, collection: str | None = None) -> list[dict]:
+        with self._lock:
+            if collection is None:
+                rows = self._connection.execute(
+                    "SELECT * FROM index_recovery ORDER BY created_at, id"
+                ).fetchall()
+            else:
+                rows = self._connection.execute(
+                    "SELECT * FROM index_recovery WHERE collection = ? ORDER BY created_at, id",
+                    (collection,),
+                ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["include"] = json.loads(item.pop("include_patterns")) if row["include_patterns"] is not None else None
+            item["exclude"] = json.loads(item.pop("exclude_patterns")) if row["exclude_patterns"] is not None else None
+            item["content_types"] = json.loads(item["content_types"]) if item["content_types"] is not None else None
+            item["is_directory"] = bool(item["is_directory"])
+            item["force"] = bool(item["force"])
+            if item["keep_synced"] is not None:
+                item["keep_synced"] = bool(item["keep_synced"])
+            result.append(item)
+        return result
+
+    def fail_recovery(self, operation_id: str, error: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "UPDATE index_recovery SET status = ?, error = ? WHERE id = ?",
+                ("error", error[:500], operation_id),
+            )
+
+    def complete_recovery(self, operation_id: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM index_recovery WHERE id = ?", (operation_id,))
+
+    def cancel_recoveries_for_source(self, collection: str, source: str) -> None:
+        """Cancel pending operations which would reintroduce a deleted document."""
+        source_path = Path(source)
+        with self._lock, self._connection:
+            rows = self._connection.execute(
+                "SELECT id, path, is_directory FROM index_recovery WHERE collection = ?",
+                (collection,),
+            ).fetchall()
+            ids = [
+                (row["id"],) for row in rows
+                if row["path"] == source
+                or (row["is_directory"] and Path(row["path"]) in source_path.parents)
+            ]
+            self._connection.executemany("DELETE FROM index_recovery WHERE id = ?", ids)
 
     # ------------------------------------------------------------ sync sources
 
@@ -177,6 +245,14 @@ class IndexState:
                 (collection,),
             ).fetchall()
         return [(row["source_path"], int(row["chunk_count"])) for row in rows]
+
+    def entries_with_hash(self, collection: str) -> list[tuple[str, str, int]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT source_path, file_hash, chunk_count FROM manifest WHERE collection = ?",
+                (collection,),
+            ).fetchall()
+        return [(row["source_path"], row["file_hash"], int(row["chunk_count"])) for row in rows]
 
     def get_hash(self, collection: str, source_path: str) -> str | None:
         with self._lock:

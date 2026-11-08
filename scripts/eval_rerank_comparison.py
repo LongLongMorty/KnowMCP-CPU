@@ -97,7 +97,7 @@ def main():
     print("This will take several minutes. Press Ctrl+C to cancel.")
 
     results = []
-    for i, variant in enumerate(VARIANTS, 1):
+    for variant in VARIANTS:
         summary = run_variant(variant, rebuild=True)
         if summary:
             results.append({"name": variant["name"], "desc": variant["desc"], **summary})

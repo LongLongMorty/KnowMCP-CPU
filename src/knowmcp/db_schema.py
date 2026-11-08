@@ -128,6 +128,24 @@ INDEX_MIGRATIONS = (
     _sql(
         """CREATE TABLE IF NOT EXISTS collection_info (name TEXT PRIMARY KEY, description TEXT NOT NULL)"""
     ),
+    _sql("""
+        CREATE TABLE index_recovery (
+            id TEXT PRIMARY KEY,
+            collection TEXT NOT NULL,
+            path TEXT NOT NULL,
+            base_path TEXT,
+            is_directory INTEGER NOT NULL,
+            include_patterns TEXT,
+            exclude_patterns TEXT,
+            content_types TEXT,
+            force INTEGER NOT NULL,
+            keep_synced INTEGER,
+            status TEXT NOT NULL,
+            error TEXT,
+            created_at REAL NOT NULL
+        );
+        CREATE INDEX ix_index_recovery_collection ON index_recovery(collection)
+    """),
 )
 VECTOR_MIGRATIONS = (
     _sql("""
