@@ -1,0 +1,721 @@
+{
+  "seed": 20261114,
+  "created_at": "2026-11-14T21:22:03+08:00",
+  "source": "data/eval/regression-v1",
+  "counts": {
+    "total": 95,
+    "dev": 57,
+    "test": 38,
+    "parity": 40,
+    "dev_tune": 17
+  },
+  "strata": {
+    "financial_contracts/mcq": {
+      "total": 2,
+      "dev": 1,
+      "test": 1
+    },
+    "financial_contracts/multi": {
+      "total": 13,
+      "dev": 8,
+      "test": 5
+    },
+    "financial_contracts/tf": {
+      "total": 5,
+      "dev": 3,
+      "test": 2
+    },
+    "financial_reports/mcq": {
+      "total": 2,
+      "dev": 1,
+      "test": 1
+    },
+    "financial_reports/multi": {
+      "total": 13,
+      "dev": 8,
+      "test": 5
+    },
+    "financial_reports/tf": {
+      "total": 5,
+      "dev": 3,
+      "test": 2
+    },
+    "insurance/mcq": {
+      "total": 5,
+      "dev": 3,
+      "test": 2
+    },
+    "insurance/multi": {
+      "total": 13,
+      "dev": 8,
+      "test": 5
+    },
+    "regulatory/mcq": {
+      "total": 2,
+      "dev": 1,
+      "test": 1
+    },
+    "regulatory/multi": {
+      "total": 13,
+      "dev": 8,
+      "test": 5
+    },
+    "regulatory/tf": {
+      "total": 5,
+      "dev": 3,
+      "test": 2
+    },
+    "research/mcq": {
+      "total": 2,
+      "dev": 1,
+      "test": 1
+    },
+    "research/multi": {
+      "total": 13,
+      "dev": 8,
+      "test": 5
+    },
+    "research/tf": {
+      "total": 2,
+      "dev": 1,
+      "test": 1
+    }
+  },
+  "dev": [
+    "fc_a_001",
+    "fc_a_002",
+    "fc_a_004",
+    "fc_a_006",
+    "fc_a_007",
+    "fc_a_009",
+    "fc_a_010",
+    "fc_a_011",
+    "fc_a_015",
+    "fc_a_017",
+    "fc_a_018",
+    "fc_a_020",
+    "fin_a_001",
+    "fin_a_002",
+    "fin_a_003",
+    "fin_a_004",
+    "fin_a_006",
+    "fin_a_008",
+    "fin_a_009",
+    "fin_a_010",
+    "fin_a_011",
+    "fin_a_014",
+    "fin_a_016",
+    "fin_a_020",
+    "ins_a_001",
+    "ins_a_005",
+    "ins_a_006",
+    "ins_a_009",
+    "ins_a_010",
+    "ins_a_011",
+    "ins_a_013",
+    "ins_a_014",
+    "ins_a_015",
+    "ins_a_016",
+    "ins_a_018",
+    "reg_a_001",
+    "reg_a_002",
+    "reg_a_003",
+    "reg_a_005",
+    "reg_a_009",
+    "reg_a_010",
+    "reg_a_011",
+    "reg_a_014",
+    "reg_a_015",
+    "reg_a_017",
+    "reg_a_018",
+    "reg_a_019",
+    "res_a_001",
+    "res_a_002",
+    "res_a_005",
+    "res_a_006",
+    "res_a_007",
+    "res_a_008",
+    "res_a_012",
+    "res_a_014",
+    "res_a_017",
+    "res_a_020"
+  ],
+  "test": [
+    "fc_a_003",
+    "fc_a_005",
+    "fc_a_008",
+    "fc_a_012",
+    "fc_a_013",
+    "fc_a_014",
+    "fc_a_016",
+    "fc_a_019",
+    "fin_a_005",
+    "fin_a_007",
+    "fin_a_012",
+    "fin_a_013",
+    "fin_a_015",
+    "fin_a_017",
+    "fin_a_018",
+    "fin_a_019",
+    "ins_a_002",
+    "ins_a_004",
+    "ins_a_007",
+    "ins_a_008",
+    "ins_a_012",
+    "ins_a_017",
+    "ins_a_019",
+    "reg_a_004",
+    "reg_a_006",
+    "reg_a_007",
+    "reg_a_008",
+    "reg_a_012",
+    "reg_a_013",
+    "reg_a_016",
+    "reg_a_020",
+    "res_a_004",
+    "res_a_009",
+    "res_a_011",
+    "res_a_013",
+    "res_a_015",
+    "res_a_016",
+    "res_a_019"
+  ],
+  "parity": [
+    "fc_a_002",
+    "fc_a_004",
+    "fc_a_006",
+    "fc_a_007",
+    "fc_a_010",
+    "fc_a_011",
+    "fc_a_015",
+    "fc_a_017",
+    "fc_a_020",
+    "fin_a_001",
+    "fin_a_002",
+    "fin_a_004",
+    "fin_a_006",
+    "fin_a_008",
+    "fin_a_010",
+    "fin_a_011",
+    "fin_a_016",
+    "fin_a_020",
+    "ins_a_001",
+    "ins_a_005",
+    "ins_a_006",
+    "ins_a_009",
+    "ins_a_011",
+    "ins_a_015",
+    "ins_a_018",
+    "reg_a_001",
+    "reg_a_002",
+    "reg_a_009",
+    "reg_a_010",
+    "reg_a_011",
+    "reg_a_015",
+    "reg_a_017",
+    "reg_a_018",
+    "res_a_001",
+    "res_a_002",
+    "res_a_006",
+    "res_a_007",
+    "res_a_008",
+    "res_a_014",
+    "res_a_020"
+  ],
+  "dev_tune": [
+    "fc_a_001",
+    "fc_a_009",
+    "fc_a_018",
+    "fin_a_003",
+    "fin_a_009",
+    "fin_a_014",
+    "ins_a_010",
+    "ins_a_013",
+    "ins_a_014",
+    "ins_a_016",
+    "reg_a_003",
+    "reg_a_005",
+    "reg_a_014",
+    "reg_a_019",
+    "res_a_005",
+    "res_a_012",
+    "res_a_017"
+  ],
+  "questions": {
+    "res_a_001": {
+      "qid": "res_a_001",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_002": {
+      "qid": "res_a_002",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_004": {
+      "qid": "res_a_004",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_005": {
+      "qid": "res_a_005",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_006": {
+      "qid": "res_a_006",
+      "category": "research",
+      "answer_format": "tf"
+    },
+    "res_a_007": {
+      "qid": "res_a_007",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_008": {
+      "qid": "res_a_008",
+      "category": "research",
+      "answer_format": "mcq"
+    },
+    "res_a_009": {
+      "qid": "res_a_009",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_011": {
+      "qid": "res_a_011",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_012": {
+      "qid": "res_a_012",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_013": {
+      "qid": "res_a_013",
+      "category": "research",
+      "answer_format": "tf"
+    },
+    "res_a_014": {
+      "qid": "res_a_014",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_015": {
+      "qid": "res_a_015",
+      "category": "research",
+      "answer_format": "mcq"
+    },
+    "res_a_016": {
+      "qid": "res_a_016",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_017": {
+      "qid": "res_a_017",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_019": {
+      "qid": "res_a_019",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "res_a_020": {
+      "qid": "res_a_020",
+      "category": "research",
+      "answer_format": "multi"
+    },
+    "fin_a_001": {
+      "qid": "fin_a_001",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_002": {
+      "qid": "fin_a_002",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_003": {
+      "qid": "fin_a_003",
+      "category": "financial_reports",
+      "answer_format": "tf"
+    },
+    "fin_a_004": {
+      "qid": "fin_a_004",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_005": {
+      "qid": "fin_a_005",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_006": {
+      "qid": "fin_a_006",
+      "category": "financial_reports",
+      "answer_format": "tf"
+    },
+    "fin_a_007": {
+      "qid": "fin_a_007",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_008": {
+      "qid": "fin_a_008",
+      "category": "financial_reports",
+      "answer_format": "mcq"
+    },
+    "fin_a_009": {
+      "qid": "fin_a_009",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_010": {
+      "qid": "fin_a_010",
+      "category": "financial_reports",
+      "answer_format": "tf"
+    },
+    "fin_a_011": {
+      "qid": "fin_a_011",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_012": {
+      "qid": "fin_a_012",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_013": {
+      "qid": "fin_a_013",
+      "category": "financial_reports",
+      "answer_format": "tf"
+    },
+    "fin_a_014": {
+      "qid": "fin_a_014",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_015": {
+      "qid": "fin_a_015",
+      "category": "financial_reports",
+      "answer_format": "mcq"
+    },
+    "fin_a_016": {
+      "qid": "fin_a_016",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_017": {
+      "qid": "fin_a_017",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_018": {
+      "qid": "fin_a_018",
+      "category": "financial_reports",
+      "answer_format": "tf"
+    },
+    "fin_a_019": {
+      "qid": "fin_a_019",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "fin_a_020": {
+      "qid": "fin_a_020",
+      "category": "financial_reports",
+      "answer_format": "multi"
+    },
+    "ins_a_001": {
+      "qid": "ins_a_001",
+      "category": "insurance",
+      "answer_format": "mcq"
+    },
+    "ins_a_002": {
+      "qid": "ins_a_002",
+      "category": "insurance",
+      "answer_format": "mcq"
+    },
+    "ins_a_004": {
+      "qid": "ins_a_004",
+      "category": "insurance",
+      "answer_format": "mcq"
+    },
+    "ins_a_005": {
+      "qid": "ins_a_005",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_006": {
+      "qid": "ins_a_006",
+      "category": "insurance",
+      "answer_format": "mcq"
+    },
+    "ins_a_007": {
+      "qid": "ins_a_007",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_008": {
+      "qid": "ins_a_008",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_009": {
+      "qid": "ins_a_009",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_010": {
+      "qid": "ins_a_010",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_011": {
+      "qid": "ins_a_011",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_012": {
+      "qid": "ins_a_012",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_013": {
+      "qid": "ins_a_013",
+      "category": "insurance",
+      "answer_format": "mcq"
+    },
+    "ins_a_014": {
+      "qid": "ins_a_014",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_015": {
+      "qid": "ins_a_015",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_016": {
+      "qid": "ins_a_016",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_017": {
+      "qid": "ins_a_017",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_018": {
+      "qid": "ins_a_018",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "ins_a_019": {
+      "qid": "ins_a_019",
+      "category": "insurance",
+      "answer_format": "multi"
+    },
+    "fc_a_001": {
+      "qid": "fc_a_001",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_002": {
+      "qid": "fc_a_002",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_003": {
+      "qid": "fc_a_003",
+      "category": "financial_contracts",
+      "answer_format": "tf"
+    },
+    "fc_a_004": {
+      "qid": "fc_a_004",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_005": {
+      "qid": "fc_a_005",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_006": {
+      "qid": "fc_a_006",
+      "category": "financial_contracts",
+      "answer_format": "tf"
+    },
+    "fc_a_007": {
+      "qid": "fc_a_007",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_008": {
+      "qid": "fc_a_008",
+      "category": "financial_contracts",
+      "answer_format": "mcq"
+    },
+    "fc_a_009": {
+      "qid": "fc_a_009",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_010": {
+      "qid": "fc_a_010",
+      "category": "financial_contracts",
+      "answer_format": "tf"
+    },
+    "fc_a_011": {
+      "qid": "fc_a_011",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_012": {
+      "qid": "fc_a_012",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_013": {
+      "qid": "fc_a_013",
+      "category": "financial_contracts",
+      "answer_format": "tf"
+    },
+    "fc_a_014": {
+      "qid": "fc_a_014",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_015": {
+      "qid": "fc_a_015",
+      "category": "financial_contracts",
+      "answer_format": "mcq"
+    },
+    "fc_a_016": {
+      "qid": "fc_a_016",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_017": {
+      "qid": "fc_a_017",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_018": {
+      "qid": "fc_a_018",
+      "category": "financial_contracts",
+      "answer_format": "tf"
+    },
+    "fc_a_019": {
+      "qid": "fc_a_019",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "fc_a_020": {
+      "qid": "fc_a_020",
+      "category": "financial_contracts",
+      "answer_format": "multi"
+    },
+    "reg_a_001": {
+      "qid": "reg_a_001",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_002": {
+      "qid": "reg_a_002",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_003": {
+      "qid": "reg_a_003",
+      "category": "regulatory",
+      "answer_format": "tf"
+    },
+    "reg_a_004": {
+      "qid": "reg_a_004",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_005": {
+      "qid": "reg_a_005",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_006": {
+      "qid": "reg_a_006",
+      "category": "regulatory",
+      "answer_format": "tf"
+    },
+    "reg_a_007": {
+      "qid": "reg_a_007",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_008": {
+      "qid": "reg_a_008",
+      "category": "regulatory",
+      "answer_format": "mcq"
+    },
+    "reg_a_009": {
+      "qid": "reg_a_009",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_010": {
+      "qid": "reg_a_010",
+      "category": "regulatory",
+      "answer_format": "tf"
+    },
+    "reg_a_011": {
+      "qid": "reg_a_011",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_012": {
+      "qid": "reg_a_012",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_013": {
+      "qid": "reg_a_013",
+      "category": "regulatory",
+      "answer_format": "tf"
+    },
+    "reg_a_014": {
+      "qid": "reg_a_014",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_015": {
+      "qid": "reg_a_015",
+      "category": "regulatory",
+      "answer_format": "mcq"
+    },
+    "reg_a_016": {
+      "qid": "reg_a_016",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_017": {
+      "qid": "reg_a_017",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_018": {
+      "qid": "reg_a_018",
+      "category": "regulatory",
+      "answer_format": "tf"
+    },
+    "reg_a_019": {
+      "qid": "reg_a_019",
+      "category": "regulatory",
+      "answer_format": "multi"
+    },
+    "reg_a_020": {
+      "qid": "reg_a_020",
+      "category": "regulatory",
+      "answer_format": "multi"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "created_at": "2026-11-14T21:22:03+08:00",
+  "seed": 20261114,
+  "counts": {
+    "total": 95,
+    "dev": 57,
+    "test": 38,
+    "parity": 40,
+    "dev_tune": 17
+  },
+  "files": {
+    "complex-pdf-reader-split.json": {
+      "sha256": "2352c5db7a64f71850756a0ca21b70cbc786486e5c1699fba4cf70eda734d7da",
+      "bytes": 15853,
+      "docs_copy": "docs/reppit/complex-pdf/complex-pdf-reader-split.json"
+    },
+    "complex-pdf-parity-set.json": {
+      "sha256": "5b33cc07933200e937689c823686e51460811261914c76f8a815efe1414c9308",
+      "bytes": 886,
+      "docs_copy": "docs/reppit/complex-pdf/complex-pdf-parity-set.json"
+    }
+  },
+  "notes": [
+    "Parity questions are a subset of dev; test is untouched.",
+    "dev_tune excludes parity and is the only split for prompt iteration.",
+    "Do not regenerate after reader runs start."
+  ]
+}

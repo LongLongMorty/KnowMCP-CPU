@@ -1,0 +1,82 @@
+{
+  "created_at": "2026-11-15T11:55:48+08:00",
+  "blind_set": "blind-v1",
+  "status": "run_once_frozen",
+  "reader": "reader-v3 + E3 + E4",
+  "backend": "dev-api",
+  "model": "deepseek-flash",
+  "model_version": "DeepSeek-V4.1-Flash-1017",
+  "results": {
+    "baseline": {
+      "option": {
+        "n": 40,
+        "accuracy": 0.85,
+        "macro_f1": 0.8727,
+        "f1_supported": 0.9455,
+        "f1_contradicted": 0.8,
+        "confusion": {
+          "supported": {
+            "supported": 26,
+            "contradicted": 1,
+            "insufficient": 2
+          },
+          "contradicted": {
+            "supported": 0,
+            "contradicted": 8,
+            "insufficient": 3
+          }
+        }
+      },
+      "answer": {
+        "answerable": 10,
+        "answered": 9,
+        "abstain": 1,
+        "exact_match": 8,
+        "exact_accuracy": 0.8,
+        "micro_precision": 1.0,
+        "micro_recall": 0.8966,
+        "micro_f1": 0.9455,
+        "macro_f1": 0.88
+      }
+    },
+    "e3e4": {
+      "option": {
+        "n": 40,
+        "accuracy": 0.975,
+        "macro_f1": 0.9695,
+        "f1_supported": 0.9825,
+        "f1_contradicted": 0.9565,
+        "confusion": {
+          "supported": {
+            "supported": 28,
+            "contradicted": 1,
+            "insufficient": 0
+          },
+          "contradicted": {
+            "supported": 0,
+            "contradicted": 11,
+            "insufficient": 0
+          }
+        }
+      },
+      "answer": {
+        "answerable": 10,
+        "answered": 10,
+        "abstain": 0,
+        "exact_match": 9,
+        "exact_accuracy": 0.9,
+        "micro_precision": 1.0,
+        "micro_recall": 0.9655,
+        "micro_f1": 0.9825,
+        "macro_f1": 0.98
+      }
+    }
+  },
+  "files": {
+    "blind_questions.json": "4c9b504c022ee09fc92c5c699f5b4a8802e1f9adfd5c01b9eaf2513cecf820b8",
+    "blind_labels.json": "3431d988979a666ead0dd02ffaac18d4554ffbec9036f18e68c5ab26834e025e",
+    "blind_split.json": "4fa361e3e2a99859db79beffdc63be877b7e30cc4011404eabe2741245771836",
+    "judgments_blind_e4": "0b5432cbc5144148e8e52ceb587ef1757646253c646c58dde92a153d487c0a3f",
+    "evidence_blind_e4": "478ae6175d2e5f6738fbf42387f8e2ff5c9e586fa1d6c9d5e5acc14f76e1e783"
+  }
+}

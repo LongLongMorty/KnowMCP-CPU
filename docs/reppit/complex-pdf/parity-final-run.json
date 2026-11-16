@@ -1,0 +1,113 @@
+{
+  "created_at": "2026-11-15T11:55:48+08:00",
+  "dataset": "parity 40",
+  "status": "locked_regression_final_run_api",
+  "reader": "reader-v3 + E3 + E4",
+  "backend": "dev-api",
+  "model": "deepseek-flash",
+  "model_version": "DeepSeek-V4.1-Flash-1017",
+  "results": {
+    "baseline": {
+      "option": {
+        "n": 128,
+        "accuracy": 0.7266,
+        "macro_f1": 0.8079,
+        "f1_supported": 0.8252,
+        "f1_contradicted": 0.7907,
+        "confusion": {
+          "supported": {
+            "supported": 59,
+            "contradicted": 3,
+            "insufficient": 17
+          },
+          "contradicted": {
+            "supported": 5,
+            "contradicted": 34,
+            "insufficient": 10
+          }
+        }
+      },
+      "answer": {
+        "answerable": 30,
+        "answered": 26,
+        "abstain": 4,
+        "exact_match": 14,
+        "exact_accuracy": 0.4667,
+        "micro_precision": 0.9057,
+        "micro_recall": 0.75,
+        "micro_f1": 0.8205,
+        "macro_f1": 0.7175
+      }
+    },
+    "e3": {
+      "option": {
+        "n": 128,
+        "accuracy": 0.8047,
+        "macro_f1": 0.8509,
+        "f1_supported": 0.8667,
+        "f1_contradicted": 0.8352,
+        "confusion": {
+          "supported": {
+            "supported": 65,
+            "contradicted": 4,
+            "insufficient": 10
+          },
+          "contradicted": {
+            "supported": 6,
+            "contradicted": 38,
+            "insufficient": 5
+          }
+        }
+      },
+      "answer": {
+        "answerable": 30,
+        "answered": 27,
+        "abstain": 3,
+        "exact_match": 16,
+        "exact_accuracy": 0.5333,
+        "micro_precision": 0.8929,
+        "micro_recall": 0.7812,
+        "micro_f1": 0.8333,
+        "macro_f1": 0.7308
+      }
+    },
+    "e3e4": {
+      "option": {
+        "n": 128,
+        "accuracy": 0.8125,
+        "macro_f1": 0.8547,
+        "f1_supported": 0.8742,
+        "f1_contradicted": 0.8352,
+        "confusion": {
+          "supported": {
+            "supported": 66,
+            "contradicted": 4,
+            "insufficient": 9
+          },
+          "contradicted": {
+            "supported": 6,
+            "contradicted": 38,
+            "insufficient": 5
+          }
+        }
+      },
+      "answer": {
+        "answerable": 30,
+        "answered": 27,
+        "abstain": 3,
+        "exact_match": 16,
+        "exact_accuracy": 0.5333,
+        "micro_precision": 0.8947,
+        "micro_recall": 0.7969,
+        "micro_f1": 0.843,
+        "macro_f1": 0.7408
+      }
+    }
+  },
+  "files": {
+    "judgments_parity_e4": "d718175fb9488ac010888ce4402a0e902be9e11b9207dda7245792ed10f9101b",
+    "evidence_parity_e4": "d473a4f0d93a4ee2546a4fa82759086e2725fdd40b936ebdfed51f1b88df103d",
+    "blind_lock": "522d2ef00dd0894bb62329320777b11900ef619ef8091a9a260aef5139853849"
+  },
+  "note": "API run only; customer local full DeepSeek parity still pending."
+}

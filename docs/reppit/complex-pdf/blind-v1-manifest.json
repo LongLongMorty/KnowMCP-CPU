@@ -1,0 +1,37 @@
+{
+  "created_at": "2026-11-15T11:39:34+08:00",
+  "status": "frozen_before_any_reader_run",
+  "source": "data/eval/blind-v1",
+  "counts": {
+    "questions": 10,
+    "options": 40,
+    "measured_options": 40,
+    "answerable": 10
+  },
+  "by_category": {
+    "research": 2,
+    "financial_reports": 2,
+    "insurance": 2,
+    "financial_contracts": 2,
+    "regulatory": 2
+  },
+  "files": {
+    "blind_questions.json": {
+      "sha256": "4c9b504c022ee09fc92c5c699f5b4a8802e1f9adfd5c01b9eaf2513cecf820b8",
+      "bytes": 6471
+    },
+    "blind_labels.json": {
+      "sha256": "3431d988979a666ead0dd02ffaac18d4554ffbec9036f18e68c5ab26834e025e",
+      "bytes": 7955
+    },
+    "blind_split.json": {
+      "sha256": "4fa361e3e2a99859db79beffdc63be877b7e30cc4011404eabe2741245771836",
+      "bytes": 1183
+    }
+  },
+  "rules": [
+    "No reader run before this manifest is frozen.",
+    "Do not tune on blind-v1; run once for acceptance.",
+    "Keep parity 40 locked as a separate regression."
+  ]
+}
