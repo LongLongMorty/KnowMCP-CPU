@@ -20,8 +20,9 @@
   （RapidOCR，ONNX Runtime + 自带模型，纯 CPU 离线）；结果按图片内容 hash 缓存（`data/ocr_cache.db`），
   重复索引不重复识别；不可用时自动跳过，不影响其它类型。
 - **混合检索**：稠密语义 + 稀疏向量（`bge-m3`）或 SQLite FTS5 关键词（可选），RRF 融合。
+- **复杂 PDF RAG 评测**：五类文档 100 题 / 356 个有效选项，blind-v2 40 题冻结盲测；Reader 选项 macro-F1 97.2%、答案 exact 87.5%、micro-F1 96.8%（API 侧），详见「[复杂 PDF RAG 端到端评测](#复杂-pdf-rag-端到端评测2026-11)」。
 - **过滤表达式**：`type=code AND lang=python AND path^=src/`，支持类型/语言/路径/source/元数据。
-- **结果重排**：默认词法重排（无依赖），可切换交叉编码器 `bge-reranker-v2-m3`；支持跨库检索。
+- **结果重排**：默认词法重排（无依赖），可切换交叉编码器 `bge-reranker-v2-m3`；支持跨库检索。CPU 上交叉编码器约 3.9–4.8 秒/检索调用，默认不开启。
 - **增量索引 + 去重**：基于内容 hash，仅重索引变更文件，删除同步清理；**同集合内相同内容的文件只入库一份**（副本/改名），**检索结果也按内容去重**（含跨库）。
 - **抽取质量自检 + 自动重抽**：索引时统计替换符/异常脚本字符比例，疑似乱码的文件会在 `index_path` 返回的
   `low_quality_files` 中列出并告警；**若某 PDF 被判为乱码（如内嵌字体缺 ToUnicode），会自动改用整页 OCR 重抽并重新分块**
@@ -461,6 +462,29 @@ Qwen3-Embedding-0.6B 0.637、bge-base-zh **0.536**、bge-small-zh 0.524。即词
 体积约 0.4GB、无需 torch，但 **CPU 建库慢 ~30×**（312MB ≈ 23 分钟）——大库或频繁重建时用 bge-small。
 408 实验只比较上述三模型，不能据此判断 harrier 或 bge-m3。关键词融合与交叉编码器重排的对比见 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)：两者在 408 集上都没有超过默认的 dense + 词法重排。复现：
 `python scripts/eval_retrieval.py --corpus test --queries scripts/eval_queries_test.json --rebuild`。
+
+### 复杂 PDF RAG 端到端评测（2026-11）
+
+在五类复杂 PDF（研究、财报、保险、合同、监管）上建立分层评测：23 份文档、100 题 / 356 个有效选项；`dev/dev_tune/parity/test/blind` 分离并冻结 lock。blind-v2 为 40 题 / 140 选项，A/B 独立标注 Cohen's kappa=1.0，C 抽检通过，冻结后只跑一次。
+
+Reader 使用 DeepSeek-V4.1-Flash API，`reader-v3` + E3 定向补查 + E4 邻页扩展：
+
+| 集合 | 选项 accuracy | 选项 macro-F1 | 答案 exact | 答案 micro-F1 |
+| --- | ---: | ---: | ---: | ---: |
+| blind-v2（40 题/140 选项） | **95.7%** | **97.2%** | **35/40（87.5%）** | **96.8%** |
+| parity（40 题/128 选项，回归） | 81.3% | 85.5% | 16/30（53.3%） | 84.3% |
+| test（38 题/125 选项，已观察） | 86.4% | 89.5% | 23/29（79.3%） | 92.0% |
+
+- blind-v2 引用结构有效 196/196；答案 exact 95% CI 约 73.9%–94.5%（40 题，样本仍小）。
+- `parity`/`test` 是已观察回归集，不是干净盲测；上述结果来自 API 侧，客户本地满血版尚未完成同口径复验。
+- 检索层补充实验：FTS5 关键词 + 邻页扩展提升了证据覆盖，但未提升最终 Reader 指标，暂不采纳；keyword + cross-encoder 在 parity 上提升明显，但 CPU 约 3.9–4.8 秒/检索调用，暂不设为默认。
+
+报告与复现：
+
+- [最终验收报告](docs/reppit/complex-pdf/acceptance-final.md)
+- [数据账目](docs/reppit/complex-pdf/dataset-ledger.md)
+- [关键词 + 邻页实验](docs/reppit/complex-pdf/retrieval-keyword-neighbor.md)
+- [cross-encoder 重排实验](docs/reppit/complex-pdf/cross-encoder-rerank.md)
 
 ### GGUF / llama.cpp（Qwen3-Embedding 量化）
 

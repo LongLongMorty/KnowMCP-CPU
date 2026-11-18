@@ -4,6 +4,7 @@ import hashlib
 import os
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -228,20 +229,51 @@ class IndexPipeline:
         force: bool = False,
         base: str | Path | None = None,
         progress: ProgressReporter | None = None,
+        _recovery_id: str | None = None,
+        _keep_synced: bool | None = None,
     ) -> IndexStats:
         with self._collection_lock(collection), indexing_priority(
             self._settings.indexing.low_priority
         ):
-            return self._index_path(
-                collection,
-                path,
-                include=include,
-                exclude=exclude,
-                content_types=content_types,
-                force=force,
-                base=base,
-                progress=progress,
-            )
+            target = Path(path).expanduser().resolve()
+            self._check_allowed(target)
+            durable = self._settings.store.backend.lower() == "sqlite"
+            operation_id = _recovery_id
+            if durable and operation_id is None:
+                operation_id = uuid.uuid4().hex
+                self._state.begin_recovery(
+                    operation_id, collection, str(target), is_directory=target.is_dir(),
+                    include=list(include) if include is not None else None,
+                    exclude=list(exclude) if exclude is not None else None,
+                    content_types=[ct.value for ct in content_types] if content_types is not None else None,
+                    force=force, keep_synced=_keep_synced,
+                    base_path=str(Path(base).expanduser().resolve()) if base is not None else None,
+                )
+            if _recovery_id is not None and not any(
+                item["id"] == _recovery_id for item in self._state.list_recoveries(collection)
+            ):
+                raise ValueError("Recovery operation was cancelled")
+            try:
+                stats = self._index_path(
+                    collection, target, include=include, exclude=exclude,
+                    content_types=content_types, force=force, base=base, progress=progress,
+                )
+                if operation_id is not None:
+                    if stats.errors or stats.failed_files:
+                        self._state.fail_recovery(operation_id, "; ".join(stats.errors) or "Indexing failed")
+                    else:
+                        if _keep_synced and target.is_dir():
+                            self._state.register_source(
+                                collection, str(target), include=list(include) if include else None,
+                                exclude=list(exclude) if exclude else None,
+                                content_types=[ct.value for ct in content_types] if content_types else None,
+                            )
+                        self._state.complete_recovery(operation_id)
+                return stats
+            except Exception as exc:
+                if operation_id is not None:
+                    self._state.fail_recovery(operation_id, str(exc))
+                raise
 
     def _index_path(
         self,
@@ -485,17 +517,18 @@ class IndexPipeline:
 
     def delete_document(self, collection: str, source: str) -> None:
         with self._collection_lock(collection):
+            self._state.cancel_recoveries_for_source(collection, source)
             self._store.delete_by_source(collection, source)
             self._state.remove(collection, source)
 
     def delete_collection(self, collection: str) -> None:
         with self._collection_lock(collection):
+            self._state.delete_collection_info(collection)
             self._store.delete_collection(collection)
             for source in list(self._state.sources(collection)):
                 self._state.remove(collection, source)
             # Otherwise the next reconcile would silently re-create it.
             self._state.unregister_source(collection)
-            self._state.delete_collection_info(collection)
 
     def heal_missing(self, collection: str, root: str | Path) -> int:
         """Forget manifest entries under *root* whose vectors are missing or
@@ -509,27 +542,38 @@ class IndexPipeline:
         startup can be huge. The user is pointed at the migration script /
         ``force=true`` instead.
         """
-        counts = self._store.source_counts(collection)
-        if counts is None:
-            return 0
         root_str = str(Path(root).expanduser().resolve()).rstrip("\\/")
-        if not counts:
-            logger.warning(
-                "Collection '%s' has manifest entries under %s but no vectors in the "
-                "store; skipping auto-heal to avoid a silent full re-index. Run "
-                "scripts/migrate_qdrant_to_sqlite.py or re-index with force=true if this "
-                "is expected.",
-                collection,
-                root_str,
-            )
-            return 0
         prefix = root_str + os.sep
         reset = 0
         with self._collection_lock(collection):
-            for source, chunk_count in self._state.entries(collection):
+            versions = self._store.source_versions(collection)
+            counts = self._store.source_counts(collection) if versions is None else {
+                source: sum(hashes.values()) for source, hashes in versions.items()
+            }
+            if counts is None:
+                return 0
+            if not counts:
+                logger.warning(
+                    "Collection '%s' has manifest entries under %s but no vectors in the "
+                    "store; skipping auto-heal to avoid a silent full re-index. Run "
+                    "scripts/migrate_qdrant_to_sqlite.py or re-index with force=true if this "
+                    "is expected.",
+                    collection,
+                    root_str,
+                )
+                return 0
+            entries = self._state.entries_with_hash(collection)
+            known = {source for source, _, _ in entries}
+            for source in counts.keys() - known:
+                if source == root_str or source.startswith(prefix):
+                    logger.warning("Collection '%s': source has vectors but no manifest: %s", collection, source)
+            for source, file_hash, chunk_count in entries:
                 if source != root_str and not source.startswith(prefix):
                     continue
-                if counts.get(source, 0) != chunk_count:
+                expected_versions = {file_hash: chunk_count} if chunk_count else {}
+                mismatch = (versions.get(source, {}) != expected_versions if versions is not None
+                            else counts.get(source, 0) != chunk_count)
+                if mismatch and Path(source).is_file():
                     self._state.remove(collection, source)
                     reset += 1
         if reset:

@@ -46,6 +46,7 @@ class App:
             candidate_multiplier=multiplier,
             min_score=settings.retrieval.min_score,
             max_per_source=settings.retrieval.max_per_source,
+            near_dedup=settings.retrieval.near_dedup,
             max_limit=settings.retrieval.max_limit,
             max_response_chars=settings.retrieval.max_response_chars,
         )

@@ -1,0 +1,144 @@
+{
+  "frozen_at": "2026-11-14T20:59:39+08:00",
+  "description": "Five-category complex-PDF retrieval regression set (labels, questions, decompositions, results).",
+  "categories": {
+    "research": {
+      "measured": 52,
+      "total": 70,
+      "fact_mode": "not decomposed"
+    },
+    "financial_reports": {
+      "measured": 50,
+      "total": 50,
+      "fact_mode": "per_fact"
+    },
+    "insurance": {
+      "measured": 70,
+      "total": 80,
+      "fact_mode": "per_fact"
+    },
+    "financial_contracts": {
+      "measured": 70,
+      "total": 70,
+      "fact_mode": "per_fact"
+    },
+    "regulatory": {
+      "measured": 67,
+      "total": 70,
+      "fact_mode": "per_fact + cross-collection"
+    }
+  },
+  "known_issues": [
+    "insurance ins_a_003 A/B/C option text is identical; question is single-choice.",
+    "financial_contracts text03_part1.pdf p1 and text13.pdf p1 have no text layer; evidence relies on OCR/index text.",
+    "regulatory csrc_0271/csrc_0262 are representative cases, not confirmed original question references.",
+    "regulatory labels for 3 options remain unmeasured: reg_a_012 C, reg_a_017 C/D.",
+    "Several query rewrites were added after observing misses; they are development-set tuning.",
+    "All labels were author-reviewed but not independently human-reviewed."
+  ],
+  "commands": [
+    ".cache/research-option-eval.py",
+    ".cache/financial-twenty-strategy-eval.py",
+    ".cache/financial-twenty-equivalence-check.py",
+    ".cache/insurance-twenty-eval.py",
+    ".cache/contracts-twenty-eval.py",
+    ".cache/contracts-fact-check-v2.py",
+    ".cache/regulatory-twenty-eval.py",
+    ".cache/regulatory-supplement-eval.py",
+    ".cache/regulatory-cross-eval.py"
+  ],
+  "files": {
+    "labels/complex-pdf-research-visual-labels-v2.json": {
+      "sha256": "5b4a20ad842f130cd564b1a4e6660a077c560f7c6afcdc0839bba9306f6670cb",
+      "bytes": 20195
+    },
+    "labels/complex-pdf-financial_reports-visual-labels-v2.json": {
+      "sha256": "d3bae67ae149b080b975e2106d710701566797e492efd0e10c2ebdc9ee3364e2",
+      "bytes": 24989
+    },
+    "labels/complex-pdf-insurance-visual-labels-v5.json": {
+      "sha256": "d5174796189a32d70208372190688913266842ead0c1298201829c5d299f6bfb",
+      "bytes": 35209
+    },
+    "labels/complex-pdf-financial_contracts-visual-labels-v2.json": {
+      "sha256": "269a3a20981de47fb86999dd70a75ec7e8eadfa7f7495abbcc072893014e67eb",
+      "bytes": 25474
+    },
+    "labels/complex-pdf-regulatory-visual-labels-v4.json": {
+      "sha256": "2c05be0b41e0f40acc57bc257e28298ab09312342f1f11b0310f3e11f0ca0d06",
+      "bytes": 25594
+    },
+    "questions/research_questions.json": {
+      "sha256": "f7410b5e66997c7c3daa75c4d2a18f4be5b97ab4411e07fb5cc8a12b01500f44",
+      "bytes": 12524
+    },
+    "questions/financial_reports_questions.json": {
+      "sha256": "19aee3cc19116f507563d9345c4552a55e99ddf9176bb64b9adfc4c5ef6af4af",
+      "bytes": 13667
+    },
+    "questions/insurance_questions.json": {
+      "sha256": "68f0a1c439937f4e731973704d591f0cafa67f53566f007cf4bc080c5d09d17b",
+      "bytes": 15591
+    },
+    "questions/financial_contracts_questions.json": {
+      "sha256": "b360116906244b916bee85730dec2dab5bb34c27cbcd31d186ece94c04248d52",
+      "bytes": 12751
+    },
+    "questions/regulatory_questions.json": {
+      "sha256": "7f2354a2d15df35ef3937dfa7f9086c69a97dc4958081a895820a5079f6ee85a",
+      "bytes": 17911
+    },
+    "decompositions/complex-pdf-financial-twenty-decomposition.json": {
+      "sha256": "d841dd9a3e4f638c24b1b38b9af4133158950cc60c4bc54e12265202b3e658d8",
+      "bytes": 12363
+    },
+    "decompositions/complex-pdf-insurance-twenty-decomposition.json": {
+      "sha256": "71363c770704967d733547109c6120fb37e6dc0922c2e5d13b5d33d302c45e0c",
+      "bytes": 16605
+    },
+    "decompositions/complex-pdf-financial-contracts-twenty-decomposition.json": {
+      "sha256": "cd93620ba1186c27012345e7741056dbd29e99d061129c2c8f3f82c77f34d3c6",
+      "bytes": 17097
+    },
+    "decompositions/complex-pdf-regulatory-twenty-decomposition.json": {
+      "sha256": "849b9bdc8c83b5c0c82ec3908b862f18fc4f9245e259fccd72da14c62084b3a1",
+      "bytes": 7598
+    },
+    "results/complex-pdf-research-option-eval.json": {
+      "sha256": "7641a15eeaed593fba4f37298bbfe43f5748a847eb0e2f17ec2b82bd6a1fc1a3",
+      "bytes": 10820
+    },
+    "results/complex-pdf-financial-twenty-strategy.json": {
+      "sha256": "dbb779d3d057df9652bbc16fb8e48bffe81947762b599e822a975b30b2b2c6cf",
+      "bytes": 3742670
+    },
+    "results/complex-pdf-insurance-twenty-eval.json": {
+      "sha256": "e9e077a9733a3eef0599f666369efbf1084cd0517d761b6e9489684f80f5e1e9",
+      "bytes": 326359
+    },
+    "results/complex-pdf-financial-contracts-twenty-eval.json": {
+      "sha256": "0e543121a3d3d88656bca9f720224f3fb8eb26e1ab687ab7ddb9f935bf251dfa",
+      "bytes": 1854192
+    },
+    "results/complex-pdf-financial-contracts-twenty-facts-v2.json": {
+      "sha256": "c8b292d8c54124163eea0845e77d1cf7afed82d4dc1937c57373937d86de0e7d",
+      "bytes": 103169
+    },
+    "results/complex-pdf-regulatory-twenty-eval.json": {
+      "sha256": "3563926ad9855ea7163990947cbc1dec5979fd7a336971da5977eb623a434a2e",
+      "bytes": 288377
+    },
+    "results/complex-pdf-regulatory-supplement-eval.json": {
+      "sha256": "bab0659928d667bfac3c2d52456daceedf87ea19fb155e7048cd3c10133e331f",
+      "bytes": 709771
+    },
+    "results/complex-pdf-regulatory-cross-eval.json": {
+      "sha256": "ce5fa41d4ab77b0bfbd2e1a656f5eb79c12b8581bbc58819496f3d46880ce7bb",
+      "bytes": 5478
+    },
+    "results/complex-pdf-regression-review.json": {
+      "sha256": "1ee53391a05b99b10f8953103e7d344d3256aa54600cdfd6c5e838dd51534b21",
+      "bytes": 2508
+    }
+  }
+}

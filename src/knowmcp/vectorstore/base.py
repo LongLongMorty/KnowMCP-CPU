@@ -76,6 +76,10 @@ class VectorStore(ABC):
         then skip manifest/store consistency checks."""
         return None
 
+    def source_versions(self, collection: str) -> dict[str, dict[str, int]] | None:
+        """Counts by source and file hash, or None if unsupported."""
+        return None
+
     def health(self) -> dict:
         return {"backend": type(self).__name__}
 

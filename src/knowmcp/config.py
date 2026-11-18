@@ -151,6 +151,8 @@ class RetrievalSettings(BaseModel):
     min_score: float = 0.0
     # Max chunks returned per source document (0 = unlimited) — keeps results diverse.
     max_per_source: int = 0
+    # Optional conservative layout-only near-duplicate suppression.
+    near_dedup: bool = False
     # Hard cap on results per query, regardless of the client's `limit` (0 = no cap).
     # Protects agent context from a runaway `limit`.
     max_limit: int = 20

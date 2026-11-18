@@ -85,12 +85,12 @@ class SyncService:
     ) -> IndexStats:
         """Index *path*; if it is a folder and keep_synced (default from
         settings), register it so it stays in sync afterwards."""
-        stats = self._pipeline.index_path(
-            collection, path, include=include, exclude=exclude,
-            content_types=content_types, force=force, progress=progress,
-        )
         if keep_synced is None:
             keep_synced = self._settings.sync.enabled and self._settings.sync.register_on_index
+        stats = self._pipeline.index_path(
+            collection, path, include=include, exclude=exclude,
+            content_types=content_types, force=force, progress=progress, _keep_synced=keep_synced,
+        )
         types = [ct.value for ct in content_types] if content_types else None
         if keep_synced and self.register(
             collection, path, include=include, exclude=exclude, content_types=types
@@ -181,11 +181,34 @@ class SyncService:
 
     def start(self) -> None:
         sync = self._settings.sync
-        if not sync.enabled or self._thread is not None:
+        if self._thread is not None:
+            return
+        if self._state.list_recoveries():
+            self._tasks.submit(self.recover_interrupted, label="恢复中断的索引")
+        if not sync.enabled:
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="knowmcp-sync", daemon=True)
         self._thread.start()
+
+    def recover_interrupted(self) -> dict:
+        results = []
+        for item in self._state.list_recoveries():
+            try:
+                stats = self._pipeline.index_path(
+                    item["collection"], item["path"], force=True,
+                    include=item["include"], exclude=item["exclude"],
+                    content_types=[ContentType(value) for value in item["content_types"]]
+                    if item["content_types"] is not None else None,
+                    base=item["base_path"],
+                    _recovery_id=item["id"], _keep_synced=item["keep_synced"],
+                )
+                results.append({"path": item["path"], "errors": stats.errors})
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Interrupted indexing recovery failed: %s", item["path"])
+                self._state.fail_recovery(item["id"], str(exc))
+                results.append({"path": item["path"], "status": "error", "error": str(exc)})
+        return {"results": results}
 
     def _loop(self) -> None:
         sync = self._settings.sync
@@ -214,4 +237,5 @@ class SyncService:
             "last_run_at": self._last_run_at,
             "next_run_at": self._next_run_at if self._thread is not None else None,
             "sources": self.sources(collection),
+            "recoveries": self._state.list_recoveries(collection),
         }

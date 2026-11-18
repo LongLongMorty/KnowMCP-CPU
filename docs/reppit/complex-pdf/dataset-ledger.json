@@ -1,0 +1,404 @@
+{
+  "source": "data/eval/regression-v2",
+  "counts": {
+    "questions_total": 100,
+    "questions_measurable": 95,
+    "questions_answerable": 73,
+    "questions_excluded": 1,
+    "options_original": 360,
+    "options_active": 356,
+    "options_measured": 309,
+    "options_unmeasured_active": 47
+  },
+  "categories": {
+    "research": {
+      "questions_total": 20,
+      "questions_measurable": 17,
+      "questions_excluded": [],
+      "questions_active_unmeasured": 3,
+      "questions_answerable": 10,
+      "options_total": 70,
+      "options_active": 70,
+      "options_measured": 52,
+      "options_unmeasured_active": 18,
+      "answer_formats": {
+        "multi": 13,
+        "tf": 5,
+        "mcq": 2
+      }
+    },
+    "financial_reports": {
+      "questions_total": 20,
+      "questions_measurable": 20,
+      "questions_excluded": [],
+      "questions_active_unmeasured": 0,
+      "questions_answerable": 10,
+      "options_total": 70,
+      "options_active": 70,
+      "options_measured": 50,
+      "options_unmeasured_active": 20,
+      "answer_formats": {
+        "multi": 13,
+        "tf": 5,
+        "mcq": 2
+      }
+    },
+    "insurance": {
+      "questions_total": 20,
+      "questions_measurable": 18,
+      "questions_excluded": [
+        "ins_a_003"
+      ],
+      "questions_active_unmeasured": 1,
+      "questions_answerable": 17,
+      "options_total": 80,
+      "options_active": 76,
+      "options_measured": 70,
+      "options_unmeasured_active": 6,
+      "answer_formats": {
+        "mcq": 7,
+        "multi": 13
+      }
+    },
+    "financial_contracts": {
+      "questions_total": 20,
+      "questions_measurable": 20,
+      "questions_excluded": [],
+      "questions_active_unmeasured": 0,
+      "questions_answerable": 18,
+      "options_total": 70,
+      "options_active": 70,
+      "options_measured": 70,
+      "options_unmeasured_active": 0,
+      "answer_formats": {
+        "multi": 13,
+        "tf": 5,
+        "mcq": 2
+      }
+    },
+    "regulatory": {
+      "questions_total": 20,
+      "questions_measurable": 20,
+      "questions_excluded": [],
+      "questions_active_unmeasured": 0,
+      "questions_answerable": 18,
+      "options_total": 70,
+      "options_active": 70,
+      "options_measured": 67,
+      "options_unmeasured_active": 3,
+      "answer_formats": {
+        "multi": 13,
+        "tf": 5,
+        "mcq": 2
+      }
+    }
+  },
+  "splits": {
+    "dev": {
+      "questions": 57,
+      "by_category": {
+        "financial_reports": 12,
+        "research": 10,
+        "insurance": 11,
+        "regulatory": 12,
+        "financial_contracts": 12
+      },
+      "options": 208,
+      "measured_options": 184,
+      "answerable_questions": 44,
+      "quality_flags": {
+        "verified_case": 2,
+        "ocr_only_cover": 2
+      },
+      "relation": "dev_tune + parity"
+    },
+    "dev_tune": {
+      "questions": 17,
+      "by_category": {
+        "financial_contracts": 3,
+        "financial_reports": 3,
+        "regulatory": 4,
+        "research": 3,
+        "insurance": 4
+      },
+      "options": 62,
+      "measured_options": 56,
+      "answerable_questions": 14,
+      "quality_flags": {
+        "verified_case": 2
+      },
+      "relation": "dev - parity"
+    },
+    "parity": {
+      "questions": 40,
+      "by_category": {
+        "financial_reports": 9,
+        "research": 7,
+        "insurance": 7,
+        "financial_contracts": 9,
+        "regulatory": 8
+      },
+      "options": 146,
+      "measured_options": 128,
+      "answerable_questions": 30,
+      "quality_flags": {
+        "ocr_only_cover": 2
+      },
+      "relation": "subset of dev; locked regression"
+    },
+    "test": {
+      "questions": 38,
+      "by_category": {
+        "financial_contracts": 8,
+        "regulatory": 8,
+        "insurance": 7,
+        "financial_reports": 8,
+        "research": 7
+      },
+      "options": 138,
+      "measured_options": 125,
+      "answerable_questions": 29,
+      "quality_flags": {
+        "proxy_case": 2,
+        "ocr_only_cover": 1
+      },
+      "relation": "held-out from dev; observed in v2/v3"
+    }
+  },
+  "flags": {
+    "dev_tune": [
+      {
+        "qid": "reg_a_019",
+        "option": "B",
+        "flags": [
+          "verified_case"
+        ],
+        "status": "supported"
+      },
+      {
+        "qid": "reg_a_019",
+        "option": "D",
+        "flags": [
+          "verified_case"
+        ],
+        "status": "supported"
+      }
+    ],
+    "parity": [
+      {
+        "qid": "fc_a_004",
+        "option": "B",
+        "flags": [
+          "ocr_only_cover"
+        ],
+        "status": "contradicted"
+      },
+      {
+        "qid": "fc_a_015",
+        "option": "A",
+        "flags": [
+          "ocr_only_cover"
+        ],
+        "status": "supported"
+      }
+    ],
+    "test": [
+      {
+        "qid": "fc_a_008",
+        "option": "D",
+        "flags": [
+          "ocr_only_cover"
+        ],
+        "status": "supported"
+      },
+      {
+        "qid": "reg_a_016",
+        "option": "C",
+        "flags": [
+          "proxy_case"
+        ],
+        "status": "contradicted"
+      },
+      {
+        "qid": "reg_a_016",
+        "option": "D",
+        "flags": [
+          "proxy_case"
+        ],
+        "status": "supported"
+      }
+    ]
+  },
+  "hashes": {
+    "regression_v2_manifest": "9932c6156ec5b4e2b8e4ee8381cb724b1a24ef0df5a5a5e9c0cadeabcf69cdd7",
+    "reader_split": "2352c5db7a64f71850756a0ca21b70cbc786486e5c1699fba4cf70eda734d7da",
+    "parity_set": "5b33cc07933200e937689c823686e51460811261914c76f8a815efe1414c9308",
+    "blind_lock": "522d2ef00dd0894bb62329320777b11900ef619ef8091a9a260aef5139853849"
+  },
+  "format_counts": {
+    "multi": 65,
+    "tf": 20,
+    "mcq": 15
+  },
+  "questions_breakdown": {
+    "zero_measured": [
+      {
+        "qid": "res_a_003",
+        "category": "research"
+      },
+      {
+        "qid": "res_a_010",
+        "category": "research"
+      },
+      {
+        "qid": "res_a_018",
+        "category": "research"
+      },
+      {
+        "qid": "ins_a_020",
+        "category": "insurance"
+      }
+    ],
+    "partial_insufficient": [
+      {
+        "qid": "res_a_002",
+        "category": "research"
+      },
+      {
+        "qid": "res_a_004",
+        "category": "research"
+      },
+      {
+        "qid": "res_a_008",
+        "category": "research"
+      },
+      {
+        "qid": "res_a_015",
+        "category": "research"
+      },
+      {
+        "qid": "res_a_017",
+        "category": "research"
+      },
+      {
+        "qid": "res_a_019",
+        "category": "research"
+      },
+      {
+        "qid": "res_a_020",
+        "category": "research"
+      },
+      {
+        "qid": "fin_a_002",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_004",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_007",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_008",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_009",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_011",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_012",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_014",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_015",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "fin_a_020",
+        "category": "financial_reports"
+      },
+      {
+        "qid": "ins_a_017",
+        "category": "insurance"
+      },
+      {
+        "qid": "reg_a_012",
+        "category": "regulatory"
+      },
+      {
+        "qid": "reg_a_017",
+        "category": "regulatory"
+      }
+    ],
+    "ambiguous": [
+      {
+        "qid": "fc_a_008",
+        "category": "financial_contracts",
+        "format": "mcq"
+      },
+      {
+        "qid": "fc_a_015",
+        "category": "financial_contracts",
+        "format": "mcq"
+      }
+    ],
+    "counts": {
+      "zero_measured": 4,
+      "partial_insufficient": 20,
+      "ambiguous": 2,
+      "answerable": 73,
+      "measurable": 95,
+      "excluded": 1,
+      "total": 100
+    },
+    "by_category": {
+      "research": {
+        "zero_measured": 3,
+        "partial_insufficient": 7,
+        "ambiguous": 0
+      },
+      "financial_reports": {
+        "zero_measured": 0,
+        "partial_insufficient": 10,
+        "ambiguous": 0
+      },
+      "insurance": {
+        "zero_measured": 1,
+        "partial_insufficient": 1,
+        "ambiguous": 0
+      },
+      "financial_contracts": {
+        "zero_measured": 0,
+        "partial_insufficient": 0,
+        "ambiguous": 2
+      },
+      "regulatory": {
+        "zero_measured": 0,
+        "partial_insufficient": 2,
+        "ambiguous": 0
+      }
+    }
+  },
+  "reader_usage": {
+    "dev_tune": "prompt/threshold iteration",
+    "test": "regression/seen (v2 and v3 observed)",
+    "parity": "locked regression, not pristine blind; final candidate only",
+    "dev": "dev_tune + parity; R0 threshold tuning"
+  },
+  "flags_total": {
+    "verified_case": 2,
+    "ocr_only_cover": 3,
+    "proxy_case": 2
+  }
+}

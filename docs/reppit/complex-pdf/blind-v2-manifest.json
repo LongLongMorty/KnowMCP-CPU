@@ -1,0 +1,47 @@
+{
+  "created_at": "2026-11-15T19:28:34+08:00",
+  "status": "frozen_before_any_reader_run",
+  "counts": {
+    "questions": 40,
+    "options": 140,
+    "measured_options": 140,
+    "answerable": 40
+  },
+  "by_category": {
+    "research": 8,
+    "financial_reports": 8,
+    "insurance": 8,
+    "financial_contracts": 8,
+    "regulatory": 8
+  },
+  "by_format": {
+    "multi": 20,
+    "mcq": 10,
+    "tf": 10
+  },
+  "agreement": {
+    "options": 140,
+    "agreement_rate": 1.0,
+    "cohen_kappa": 1.0,
+    "answer_same": 40,
+    "answer_total": 40
+  },
+  "c_signoff": {
+    "status": "passed",
+    "text": "判定标准一致性：status 完全符合规范，支持与反驳边界清晰（尤其是 TF 判断题选项取反、数值微小扰动反驳、条款肯定/否定关系反驳）。表格要素完备性：表格题（v2_r01、v2_f02）在对应 PDF 页面均能稳定定位到真实行列与数值，不存在虚构或找不到的问题。通过"
+  },
+  "files": {
+    "blind_questions.json": {
+      "sha256": "b22628d1f63c1d15c9ee7d3898e2a06061702744cea0da969243e0d917a4ef5f",
+      "bytes": 17296
+    },
+    "blind_labels.json": {
+      "sha256": "deb739df073f4ddf84b35b0ecdc3af5c9ec3ec483c4413247271814cd8619918",
+      "bytes": 106174
+    },
+    "blind_split.json": {
+      "sha256": "ba85fd7e317d7a6f2bb9b8ee57c138f5dae7911fad9ad24a9c38b13cef0f2817",
+      "bytes": 4304
+    }
+  }
+}

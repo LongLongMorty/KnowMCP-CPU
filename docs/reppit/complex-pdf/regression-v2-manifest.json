@@ -1,0 +1,115 @@
+{
+  "created_at": "2026-11-14T23:52:44+08:00",
+  "based_on": "regression-v1",
+  "changes": [
+    "ins_a_003 excluded (duplicate options A/B/C; D conflicts with stated facts).",
+    "Contract OCR-only covers flagged: fc_a_004 B, fc_a_008 D, fc_a_015 A.",
+    "Regulatory proxy cases flagged: reg_a_016 C/D (csrc_0271); reg_a_019 B/D verified (csrc_0377).",
+    "No measured statuses changed; measured counts stay 309/360.",
+    "Active option universe is 356 (360 minus 4 excluded ins_a_003 options)."
+  ],
+  "counts": {
+    "measured": 309,
+    "total": 356,
+    "questions_measurable": 95,
+    "excluded_questions": [
+      "ins_a_003"
+    ],
+    "original_total": 360,
+    "excluded_options": 4
+  },
+  "files": {
+    "decompositions/complex-pdf-financial-contracts-twenty-decomposition.json": {
+      "sha256": "cd93620ba1186c27012345e7741056dbd29e99d061129c2c8f3f82c77f34d3c6",
+      "bytes": 17097
+    },
+    "decompositions/complex-pdf-financial-twenty-decomposition.json": {
+      "sha256": "d841dd9a3e4f638c24b1b38b9af4133158950cc60c4bc54e12265202b3e658d8",
+      "bytes": 12363
+    },
+    "decompositions/complex-pdf-insurance-twenty-decomposition.json": {
+      "sha256": "71363c770704967d733547109c6120fb37e6dc0922c2e5d13b5d33d302c45e0c",
+      "bytes": 16605
+    },
+    "decompositions/complex-pdf-regulatory-twenty-decomposition.json": {
+      "sha256": "849b9bdc8c83b5c0c82ec3908b862f18fc4f9245e259fccd72da14c62084b3a1",
+      "bytes": 7598
+    },
+    "labels/complex-pdf-financial_contracts-visual-labels-v2.json": {
+      "sha256": "cf7f5ee526a9579a94a789c553c25d8a54f411c834aea1cf3ddb7ae9a241fbd3",
+      "bytes": 26576
+    },
+    "labels/complex-pdf-financial_reports-visual-labels-v2.json": {
+      "sha256": "d3bae67ae149b080b975e2106d710701566797e492efd0e10c2ebdc9ee3364e2",
+      "bytes": 24989
+    },
+    "labels/complex-pdf-insurance-visual-labels-v5.json": {
+      "sha256": "12a3768a7bc08fd39c0b59b94ad160a60de03c343355a32d892b17620fecbdb4",
+      "bytes": 35875
+    },
+    "labels/complex-pdf-regulatory-visual-labels-v4.json": {
+      "sha256": "2ca7e1aa0d2dd14833806710cddfe05af87de888e7a900195b1ede4ad46db1b5",
+      "bytes": 27223
+    },
+    "labels/complex-pdf-research-visual-labels-v2.json": {
+      "sha256": "5b4a20ad842f130cd564b1a4e6660a077c560f7c6afcdc0839bba9306f6670cb",
+      "bytes": 20195
+    },
+    "questions/financial_contracts_questions.json": {
+      "sha256": "b360116906244b916bee85730dec2dab5bb34c27cbcd31d186ece94c04248d52",
+      "bytes": 12751
+    },
+    "questions/financial_reports_questions.json": {
+      "sha256": "19aee3cc19116f507563d9345c4552a55e99ddf9176bb64b9adfc4c5ef6af4af",
+      "bytes": 13667
+    },
+    "questions/insurance_questions.json": {
+      "sha256": "f2642d8ab7f96661de2cb438c1469dd0d457716895c4c96a7e526e8875af4c31",
+      "bytes": 15766
+    },
+    "questions/regulatory_questions.json": {
+      "sha256": "7f2354a2d15df35ef3937dfa7f9086c69a97dc4958081a895820a5079f6ee85a",
+      "bytes": 17911
+    },
+    "questions/research_questions.json": {
+      "sha256": "f7410b5e66997c7c3daa75c4d2a18f4be5b97ab4411e07fb5cc8a12b01500f44",
+      "bytes": 12524
+    },
+    "results/complex-pdf-financial-contracts-twenty-eval.json": {
+      "sha256": "0e543121a3d3d88656bca9f720224f3fb8eb26e1ab687ab7ddb9f935bf251dfa",
+      "bytes": 1854192
+    },
+    "results/complex-pdf-financial-contracts-twenty-facts-v2.json": {
+      "sha256": "c8b292d8c54124163eea0845e77d1cf7afed82d4dc1937c57373937d86de0e7d",
+      "bytes": 103169
+    },
+    "results/complex-pdf-financial-twenty-strategy.json": {
+      "sha256": "dbb779d3d057df9652bbc16fb8e48bffe81947762b599e822a975b30b2b2c6cf",
+      "bytes": 3742670
+    },
+    "results/complex-pdf-insurance-twenty-eval.json": {
+      "sha256": "e9e077a9733a3eef0599f666369efbf1084cd0517d761b6e9489684f80f5e1e9",
+      "bytes": 326359
+    },
+    "results/complex-pdf-regression-review.json": {
+      "sha256": "1ee53391a05b99b10f8953103e7d344d3256aa54600cdfd6c5e838dd51534b21",
+      "bytes": 2508
+    },
+    "results/complex-pdf-regulatory-cross-eval.json": {
+      "sha256": "ce5fa41d4ab77b0bfbd2e1a656f5eb79c12b8581bbc58819496f3d46880ce7bb",
+      "bytes": 5478
+    },
+    "results/complex-pdf-regulatory-supplement-eval.json": {
+      "sha256": "bab0659928d667bfac3c2d52456daceedf87ea19fb155e7048cd3c10133e331f",
+      "bytes": 709771
+    },
+    "results/complex-pdf-regulatory-twenty-eval.json": {
+      "sha256": "3563926ad9855ea7163990947cbc1dec5979fd7a336971da5977eb623a434a2e",
+      "bytes": 288377
+    },
+    "results/complex-pdf-research-option-eval.json": {
+      "sha256": "7641a15eeaed593fba4f37298bbfe43f5748a847eb0e2f17ec2b82bd6a1fc1a3",
+      "bytes": 10820
+    }
+  }
+}

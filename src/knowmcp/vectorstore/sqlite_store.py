@@ -536,6 +536,19 @@ class SqliteVectorStore(VectorStore):
             ).fetchall()
         return {row["source_path"]: int(row["n"]) for row in rows}
 
+    def source_versions(self, collection: str) -> dict[str, dict[str, int]]:
+        with self._lock:
+            if self._dim(collection) is None:
+                return {}
+            rows = self._conn.execute(
+                "SELECT source_path, file_hash, COUNT(*) AS n FROM chunks "
+                "WHERE collection = ? GROUP BY source_path, file_hash", (collection,),
+            ).fetchall()
+        result: dict[str, dict[str, int]] = {}
+        for row in rows:
+            result.setdefault(row["source_path"], {})[row["file_hash"]] = int(row["n"])
+        return result
+
     def count(self, collection: str) -> int:
         with self._lock:
             if self._dim(collection) is None:
