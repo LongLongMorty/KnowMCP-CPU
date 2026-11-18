@@ -15,14 +15,19 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
 DEFAULT_DS = ROOT / "data" / "eval" / "ocr_eval_dataset"
 
 NUMERIC = re.compile(r"^-?[\d,]+(?:\.\d+)?%?$")
+_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?")
+_UNIT = re.compile(r"(千美元|百万元|千元|万元|美元|港元|人民币|元|%)")
+_PERIOD = re.compile(r"20\d{2}(?:[/年\-.]\d{1,2})?|本期|上期|期末|期初|年度|中期|六个月|三个月")
 
 
 def _find_pdf(raw_dirs: list[Path], name: str) -> Path | None:
@@ -101,6 +106,61 @@ def _draft_narrative(merged_pdf: Path, page_num: int) -> dict | None:
     }
 
 
+def _draft_from_ocr(image: Path) -> dict | None:
+    """Fallback when find_tables finds no usable grid: OCR the screenshot.
+
+    Reuses the product's box-based row reconstruction, so a row's label and its
+    numeric cell end up together.
+    """
+    from knowmcp.ocr.layout import filter_lines, reconstruct_rows
+    from knowmcp.ocr.rapidocr import RapidOcrEngine
+
+    lines = RapidOcrEngine().image_to_lines(image.read_bytes())
+    rows = reconstruct_rows(filter_lines(lines)[0])
+    if not rows:
+        return None
+    all_text = " ".join(rows)
+    period_match = _PERIOD.search(all_text)
+    unit_match = _UNIT.search(all_text)
+
+    def is_financial(token: str) -> bool:
+        if re.fullmatch(r"20\d{2}", token):  # a year, not a figure
+            return False
+        digits = re.sub(r"\D", "", token)
+        return "," in token or "." in token or len(digits) >= 4
+
+    for row in rows:
+        numbers = [m for m in _NUMBER.findall(row) if is_financial(m)]
+        if not numbers:
+            continue
+        metric = row[: row.find(numbers[0])].strip(" |·—-")
+        metric = re.sub(r"\s{2,}", " ", metric).strip()
+        # Without column alignment, a row fragment often looks like
+        # "期末 .00" / "余额 0 03 2 27". Never guess from such text.
+        if not (2 <= len(metric) <= 24) or re.search(r"\d", metric):
+            continue
+        if len(re.findall(r"[\u4e00-\u9fffA-Za-z]", metric)) < 3:
+            continue
+        if metric in {"期末", "期初", "本期", "上期", "年初", "年末", "小计",
+                      "合计", "总计", "其中", "金额", "比例"}:
+            continue
+        if metric[0] in "）)】]、，,。.:：;；":
+            continue
+        if re.search(r"(公司|股份|有限|集团|报告|目录|摘要|公告)", metric):
+            continue
+        return {
+            "question": f"{metric}在「{period_match.group(0) if period_match else '[待核对]'}」下是多少？",
+            "answer_text": numbers[0],
+            "metric": metric,
+            "period": period_match.group(0) if period_match else "[待核对]",
+            "unit": unit_match.group(1) if unit_match else "[待核对]",
+            "draft": True,
+            "needs_review": True,
+            "method": "ocr_fallback",
+        }
+    return None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--dataset", default=str(DEFAULT_DS))
@@ -111,18 +171,25 @@ def main() -> None:
     cat1 = ds / "1_table_screenshots" / "qa_benchmark.jsonl"
     if cat1.exists():
         records = [json.loads(line) for line in cat1.read_text(encoding="utf-8").splitlines() if line]
-        filled = 0
+        filled = fallback = 0
         for rec in records:
+            draft = None
             pdf = _find_pdf(raw_dirs, rec.get("source_pdf", ""))
-            if pdf is None:
-                continue
-            draft = _draft_table(pdf, int(rec.get("page_num", 1)))
+            if pdf is not None:
+                draft = _draft_table(pdf, int(rec.get("page_num", 1)))
+            if draft is None:
+                image = Path(rec.get("file_path", ""))
+                if not image.is_absolute():
+                    image = ROOT / image
+                if image.is_file():
+                    draft = _draft_from_ocr(image)
+                    fallback += draft is not None
             if draft:
                 rec["qa_pairs"] = [draft]
                 filled += 1
         out = cat1.with_name("qa_benchmark.draft.jsonl")
         out.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records), encoding="utf-8")
-        print(f"[cat1] drafted {filled}/{len(records)} -> {out}")
+        print(f"[cat1] drafted {filled}/{len(records)} (ocr fallback {fallback}) -> {out}")
         for rec in records[:3]:
             qa = (rec.get("qa_pairs") or [{}])[0]
             print(f"  {rec['sample_id']}: {qa.get('question')} => {qa.get('answer_text')}")
