@@ -5,6 +5,9 @@
 ## [Unreleased]
 
 ### Added
+- B0 全量 PDF 表格质量 gate：`scripts/bench_pdf_tables.py`、30 个核心事实的坐标复核及交互核对页。Lenovo 756 页两种策略均完成；默认策略核心业务行映射 19/30，gate 未通过，C 暂缓；见 [实测报告](docs/report-table-b0-2026-10-16.md)。
+- 报告检索 A 阶段：持久报告目录、`list_reports` / `update_report` / `refresh_reports` / `search_reports` MCP 工具及 REST，控制台人工选择报告；唯一明确范围才自动检索，歧义与冲突停止检索。Lenovo 60 题回归保持已知来源 R@10=0.850；见 [使用与行为策略](docs/report-retrieval-stage-a.md)。
+- 公司报告测试集 `scripts/eval_queries_lenovo.json`（5 份 Lenovo 年报/中期报告，60 问及原文证据页）、独立冷/热建库与检索资源基准 `scripts/bench_corpus.py`、SVG/交互式资源曲线脚本 `scripts/plot_benchmark_resources.py`；首次全量实测见 [Lenovo 报告](docs/lenovo-benchmark-2026-10-16.md)。
 - dense sentence-transformers 的 tokenizer 长度检查：复用模型实例，计入归一化、默认文档 prompt 和特殊 token，仅对超限块二次切分，保留原文和元数据。
 - `scripts/bench_token_guard.py`：独立评测库全量重建、132 问三轮查询、固定块尾配对及资源测量。2026-10-16 实测与原评测库复核见 [报告](docs/token-guard-benchmark-2026-10-16.md)。
 - 知识库持久描述、资料类型及同步记录，MCP describe_collection 与 REST PATCH 编辑。
@@ -41,6 +44,8 @@
 - **`qdrant-client` 改为可选依赖**（`pip install 'knowmcp[qdrant]'`，`all`/`dev` 已包含）。默认 sqlite 后端启动时不再导入它，`import knowmcp.app` 不再加载 qdrant_client。设置 `STORE__BACKEND=qdrant` 但未安装时会给出安装提示。
 
 ### Fixed
+- `start.ps1` 现在先设置内置模型缓存（`HF_HOME`、`HF_HUB_OFFLINE`），再运行首次 seed demo。之前顺序相反，没有用户级 HF 缓存的新机器上 seed 可能找不到模型。
+- `OCR__NUM_THREADS` 此前不生效：原来只设置 `OMP_NUM_THREADS`，而 RapidOCR 的 ONNX Runtime 不读这个变量，每个解析进程都占满所有核。现在改为把线程数作为 `intra_op_num_threads` 直接传给 RapidOCR。实测同一页识别 3 次：设为 2 时占用约 2.4 核、耗时 7.0 秒；设为 0（占满所有核）时约 22 核、9.1 秒。
 - 上下文后端读取期间中心块消失时返回 `not_found`，不再抛出未处理异常。
 - 解析进度逐文件上报后，基准脚本不能再以首个解析回调分割耗时；新增 `IndexStats.phase_seconds` 直接测量扫描、解析/分块、嵌入/写入阶段。
 - 基准脚本 `--threads` 同时配置 sentence-transformers 的 `NUM_THREADS` 与 llama.cpp 的 `N_THREADS`。
@@ -48,8 +53,6 @@
 - llama.cpp 长序列向量失真：强制 `n_batch=n_ubatch=n_ctx`（默认 512 会让 >512 token 的块 cos 掉到 0.34）。
 - `.env.example` 中残留的 `DIMENSION=768`/`QUERY_PROMPT` 会覆盖默认（已清理）。
 - `package.ps1` 中局部 `$zip` 与 `[switch]$Zip` 变量名冲突（PowerShell 大小写不敏感）。
-- `start.ps1` 现在先设置内置模型缓存（`HF_HOME`、`HF_HUB_OFFLINE`），再运行首次 seed demo。之前顺序相反，没有用户级 HF 缓存的新机器上 seed 可能找不到模型。
-- `OCR__NUM_THREADS` 此前不生效：原来只设置 `OMP_NUM_THREADS`，而 RapidOCR 的 ONNX Runtime 不读这个变量，每个解析进程都占满所有核。现在改为把线程数作为 `intra_op_num_threads` 直接传给 RapidOCR。实测同一页识别 3 次：设为 2 时占用约 2.4 核、耗时 7.0 秒；设为 0（占满所有核）时约 22 核、9.1 秒。
 
 ### Removed
 - 放弃的 ONNX 量化实验产物、根目录误入库的示例 PDF、旧实验目录（`data/eval_chunk_opt` 等）。

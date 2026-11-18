@@ -10,6 +10,7 @@ from .hardware import resolve_resources
 from .indexing import IndexPipeline, IndexState
 from .logging import get_logger
 from .models import HealthStatus
+from .reports import ReportService
 from .rerank import NoopReranker, build_reranker
 from .services import RetrievalService
 from .sync import SyncService
@@ -53,6 +54,7 @@ class App:
         self.watcher = FileWatcher(
             settings.watch, self.pipeline, tasks=get_task_manager()
         )
+        self.reports = ReportService(self.state, self.retrieval, settings)
         self.sync = SyncService(settings, self.pipeline, self.state, get_task_manager())
         self._preload_thread: threading.Thread | None = None
 

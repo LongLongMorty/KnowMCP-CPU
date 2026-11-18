@@ -1,0 +1,1010 @@
+[
+  {
+    "id": "A25-01",
+    "query": "联想2024/25年报中，全年的营业收入是多少千美元？",
+    "file": "car2025.pdf",
+    "canonical_page": 173,
+    "category": "income",
+    "evidence": [
+      "收入",
+      "69,076,968"
+    ],
+    "answer": "69,076,968千美元",
+    "pages": [
+      42,
+      46,
+      173,
+      189,
+      190,
+      269
+    ]
+  },
+  {
+    "id": "A25-02",
+    "query": "根据2024/25年报财务摘要，联想当年的毛利率是多少？",
+    "file": "car2025.pdf",
+    "canonical_page": 6,
+    "category": "income",
+    "evidence": [
+      "毛利率",
+      "16.1"
+    ],
+    "answer": "16.1%",
+    "pages": [
+      6,
+      42,
+      43
+    ]
+  },
+  {
+    "id": "A25-03",
+    "query": "联想2024/25年报披露的公司权益持有人应占利润是多少千美元？",
+    "file": "car2025.pdf",
+    "canonical_page": 173,
+    "category": "income",
+    "evidence": [
+      "公司權益持有人",
+      "1,384,445"
+    ],
+    "answer": "1,384,445千美元",
+    "pages": [
+      42,
+      49,
+      173,
+      180,
+      201,
+      202,
+      269
+    ]
+  },
+  {
+    "id": "A25-04",
+    "query": "联想2024/25财年基本每股盈利是多少美仙？",
+    "file": "car2025.pdf",
+    "canonical_page": 173,
+    "category": "income",
+    "evidence": [
+      "基本",
+      "11.30"
+    ],
+    "answer": "11.30美仙",
+    "pages": [
+      6,
+      42,
+      43,
+      173,
+      269
+    ]
+  },
+  {
+    "id": "A25-05",
+    "query": "根据2024/25年报，联想在2025年3月31日的总资产是多少千美元？",
+    "file": "car2025.pdf",
+    "canonical_page": 175,
+    "category": "balance_sheet",
+    "evidence": [
+      "總資產",
+      "44,230,812"
+    ],
+    "answer": "44,230,812千美元",
+    "pages": [
+      175,
+      269
+    ]
+  },
+  {
+    "id": "A25-06",
+    "query": "联想2024/25年报资产负债表中的期末存货金额是多少千美元？",
+    "file": "car2025.pdf",
+    "canonical_page": 175,
+    "category": "balance_sheet",
+    "evidence": [
+      "存貨",
+      "7,923,804"
+    ],
+    "answer": "7,923,804千美元",
+    "pages": [
+      51,
+      175,
+      219
+    ]
+  },
+  {
+    "id": "A25-07",
+    "query": "联想2024/25全年经营活动产生的现金净额是多少千美元？",
+    "file": "car2025.pdf",
+    "canonical_page": 177,
+    "category": "cash_flow",
+    "evidence": [
+      "經營活動產生的現金淨額",
+      "1,099,822"
+    ],
+    "answer": "1,099,822千美元",
+    "pages": [
+      177
+    ]
+  },
+  {
+    "id": "A25-08",
+    "query": "联想2024/25年报财务摘要列出的全年每股股息是多少港仙？",
+    "file": "car2025.pdf",
+    "canonical_page": 6,
+    "category": "dividend",
+    "evidence": [
+      "每股全年股息",
+      "39"
+    ],
+    "answer": "39港仙",
+    "pages": [
+      6
+    ]
+  },
+  {
+    "id": "A25-09",
+    "query": "联想2024/25年报将哪个委员会认定为分配资源和评估经营分部的首席运营决策者？",
+    "file": "car2025.pdf",
+    "canonical_page": 187,
+    "category": "narrative",
+    "evidence": [
+      "首席運營決策者",
+      "Lenovo Executive Committee"
+    ],
+    "answer": "Lenovo Executive Committee（LEC）",
+    "pages": [
+      187
+    ]
+  },
+  {
+    "id": "A25-10",
+    "query": "联想2024/25年报中的三个业务分部分别叫什么？",
+    "file": "car2025.pdf",
+    "canonical_page": 188,
+    "category": "narrative",
+    "evidence": [
+      "智能設備業務集團",
+      "基礎設施方案業務集團",
+      "方案服務業務集團"
+    ],
+    "answer": "智能设备、基础设施方案、方案服务业务集团",
+    "pages": [
+      15,
+      18,
+      19,
+      20,
+      21,
+      46,
+      188,
+      189,
+      190,
+      210,
+      211
+    ]
+  },
+  {
+    "id": "A25-11",
+    "query": "根据联想2024/25年报的收入确认会计政策，销售信用期一般为多少天？",
+    "file": "car2025.pdf",
+    "canonical_page": 187,
+    "category": "narrative",
+    "evidence": [
+      "銷售信用期",
+      "零至一百二十天"
+    ],
+    "answer": "零至120天",
+    "pages": [
+      187
+    ]
+  },
+  {
+    "id": "A25-12",
+    "query": "2024/25年报管理团队中，智能设备业务集团总裁是谁？",
+    "file": "car2025.pdf",
+    "canonical_page": 15,
+    "category": "narrative",
+    "evidence": [
+      "Luca Rossi",
+      "智能設備業務集團總裁"
+    ],
+    "answer": "Luca Rossi",
+    "pages": [
+      15,
+      151
+    ]
+  },
+  {
+    "id": "A26-01",
+    "query": "联想2025/26年报中，全年的营业收入是多少千美元？",
+    "file": "car2026.pdf",
+    "canonical_page": 175,
+    "category": "income",
+    "evidence": [
+      "收入",
+      "83,074,555"
+    ],
+    "answer": "83,074,555千美元",
+    "pages": [
+      43,
+      47,
+      175,
+      190,
+      191,
+      269
+    ]
+  },
+  {
+    "id": "A26-02",
+    "query": "根据2025/26年报财务摘要，联想当年的毛利率是多少？",
+    "file": "car2026.pdf",
+    "canonical_page": 6,
+    "category": "income",
+    "evidence": [
+      "毛利率",
+      "15.4"
+    ],
+    "answer": "15.4%",
+    "pages": [
+      6,
+      43
+    ]
+  },
+  {
+    "id": "A26-03",
+    "query": "联想2025/26年报披露的公司权益持有人应占利润是多少千美元？",
+    "file": "car2026.pdf",
+    "canonical_page": 175,
+    "category": "income",
+    "evidence": [
+      "公司權益持有人",
+      "1,911,951"
+    ],
+    "answer": "1,911,951千美元",
+    "pages": [
+      43,
+      49,
+      175,
+      182,
+      202,
+      203,
+      269
+    ]
+  },
+  {
+    "id": "A26-04",
+    "query": "联想2025/26财年基本每股盈利是多少美仙？",
+    "file": "car2026.pdf",
+    "canonical_page": 175,
+    "category": "income",
+    "evidence": [
+      "基本",
+      "15.63"
+    ],
+    "answer": "15.63美仙",
+    "pages": [
+      6,
+      43,
+      44,
+      119,
+      175,
+      269
+    ]
+  },
+  {
+    "id": "A26-05",
+    "query": "根据2025/26年报，联想在2026年3月31日的总资产是多少千美元？",
+    "file": "car2026.pdf",
+    "canonical_page": 177,
+    "category": "balance_sheet",
+    "evidence": [
+      "總資產",
+      "57,129,094"
+    ],
+    "answer": "57,129,094千美元",
+    "pages": [
+      177,
+      269
+    ]
+  },
+  {
+    "id": "A26-06",
+    "query": "联想2025/26年报资产负债表中的期末存货金额是多少千美元？",
+    "file": "car2026.pdf",
+    "canonical_page": 177,
+    "category": "balance_sheet",
+    "evidence": [
+      "存貨",
+      "11,720,885"
+    ],
+    "answer": "11,720,885千美元",
+    "pages": [
+      52,
+      177,
+      218
+    ]
+  },
+  {
+    "id": "A26-07",
+    "query": "联想2025/26全年经营活动产生的现金净额是多少千美元？",
+    "file": "car2026.pdf",
+    "canonical_page": 179,
+    "category": "cash_flow",
+    "evidence": [
+      "經營活動產生的現金淨額",
+      "4,023,705"
+    ],
+    "answer": "4,023,705千美元",
+    "pages": [
+      179
+    ]
+  },
+  {
+    "id": "A26-08",
+    "query": "联想2025/26年报财务摘要列出的全年每股股息是多少港仙？",
+    "file": "car2026.pdf",
+    "canonical_page": 6,
+    "category": "dividend",
+    "evidence": [
+      "每股全年股息",
+      "42.2"
+    ],
+    "answer": "42.2港仙",
+    "pages": [
+      6
+    ]
+  },
+  {
+    "id": "A26-09",
+    "query": "联想2025/26年报将哪个委员会认定为分配资源和评估经营分部的首席运营决策者？",
+    "file": "car2026.pdf",
+    "canonical_page": 188,
+    "category": "narrative",
+    "evidence": [
+      "首席運營決策者",
+      "Lenovo Executive Committee"
+    ],
+    "answer": "Lenovo Executive Committee（LEC）",
+    "pages": [
+      188
+    ]
+  },
+  {
+    "id": "A26-10",
+    "query": "联想2025/26年报中的三个业务分部分别叫什么？",
+    "file": "car2026.pdf",
+    "canonical_page": 189,
+    "category": "narrative",
+    "evidence": [
+      "智能設備業務集團",
+      "基礎設施方案業務集團",
+      "方案服務業務集團"
+    ],
+    "answer": "智能设备、基础设施方案、方案服务业务集团",
+    "pages": [
+      15,
+      18,
+      19,
+      20,
+      21,
+      47,
+      189,
+      190,
+      191,
+      211,
+      212
+    ]
+  },
+  {
+    "id": "A26-11",
+    "query": "根据联想2025/26年报的收入确认会计政策，销售信用期一般为多少天？",
+    "file": "car2026.pdf",
+    "canonical_page": 188,
+    "category": "narrative",
+    "evidence": [
+      "銷售信用期",
+      "零至一百二十天"
+    ],
+    "answer": "零至120天",
+    "pages": [
+      188
+    ]
+  },
+  {
+    "id": "A26-12",
+    "query": "2025/26年报管理团队中，智能设备业务集团总裁是谁？",
+    "file": "car2026.pdf",
+    "canonical_page": 15,
+    "category": "narrative",
+    "evidence": [
+      "Luca Rossi",
+      "智能設備業務集團總裁"
+    ],
+    "answer": "Luca Rossi",
+    "pages": [
+      15,
+      155
+    ]
+  },
+  {
+    "id": "I24-01",
+    "query": "联想2023/24中期报告中，截至2023年9月30日六个月的收入是多少千美元？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "收入",
+      "27,309,713"
+    ],
+    "answer": "27,309,713千美元",
+    "pages": [
+      5,
+      15,
+      16,
+      39,
+      43
+    ]
+  },
+  {
+    "id": "I24-02",
+    "query": "联想2023/24中期报告中，截至2023年9月30日三个月的季度收入是多少千美元？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "收入",
+      "14,409,786"
+    ],
+    "answer": "14,409,786千美元",
+    "pages": [
+      5
+    ]
+  },
+  {
+    "id": "I24-03",
+    "query": "联想2023/24中期报告披露的上半年研发费用是多少千美元？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "研發費用",
+      "949,242"
+    ],
+    "answer": "949,242千美元",
+    "pages": [
+      5,
+      40
+    ]
+  },
+  {
+    "id": "I24-04",
+    "query": "联想2023/24上半年基本每股盈利是多少美仙？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "基本",
+      "3.57美仙"
+    ],
+    "answer": "3.57美仙",
+    "pages": [
+      5,
+      40
+    ]
+  },
+  {
+    "id": "I24-05",
+    "query": "根据2023/24中期报告，联想在2023年9月30日的总资产是多少千美元？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 7,
+    "category": "balance_sheet",
+    "evidence": [
+      "總資產",
+      "39,256,653"
+    ],
+    "answer": "39,256,653千美元",
+    "pages": [
+      7
+    ]
+  },
+  {
+    "id": "I24-06",
+    "query": "联想2023/24中期报告的期末存货金额是多少千美元？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 7,
+    "category": "balance_sheet",
+    "evidence": [
+      "存貨",
+      "6,169,642"
+    ],
+    "answer": "6,169,642千美元",
+    "pages": [
+      7,
+      24,
+      48
+    ]
+  },
+  {
+    "id": "I24-07",
+    "query": "联想2023/24上半年经营活动产生的现金净额是多少千美元？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 9,
+    "category": "cash_flow",
+    "evidence": [
+      "經營活動產生的現金淨額",
+      "1,103,551"
+    ],
+    "answer": "1,103,551千美元",
+    "pages": [
+      9
+    ]
+  },
+  {
+    "id": "I24-08",
+    "query": "联想2023/24中期报告宣派的每股中期股息是多少港仙？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 23,
+    "category": "dividend",
+    "evidence": [
+      "中期股息每股普通股8港仙"
+    ],
+    "answer": "8港仙",
+    "pages": [
+      23
+    ]
+  },
+  {
+    "id": "I24-09",
+    "query": "联想2023/24中期报告中，制定战略并评估经营分部的首席运营决策者是谁？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 14,
+    "category": "narrative",
+    "evidence": [
+      "首席運營決策者",
+      "Lenovo Executive Committee"
+    ],
+    "answer": "Lenovo Executive Committee（LEC）",
+    "pages": [
+      14
+    ]
+  },
+  {
+    "id": "I24-10",
+    "query": "联想2023/24中期报告划分了哪三个业务集团？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 14,
+    "category": "narrative",
+    "evidence": [
+      "智能設備業務集團",
+      "基礎設施方案業務集團",
+      "方案服務業務集團"
+    ],
+    "answer": "智能设备、基础设施方案、方案服务业务集团",
+    "pages": [
+      14,
+      15,
+      16,
+      43,
+      55,
+      56,
+      60
+    ]
+  },
+  {
+    "id": "I24-11",
+    "query": "2023/24中期报告中，联想由谁兼任董事会主席和首席执行官？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 74,
+    "category": "narrative",
+    "evidence": [
+      "楊元慶",
+      "董事會主席",
+      "首席執行官"
+    ],
+    "answer": "杨元庆",
+    "pages": [
+      74
+    ]
+  },
+  {
+    "id": "I24-12",
+    "query": "2023/24中期报告中，联想审核委员会主席是谁？",
+    "file": "intrepc 23-24.pdf",
+    "canonical_page": 73,
+    "category": "narrative",
+    "evidence": [
+      "審核委員會",
+      "主席胡展雲"
+    ],
+    "answer": "胡展云",
+    "pages": [
+      73
+    ]
+  },
+  {
+    "id": "I25-01",
+    "query": "联想2024/25中期报告中，截至2024年9月30日六个月的收入是多少千美元？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "收入",
+      "33,297,150"
+    ],
+    "answer": "33,297,150千美元",
+    "pages": [
+      5,
+      13,
+      14,
+      33,
+      37
+    ]
+  },
+  {
+    "id": "I25-02",
+    "query": "联想2024/25中期报告中，截至2024年9月30日三个月的季度收入是多少千美元？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "收入",
+      "17,850,094"
+    ],
+    "answer": "17,850,094千美元",
+    "pages": [
+      5
+    ]
+  },
+  {
+    "id": "I25-03",
+    "query": "联想2024/25中期报告披露的上半年研发费用是多少千美元？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "研發費用",
+      "1,023,523"
+    ],
+    "answer": "1,023,523千美元",
+    "pages": [
+      5,
+      34
+    ]
+  },
+  {
+    "id": "I25-04",
+    "query": "联想2024/25上半年基本每股盈利是多少美仙？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "基本",
+      "4.91美仙"
+    ],
+    "answer": "4.91美仙",
+    "pages": [
+      5,
+      34
+    ]
+  },
+  {
+    "id": "I25-05",
+    "query": "根据2024/25中期报告，联想在2024年9月30日的总资产是多少千美元？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 7,
+    "category": "balance_sheet",
+    "evidence": [
+      "總資產",
+      "44,464,284"
+    ],
+    "answer": "44,464,284千美元",
+    "pages": [
+      7
+    ]
+  },
+  {
+    "id": "I25-06",
+    "query": "联想2024/25中期报告的期末存货金额是多少千美元？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 7,
+    "category": "balance_sheet",
+    "evidence": [
+      "存貨",
+      "9,118,816"
+    ],
+    "answer": "9,118,816千美元",
+    "pages": [
+      7,
+      21,
+      42
+    ]
+  },
+  {
+    "id": "I25-07",
+    "query": "联想2024/25上半年经营活动产生的现金净额是多少千美元？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 9,
+    "category": "cash_flow",
+    "evidence": [
+      "經營活動產生的現金淨額",
+      "1,778,086"
+    ],
+    "answer": "1,778,086千美元",
+    "pages": [
+      9
+    ]
+  },
+  {
+    "id": "I25-08",
+    "query": "联想2024/25中期报告宣派的每股中期股息是多少港仙？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 20,
+    "category": "dividend",
+    "evidence": [
+      "中期股息每股普通股8.5港仙"
+    ],
+    "answer": "8.5港仙",
+    "pages": [
+      20
+    ]
+  },
+  {
+    "id": "I25-09",
+    "query": "联想2024/25中期报告中，制定战略并评估经营分部的首席运营决策者是谁？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 12,
+    "category": "narrative",
+    "evidence": [
+      "首席運營決策者",
+      "Lenovo Executive Committee"
+    ],
+    "answer": "Lenovo Executive Committee（LEC）",
+    "pages": [
+      12
+    ]
+  },
+  {
+    "id": "I25-10",
+    "query": "联想2024/25中期报告划分了哪三个业务集团？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 12,
+    "category": "narrative",
+    "evidence": [
+      "智能設備業務集團",
+      "基礎設施方案業務集團",
+      "方案服務業務集團"
+    ],
+    "answer": "智能设备、基础设施方案、方案服务业务集团",
+    "pages": [
+      12,
+      13,
+      14,
+      37,
+      49,
+      50,
+      54
+    ]
+  },
+  {
+    "id": "I25-11",
+    "query": "2024/25中期报告中，联想由谁兼任董事会主席和首席执行官？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 68,
+    "category": "narrative",
+    "evidence": [
+      "楊元慶",
+      "董事會主席",
+      "首席執行官"
+    ],
+    "answer": "杨元庆",
+    "pages": [
+      68
+    ]
+  },
+  {
+    "id": "I25-12",
+    "query": "2024/25中期报告中，联想审核委员会主席是谁？",
+    "file": "intrepc 24-25.pdf",
+    "canonical_page": 68,
+    "category": "narrative",
+    "evidence": [
+      "審核委員會",
+      "主席胡展雲"
+    ],
+    "answer": "胡展云",
+    "pages": [
+      68
+    ]
+  },
+  {
+    "id": "I26-01",
+    "query": "联想2025/26中期报告中，截至2025年9月30日六个月的收入是多少千美元？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "收入",
+      "39,281,891"
+    ],
+    "answer": "39,281,891千美元",
+    "pages": [
+      5,
+      13,
+      14,
+      34,
+      38
+    ]
+  },
+  {
+    "id": "I26-02",
+    "query": "联想2025/26中期报告中，截至2025年9月30日三个月的季度收入是多少千美元？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "收入",
+      "20,452,022"
+    ],
+    "answer": "20,452,022千美元",
+    "pages": [
+      5
+    ]
+  },
+  {
+    "id": "I26-03",
+    "query": "联想2025/26中期报告披露的上半年研发费用是多少千美元？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "研發費用",
+      "1,104,786"
+    ],
+    "answer": "1,104,786千美元",
+    "pages": [
+      5,
+      35
+    ]
+  },
+  {
+    "id": "I26-04",
+    "query": "联想2025/26上半年基本每股盈利是多少美仙？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 5,
+    "category": "income",
+    "evidence": [
+      "基本",
+      "6.89美仙"
+    ],
+    "answer": "6.89美仙",
+    "pages": [
+      5,
+      35
+    ]
+  },
+  {
+    "id": "I26-05",
+    "query": "根据2025/26中期报告，联想在2025年9月30日的总资产是多少千美元？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 7,
+    "category": "balance_sheet",
+    "evidence": [
+      "總資產",
+      "49,831,165"
+    ],
+    "answer": "49,831,165千美元",
+    "pages": [
+      7
+    ]
+  },
+  {
+    "id": "I26-06",
+    "query": "联想2025/26中期报告的期末存货金额是多少千美元？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 7,
+    "category": "balance_sheet",
+    "evidence": [
+      "存貨",
+      "8,617,381"
+    ],
+    "answer": "8,617,381千美元",
+    "pages": [
+      7,
+      21,
+      43
+    ]
+  },
+  {
+    "id": "I26-07",
+    "query": "联想2025/26上半年经营活动产生的现金净额是多少千美元？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 9,
+    "category": "cash_flow",
+    "evidence": [
+      "經營活動產生的現金淨額",
+      "2,762,085"
+    ],
+    "answer": "2,762,085千美元",
+    "pages": [
+      9
+    ]
+  },
+  {
+    "id": "I26-08",
+    "query": "联想2025/26中期报告宣派的每股中期股息是多少港仙？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 20,
+    "category": "dividend",
+    "evidence": [
+      "中期股息每股普通股8.5港仙"
+    ],
+    "answer": "8.5港仙",
+    "pages": [
+      20
+    ]
+  },
+  {
+    "id": "I26-09",
+    "query": "联想2025/26中期报告中，制定战略并评估经营分部的首席运营决策者是谁？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 12,
+    "category": "narrative",
+    "evidence": [
+      "首席運營決策者",
+      "Lenovo Executive Committee"
+    ],
+    "answer": "Lenovo Executive Committee（LEC）",
+    "pages": [
+      12
+    ]
+  },
+  {
+    "id": "I26-10",
+    "query": "联想2025/26中期报告划分了哪三个业务集团？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 12,
+    "category": "narrative",
+    "evidence": [
+      "智能設備業務集團",
+      "基礎設施方案業務集團",
+      "方案服務業務集團"
+    ],
+    "answer": "智能设备、基础设施方案、方案服务业务集团",
+    "pages": [
+      12,
+      13,
+      14,
+      15,
+      38,
+      53
+    ]
+  },
+  {
+    "id": "I26-11",
+    "query": "2025/26中期报告中，联想由谁兼任董事会主席和首席执行官？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 69,
+    "category": "narrative",
+    "evidence": [
+      "楊元慶",
+      "董事會主席",
+      "首席執行官"
+    ],
+    "answer": "杨元庆",
+    "pages": [
+      69
+    ]
+  },
+  {
+    "id": "I26-12",
+    "query": "2025/26中期报告中，联想审核委员会主席是谁？",
+    "file": "intrepc 25-26.pdf",
+    "canonical_page": 69,
+    "category": "narrative",
+    "evidence": [
+      "審核委員會",
+      "主席胡展雲"
+    ],
+    "answer": "胡展云",
+    "pages": [
+      69
+    ]
+  }
+]

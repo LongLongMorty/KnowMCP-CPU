@@ -117,6 +117,37 @@ async def search(
 
 
 @mcp.tool()
+async def list_reports(collection: str, entity: str | None = None,
+                       fiscal_year: str | None = None, report_type: str | None = None) -> dict:
+    """List report IDs and reviewed/cover metadata before selecting a report."""
+    return await _run(get_app().reports.list_reports, collection, entity=entity,
+                      fiscal_year=fiscal_year, report_type=report_type)
+
+
+@mcp.tool()
+async def update_report(collection: str, report_id: str, metadata: dict) -> dict:
+    """Correct report metadata (entity, aliases, fiscal_year, report_type, title, period end)."""
+    return await _run(get_app().reports.update_report, collection, report_id, metadata)
+
+
+@mcp.tool()
+async def refresh_reports(collection: str) -> dict:
+    """Backfill the report directory from indexed PDF covers without re-embedding."""
+    return await _run(get_app().pipeline.refresh_reports, collection)
+
+
+@mcp.tool()
+async def search_reports(collection: str, query: str, report_ids: list[str] | None = None,
+                         limit: int = 5, mode: str = "hybrid", rerank: bool = True) -> dict:
+    """Search selected reports. Follow scope.action: clarify needs_selection/conflict;
+    never answer from another year or silently fall back to unrestricted search.
+    Automatic search requires a unique company, explicit fiscal year and report type.
+    """
+    return await _run(get_app().reports.search, collection, query, report_ids=report_ids,
+                      limit=limit, mode=mode, rerank=rerank)
+
+
+@mcp.tool()
 async def read_context(
     collection: str, chunk_id: str, before: int = 1, after: int = 1,
     max_chars: int = 6000,

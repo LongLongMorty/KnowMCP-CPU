@@ -5,6 +5,7 @@ from pathlib import Path
 from ..logging import get_logger
 from ..models import ContentType
 from ..ocr.base import OcrEngine
+from ..ocr.layout import filter_lines, reconstruct_rows
 from .base import Parser, TextBlock, image_worth_ocr
 
 logger = get_logger(__name__)
@@ -25,10 +26,14 @@ class ImageParser(Parser):
         ocr: OcrEngine | None = None,
         max_pixels: int = 16_000_000,
         max_aspect_ratio: float = 8.0,
+        min_confidence: float = 0.5,
+        layout_rows: bool = True,
     ) -> None:
         self._ocr = ocr
         self._max_pixels = max_pixels
         self._max_aspect_ratio = max_aspect_ratio
+        self._min_confidence = min_confidence
+        self._layout_rows = layout_rows
 
     def parse(self, path: Path) -> list[TextBlock]:
         if self._ocr is None:
@@ -37,10 +42,17 @@ class ImageParser(Parser):
             logger.warning("Skipping OCR for %s: image too large or too thin", path)
             return []
         try:
-            text = self._ocr.image_to_text(path.read_bytes()).strip()
+            lines = self._ocr.image_to_lines(path.read_bytes())
         except Exception as exc:  # noqa: BLE001
             logger.warning("OCR failed for %s: %s", path, exc)
             return []
+        kept, _dropped = filter_lines(lines, min_confidence=self._min_confidence)
+        rows = (
+            reconstruct_rows(kept)
+            if self._layout_rows
+            else [line.text.strip() for line in kept if line.text.strip()]
+        )
+        text = "\n".join(rows).strip()
         if not text:
             return []
         return [

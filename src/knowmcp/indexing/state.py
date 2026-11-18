@@ -352,7 +352,56 @@ class IndexState:
                 "DELETE FROM manifest WHERE collection = ? AND source_path = ?",
                 (collection, source_path),
             )
+            self._connection.execute(
+                "DELETE FROM reports WHERE collection = ? AND source_path = ?",
+                (collection, source_path),
+            )
             self._connection.commit()
+
+    def save_report(self, collection: str, report_id: str, source: str,
+                    file_hash: str, inferred: dict | None) -> None:
+        with self._lock, self._connection:
+            if inferred is None:
+                # A different parser/OCR setting may miss the same cover. Keep
+                # reviewed metadata for unchanged content, never for a replacement.
+                self._connection.execute("DELETE FROM reports WHERE collection=? AND source_path=? AND file_hash<>?",
+                                         (collection, source, file_hash))
+                return
+            self._connection.execute(
+                "INSERT INTO reports (collection,report_id,source_path,file_hash,inferred,updated_at) "
+                "VALUES (?,?,?,?,?,?) ON CONFLICT(collection,source_path) DO UPDATE SET "
+                "overrides=CASE WHEN reports.file_hash=excluded.file_hash THEN reports.overrides ELSE '{}' END, "
+                "file_hash=excluded.file_hash,inferred=excluded.inferred,updated_at=excluded.updated_at",
+                (collection, report_id, source, file_hash, json.dumps(inferred, ensure_ascii=False), time.time()),
+            )
+
+    def report_rows(self, collection: str) -> list[dict]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT r.* FROM reports r JOIN manifest m ON r.collection=m.collection "
+                "AND r.source_path=m.source_path AND r.file_hash=m.file_hash "
+                "WHERE r.collection=? ORDER BY r.source_path", (collection,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def patch_report(self, collection: str, report_id: str, patch: dict) -> None:
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT overrides FROM reports WHERE collection=? AND report_id=?",
+                (collection, report_id),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Report not found in this collection")
+            overrides = json.loads(row[0])
+            overrides.update(patch)
+            self._connection.execute(
+                "UPDATE reports SET overrides=?,updated_at=? WHERE collection=? AND report_id=?",
+                (json.dumps(overrides, ensure_ascii=False), time.time(), collection, report_id),
+            )
+
+    def clear_reports(self, collection: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM reports WHERE collection=?", (collection,))
 
     def sources(self, collection: str) -> Iterator[str]:
         with self._lock:

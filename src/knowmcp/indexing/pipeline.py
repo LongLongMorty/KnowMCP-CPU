@@ -23,6 +23,7 @@ from ..parsers import ParserRegistry
 from ..parsers.base import Parser, TextBlock
 from ..parsers.html import HtmlParser
 from ..quality import assess_text
+from ..reports import infer_report, report_id
 from ..services.web import WebFetcher
 from ..vectorstore.base import VectorStore
 from .cpu_priority import indexing_priority
@@ -78,6 +79,7 @@ class _FileWork:
     chunks: list[Chunk]
     low_quality: bool = False
     truncated: bool = False
+    report: dict | None = None
 
 
 class IndexPipeline:
@@ -119,6 +121,9 @@ class IndexPipeline:
             min_image_pixels=settings.ocr.min_image_pixels,
             max_image_pixels=settings.ocr.max_image_pixels,
             max_image_aspect_ratio=settings.ocr.max_image_aspect_ratio,
+            ocr_min_confidence=settings.ocr.min_confidence,
+            ocr_layout_rows=settings.ocr.layout_rows,
+            ocr_garbled_page=settings.ocr.garbled_page_ocr,
             spreadsheet_rows_per_block=settings.indexing.spreadsheet_rows_per_block,
             spreadsheet_max_blocks=settings.indexing.max_chunks_per_file,
             office_enabled=settings.office.enabled,
@@ -156,6 +161,9 @@ class IndexPipeline:
                 "min_image_pixels": settings.ocr.min_image_pixels,
                 "max_image_pixels": settings.ocr.max_image_pixels,
                 "max_image_aspect_ratio": settings.ocr.max_image_aspect_ratio,
+                "ocr_min_confidence": settings.ocr.min_confidence,
+                "ocr_layout_rows": settings.ocr.layout_rows,
+                "ocr_garbled_page": settings.ocr.garbled_page_ocr,
                 "spreadsheet_rows_per_block": settings.indexing.spreadsheet_rows_per_block,
                 "spreadsheet_max_blocks": settings.indexing.max_chunks_per_file,
                 "office_enabled": settings.office.enabled,
@@ -529,6 +537,48 @@ class IndexPipeline:
                 self._state.remove(collection, source)
             # Otherwise the next reconcile would silently re-create it.
             self._state.unregister_source(collection)
+            self._state.clear_reports(collection)
+
+    def refresh_reports(self, collection: str, *, allowed_roots: list[Path] | None = None) -> dict:
+        """Explicit metadata-only backfill for indexed PDFs; never re-embed.
+
+        Read only unchanged, already-indexed files. HTTP callers additionally
+        supply their restricted roots, matching the REST indexing boundary.
+        """
+        import pymupdf
+
+        scanned = updated = 0
+        errors = []
+        with self._collection_lock(collection):
+            for source in list(self._state.sources(collection)):
+                path = Path(source)
+                if path.suffix.lower() != ".pdf":
+                    continue
+                scanned += 1
+                try:
+                    self._check_allowed(path)
+                    resolved = path.resolve()
+                    if allowed_roots is not None and not any(
+                        resolved == root or root in resolved.parents for root in allowed_roots
+                    ):
+                        raise ValueError("Source outside HTTP allowed roots; use MCP refresh_reports")
+                    with path.open("rb") as stream:
+                        file_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if file_hash != self._state.get_hash(collection, source):
+                        raise ValueError("Source changed since indexing; re-index before refreshing metadata")
+                    with pymupdf.open(path) as document:
+                        blocks = [TextBlock(text=document[i].get_text(), metadata={"page": i + 1})
+                                  for i in range(min(3, len(document)))]
+                    inferred = infer_report(blocks)
+                    if inferred is None:
+                        raise ValueError("No unambiguous report type on PDF cover; existing metadata preserved")
+                    self._state.save_report(collection, report_id(collection, source), source,
+                                            file_hash, inferred)
+                    updated += inferred is not None
+                except Exception as exc:  # noqa: BLE001
+                    errors.append({"source_path": source, "error": str(exc)})
+        return {"collection": collection, "files_scanned": scanned, "reports_updated": updated,
+                "errors": errors, "embeddings_changed": False}
 
     def heal_missing(self, collection: str, root: str | Path) -> int:
         """Forget manifest entries under *root* whose vectors are missing or
@@ -731,6 +781,7 @@ class IndexPipeline:
             chunks=chunks,
             low_quality=quality["garbled"],
             truncated=truncated,
+            report=infer_report(blocks) if candidate.file_path.suffix.lower() == ".pdf" else None,
         )
 
     def _parse_timeout(self, candidate: _Candidate) -> float:
@@ -826,6 +877,7 @@ class IndexPipeline:
                 work.chunks = fixed.chunks
                 work.low_quality = False
                 work.truncated = fixed.truncated
+                work.report = fixed.report
             done_pages = base + file_pages
             report(done_pages)
 
@@ -1004,6 +1056,8 @@ class IndexPipeline:
                 mtime=work.mtime,
                 size=work.size,
             )
+            self._state.save_report(collection, report_id(collection, work.source_path),
+                                    work.source_path, work.file_hash, work.report)
         return written
 
     def _write_blocks(

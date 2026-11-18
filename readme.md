@@ -2,6 +2,10 @@
 
 **普通用户请先阅读：[介绍与使用说明](docs/使用说明.md)**。包含启动、上传、查询、AI 助手连接、资料更新与常见问题，无需编程知识。
 
+年报和中期报告支持[报告目录与人工选择](docs/report-retrieval-stage-a.md)：在控制台启用“报告检索”，或调用 `list_reports` / `search_reports`；财年或范围不明确时先确认报告，避免跨年度混搜。旧索引可只刷新目录，无需重建向量。
+
+[B0 全量表格质量 gate](docs/report-table-b0-2026-10-16.md) 已完成：Lenovo 756 页原生抽取尚未达到行级索引条件，先验证行边界与表头重建，暂缓 C。
+
 本地优先（local-first）的**多源知识库检索服务**，通过 **MCP（SSE / Streamable HTTP）** 对外，
 供多个 agent（Claude Desktop / Cursor / opencode / 自研 agent 等）接入复用。
 
@@ -405,6 +409,8 @@ python -m ruff check src tests scripts
 ```
 
 ## 性能
+
+新增公司报告测试：`lenovo/` 的 5 份年报/中期报告（756 页、96.7MB）首次冷缓存建库 171.8 秒、2143 块、峰值 RSS 2.75GB；60 问混搜平均 21.3ms，严格证据 R@10 为 0.617，先人工选定报告并以 `source` 精确过滤后为 0.850、平均 23.0ms。这里要求同一报告、证据页和完整标注内容，不能与 408 的文件级命中率直接比较。详见 [Lenovo 完整评测与资源曲线](docs/lenovo-benchmark-2026-10-16.md)。
 
 2026-10-16 全量重建：408-main，182 文件 / 312.4MB，bge-small、SQLite、hybrid + 词法重排，480/166 分块，8 推理线程、4 解析进程。OCR 开启并预置同一缓存，嵌入缓存为空；模型加载不计入建库。hybrid 在当前无 sparse、未开启 FTS5 的配置下实际走 dense 召回。
 

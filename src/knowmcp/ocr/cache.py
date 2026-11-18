@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 import threading
 import time
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from ..db_schema import OCR_MIGRATIONS, migrate
 from ..logging import get_logger
-from .base import OcrEngine
+from .base import OcrEngine, OcrLine
 
 logger = get_logger(__name__)
 
@@ -59,6 +60,33 @@ class CachingOcrEngine(OcrEngine):
         text = self._inner.image_to_text(image)
         self._put(key, text)
         return text
+
+    def image_to_lines(self, image: bytes) -> list[OcrLine]:
+        # Separate namespace from the plain-text cache so legacy text entries
+        # (and callers of image_to_text) never collide with structured ones.
+        key = hashlib.sha256(image).hexdigest() + ":lines:v1"
+        cached = self._get(key)
+        if cached is not None:
+            try:
+                return [
+                    OcrLine(
+                        text=str(item["text"]),
+                        box=tuple(float(v) for v in item.get("box", (0.0, 0.0, 0.0, 0.0))),
+                        score=float(item.get("score", 1.0)),
+                    )
+                    for item in json.loads(cached)
+                ]
+            except (ValueError, TypeError, KeyError):
+                pass
+        lines = self._inner.image_to_lines(image)
+        try:
+            self._put(key, json.dumps([
+                {"text": line.text, "box": list(line.box), "score": line.score}
+                for line in lines
+            ]))
+        except (TypeError, ValueError):
+            pass
+        return lines
 
     def _get(self, key: str) -> str | None:
         with self._lock:
