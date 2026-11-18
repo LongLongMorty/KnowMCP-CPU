@@ -197,6 +197,45 @@ Reader：
 - E3/E4 补查仍用 lexical，CE 仅初始证据；全链路 CE 未测。
 - 产出：`cross-encoder-rerank.md`；模型在 `models/bge-reranker-base`。
 
+### Phase 3.8：动态 page parent（未采纳）
+
+- 不重建索引，按命中 child 所在页扩展 sibling chunks，模拟 Small-to-Big。
+- dev_tune 证据覆盖不变：45/58（77.6%），全选项 9/17；证据条数 739→899。
+- top2 page parent baseline：选项 78.6%/84.3%，答案 9/14；加 E3/E4 后 85.7%/86.7%。
+- top1 page parent baseline：选项 75.0%/81.0%，答案 7/14。
+- 均低于原 E3+E4 的 89.3%/90.8%、11/14；page 不是语义 parent，且与 E3/E4 重叠。
+- 产出：`parent-child-page.md`；后续只试 section/clause/table parent。
+
+### Phase 3.9：跨页 bridge（未采纳）
+
+- eval-only 复制索引，生成 `pages=[N,N+1]` 的跨页 bridge chunk；不改原索引。
+- 触发条件：页尾无终止标点 + 页头非章节/列表/页脚 + 行长度/数字比例约束。
+- 生成 263 条 bridge（财报 0、合同 211、保险 30、研究 17、法规 5）；样本仍有释义表/目录/页眉假阳性。
+- dev_tune 仅 4 条 bridge 证据、3 道题命中；严格覆盖仍 45/58（77.6%），无提升。
+- bridge + E3/E4：选项 80.4%/83.3%，答案 8/14，micro-F1 88.9%；低于原 E3/E4 的 89.3%/90.8%、11/14。
+- 结论：当前触发条件不可产品化；需专门跨页测试集 + 表格检测 + 页眉页脚清理。
+- 产出：`cross-page-bridge.md`、`.cache/build-bridge-index.py`。
+
+### Phase 3.10：文档身份 + 章节 breadcrumb 进 embedding（未采纳）
+
+- eval-only 复制索引，重嵌入 `[文档]+[章节]+[页]+chunk.text`，原文不变。
+- 文档身份来自既有 identities；章节由 PDF 字号/编号启发式提取，无 TOC。
+- dev_tune：context+E3/E4 91.1%/91.5%、12/14；高于原 E3/E4 89.3%/90.8%。
+- parity：context+E3/E4 78.9%/81.9%、15/30；低于原 81.3%/85.5%、16/30。
+- identity-only dev_tune E3 82.1%/84.7%、9/14，明显低于原 E3。
+- 严格覆盖下降：45/58→40/58（context）→42/58（identity-only）。
+- 结论：dev 小样本提升未复现，章节抽取是噪声；不产品化，先补可靠章节元数据。
+- 产出：`contextual-retrieval.md`、`.cache/build-context-index.py`。
+
+### Phase 3.11：cross-encoder 降本（候选）
+
+- 候选数 20→10：dev_tune 最终 89.3%/92.1%、11/14 不变；检索 4.8s→2.25s/call。
+- facts-only CE：dev_tune 靠 E3 追平，但 parity 84.4%/85.3%、19/30，不采纳。
+- ONNX FP32：dev_tune 89.3%/92.1%，1.82s/call。
+- ONNX INT8：dev_tune 89.3%/92.1%；parity 86.7%/87.7%、21/30；1.06s/call；模型 1.06GB→266MB。
+- 结论：候选 10 可默认；ONNX INT8 是纯 CPU 产品化首选；仍需 blind-v3。
+- 产出：`reranker-optimization.md`，`models/bge-reranker-base/onnx/model.int8.onnx`。
+
 ### Phase 4：验收准备（API 侧已完成）
 
 - blind-v2：40 题/140 选项，五类各 8 题；A/B 独立标注 Kappa=1.0，C 抽检通过，冻结后只跑一次。

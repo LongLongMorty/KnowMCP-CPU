@@ -78,6 +78,15 @@
 4. E3 补查也切到 CE，做真正全链路对比。
 5. 在全新 blind-v3 上复验；不要用 blind-v2 调 CE。
 
+## 降本后续
+
+后续验证见 [reranker-optimization.md](reranker-optimization.md)：
+
+- 候选数 20→10：dev_tune 最终 89.3%/92.1%、11/14 不变；耗时 4.8s→2.25s/call。
+- ONNX INT8：dev_tune 89.3%/92.1%；parity 86.7%/87.7%、21/30；1.06s/call，模型 266MB。
+- facts-only CE：dev_tune 能靠 E3 追平，但 parity 84.4%/85.3%，不采纳。
+- 结论：**候选 10 + ONNX INT8 是纯 CPU 产品化首选**，但仍需新增 provider 和 blind-v3 验收。
+
 ## 复现
 
 ```powershell

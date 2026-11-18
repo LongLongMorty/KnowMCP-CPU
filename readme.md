@@ -22,7 +22,7 @@
 - **混合检索**：稠密语义 + 稀疏向量（`bge-m3`）或 SQLite FTS5 关键词（可选），RRF 融合。
 - **复杂 PDF RAG 评测**：五类文档 100 题 / 356 个有效选项，blind-v2 40 题冻结盲测；Reader 选项 macro-F1 97.2%、答案 exact 87.5%、micro-F1 96.8%（API 侧），详见「[复杂 PDF RAG 端到端评测](#复杂-pdf-rag-端到端评测2026-11)」。
 - **过滤表达式**：`type=code AND lang=python AND path^=src/`，支持类型/语言/路径/source/元数据。
-- **结果重排**：默认词法重排（无依赖），可切换交叉编码器 `bge-reranker-v2-m3`；支持跨库检索。CPU 上交叉编码器约 3.9–4.8 秒/检索调用，默认不开启。
+- **结果重排**：默认词法重排（无依赖），可切换交叉编码器 `bge-reranker-v2-m3`；支持跨库检索。CPU 上交叉编码器约 3.9–4.8 秒/检索调用，默认不开启；实验档可用 ONNX INT8，约 1.1 秒/调用、模型 266MB，尚未接入默认 provider。
 - **增量索引 + 去重**：基于内容 hash，仅重索引变更文件，删除同步清理；**同集合内相同内容的文件只入库一份**（副本/改名），**检索结果也按内容去重**（含跨库）。
 - **抽取质量自检 + 自动重抽**：索引时统计替换符/异常脚本字符比例，疑似乱码的文件会在 `index_path` 返回的
   `low_quality_files` 中列出并告警；**若某 PDF 被判为乱码（如内嵌字体缺 ToUnicode），会自动改用整页 OCR 重抽并重新分块**
@@ -477,7 +477,7 @@ Reader 使用 DeepSeek-V4.1-Flash API，`reader-v3` + E3 定向补查 + E4 邻�
 
 - blind-v2 引用结构有效 196/196；答案 exact 95% CI 约 73.9%–94.5%（40 题，样本仍小）。
 - `parity`/`test` 是已观察回归集，不是干净盲测；上述结果来自 API 侧，客户本地满血版尚未完成同口径复验。
-- 检索层补充实验：FTS5 关键词 + 邻页扩展提升了证据覆盖，但未提升最终 Reader 指标，暂不采纳；keyword + cross-encoder 在 parity 上提升明显，但 CPU 约 3.9–4.8 秒/检索调用，暂不设为默认。
+- 检索层补充实验：FTS5 关键词 + 邻页扩展提升了证据覆盖，但未提升最终 Reader 指标，暂不采纳；keyword + cross-encoder 在 parity 上提升明显，候选数 20→10 无损，ONNX INT8 约 1.1 秒/检索调用、模型 266MB，但仍是 eval-only，暂不设为默认。
 
 报告与复现：
 
@@ -485,6 +485,7 @@ Reader 使用 DeepSeek-V4.1-Flash API，`reader-v3` + E3 定向补查 + E4 邻�
 - [数据账目](docs/reppit/complex-pdf/dataset-ledger.md)
 - [关键词 + 邻页实验](docs/reppit/complex-pdf/retrieval-keyword-neighbor.md)
 - [cross-encoder 重排实验](docs/reppit/complex-pdf/cross-encoder-rerank.md)
+- [cross-encoder 降本实验（候选数 / ONNX INT8）](docs/reppit/complex-pdf/reranker-optimization.md)
 
 ### GGUF / llama.cpp（Qwen3-Embedding 量化）
 
