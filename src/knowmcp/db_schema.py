@@ -146,6 +146,12 @@ INDEX_MIGRATIONS = (
         );
         CREATE INDEX ix_index_recovery_collection ON index_recovery(collection)
     """),
+    _sql("""CREATE TABLE IF NOT EXISTS reports (
+        collection TEXT NOT NULL, report_id TEXT NOT NULL, source_path TEXT NOT NULL,
+        file_hash TEXT NOT NULL, inferred TEXT NOT NULL, overrides TEXT NOT NULL DEFAULT '{}',
+        updated_at REAL NOT NULL, PRIMARY KEY (collection, report_id),
+        UNIQUE (collection, source_path)
+    )"""),
 )
 VECTOR_MIGRATIONS = (
     _sql("""

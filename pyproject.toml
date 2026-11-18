@@ -81,6 +81,8 @@ dev = [
     "xlwt>=1.3.0",
     # tests/scripts also cover the optional Qdrant backend
     "qdrant-client>=1.10.0",
+    # scripts/export_onnx.py (build machine only; also needs the bge extra)
+    "onnx>=1.16",
 ]
 
 [project.scripts]

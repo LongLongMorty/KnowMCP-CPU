@@ -7,6 +7,8 @@ from pathlib import Path
 from ..logging import get_logger
 from ..models import ContentType
 from ..ocr.base import OcrEngine
+from ..ocr.layout import filter_lines, reconstruct_rows
+from ..quality import assess_text
 from .base import Parser, TextBlock, image_worth_ocr
 
 logger = get_logger(__name__)
@@ -39,6 +41,9 @@ class DocumentParser(Parser):
         min_image_pixels: int = 40_000,
         max_image_pixels: int = 16_000_000,
         max_image_aspect_ratio: float = 8.0,
+        ocr_min_confidence: float = 0.5,
+        ocr_layout_rows: bool = True,
+        ocr_garbled_page: bool = True,
     ) -> None:
         self._ocr = ocr
         self._ocr_min_chars = ocr_min_chars
@@ -48,6 +53,9 @@ class DocumentParser(Parser):
         self._min_image_pixels = min_image_pixels
         self._max_image_pixels = max_image_pixels
         self._max_image_aspect_ratio = max_image_aspect_ratio
+        self._ocr_min_confidence = ocr_min_confidence
+        self._ocr_layout_rows = ocr_layout_rows
+        self._ocr_garbled_page = ocr_garbled_page
 
     def parse(self, path: Path) -> list[TextBlock]:
         return self._parse(path, force_ocr=False)
@@ -86,10 +94,25 @@ class DocumentParser(Parser):
         if self._ocr is None or not blob or not self._pixel_ok(blob):
             return ""
         try:
-            return self._ocr.image_to_text(blob).strip()
+            return "\n".join(self._ocr_rows(blob)).strip()
         except Exception as exc:  # noqa: BLE001
             logger.warning("OCR failed for embedded image: %s", exc)
             return ""
+
+    def _ocr_rows(self, blob: bytes) -> list[str]:
+        """Structured OCR -> visual rows, after dropping junk lines.
+
+        Boxes rebuild visual rows (screenshot/scanned tables); an engine without
+        geometry yields one line per item. Low-confidence and symbol-only lines
+        are dropped so decorative images/rules cannot pollute chunks.
+        """
+        lines = self._ocr.image_to_lines(blob) if self._ocr is not None else []
+        kept, dropped = filter_lines(lines, min_confidence=self._ocr_min_confidence)
+        if dropped:
+            logger.debug("OCR dropped %d low-confidence/symbol-only line(s)", dropped)
+        if self._ocr_layout_rows:
+            return reconstruct_rows(kept)
+        return [line.text.strip() for line in kept if line.text.strip()]
 
     def _pixel_ok(self, blob: bytes) -> bool:
         try:
@@ -132,17 +155,27 @@ class DocumentParser(Parser):
                 text = page.get_text().strip()
                 raw_len = len(text)
                 used_ocr = False
+                garbled_layer = False
+                if (
+                    self._ocr is not None
+                    and not force_ocr
+                    and self._ocr_garbled_page
+                    and text
+                ):
+                    # A text layer can exist yet be fake/garbled (embedded fonts
+                    # without a ToUnicode CMap). Judge per page instead of waiting
+                    # for a whole-document low-quality retry.
+                    garbled_layer = assess_text(text)["garbled"]
                 if self._ocr is not None and (
-                    force_ocr or raw_len < self._ocr_min_chars
+                    force_ocr or garbled_layer or raw_len < self._ocr_min_chars
                 ):
                     ocr_text = self._ocr_pdf_page(page)
                     if ocr_text:
-                        # Forced OCR: trust the image over the (garbled) text layer.
-                        text = (
-                            ocr_text
-                            if force_ocr
-                            else (f"{text}\n{ocr_text}".strip() if text else ocr_text)
-                        )
+                        # Trust OCR over a garbled/empty text layer.
+                        if force_ocr or garbled_layer:
+                            text = ocr_text
+                        else:
+                            text = f"{text}\n{ocr_text}".strip() if text else ocr_text
                         used_ocr = True
                 if text:
                     metadata: dict = {
@@ -153,6 +186,8 @@ class DocumentParser(Parser):
                     }
                     if used_ocr:
                         metadata["ocr"] = True
+                    if garbled_layer:
+                        metadata["text_layer_garbled"] = True
                     blocks.append(TextBlock(text=text, metadata=metadata))
                 # Embedded figures only when the page is not text-rich (its text
                 # is already in the layer) and was not OCR'd as a whole (a scanned
@@ -213,7 +248,7 @@ class DocumentParser(Parser):
             return ""
         try:
             pixmap = page.get_pixmap(dpi=self._pdf_dpi)
-            return self._ocr.image_to_text(pixmap.tobytes("png")).strip()
+            return "\n".join(self._ocr_rows(pixmap.tobytes("png"))).strip()
         except Exception as exc:  # noqa: BLE001
             logger.warning("OCR failed for page %s: %s", getattr(page, "number", "?"), exc)
             return ""

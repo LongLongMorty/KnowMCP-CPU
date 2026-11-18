@@ -4,9 +4,15 @@ import os
 import threading
 
 from ..logging import get_logger
-from .base import OcrEngine
+from .base import OcrEngine, OcrLine
 
 logger = get_logger(__name__)
+
+
+def _bbox(points) -> tuple[float, float, float, float]:
+    xs = [float(point[0]) for point in points]
+    ys = [float(point[1]) for point in points]
+    return (min(xs), min(ys), max(xs), max(ys))
 
 
 class RapidOcrEngine(OcrEngine):
@@ -57,12 +63,22 @@ class RapidOcrEngine(OcrEngine):
                 self._engine = RapidOCR(use_angle_cls=self._angle_cls, **kwargs)
         return self._engine
 
-    def image_to_text(self, image: bytes) -> str:
+    def image_to_lines(self, image: bytes) -> list[OcrLine]:
         engine = self._load()
         result, _ = engine(image)
         if not result:
-            return ""
-        return "\n".join(str(line[1]) for line in result if len(line) > 1 and line[1])
+            return []
+        lines: list[OcrLine] = []
+        for entry in result:
+            if len(entry) < 2 or not entry[1]:
+                continue
+            box = _bbox(entry[0]) if entry[0] else (0.0, 0.0, 0.0, 0.0)
+            score = float(entry[2]) if len(entry) > 2 and entry[2] is not None else 1.0
+            lines.append(OcrLine(text=str(entry[1]), box=box, score=score))
+        return lines
+
+    def image_to_text(self, image: bytes) -> str:
+        return "\n".join(line.text for line in self.image_to_lines(image))
 
     def health(self) -> dict:
         status = super().health()

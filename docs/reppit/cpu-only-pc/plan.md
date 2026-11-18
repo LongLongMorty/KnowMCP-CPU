@@ -171,3 +171,37 @@
   - 检索：4 个查询都命中预期文件，耗时 31–42 ms；首个查询 195 ms，包含首次加载。
   - 控制台 `/` 返回 HTTP 200（38.7KB）；`/sse` 返回 200；`scripts/smoke_client.py` 成功列出工具，health 为 ok。
   - 进程树 RSS 约 1270MB（主进程加 4 个解析子进程）。
+- 2026-10-30 已提交阶段 1–3 和 reppit 文档：分支 `cpu-auto-resources`，提交 `3746ab1`。
+  - 只暂存了本任务的改动；用户未提交的 reports/table 改动仍留在工作区，没有改动。
+  - 提交前用 `git checkout-index` 把暂存内容导出到独立目录单独测试：259 passed、5 skipped，比完整工作区少的那些用例是用户未提交的 reports 测试；ruff 只剩已知的 1 处 B007。
+- **ONNX（阶段 5–7）搁置**，用户决定。
+  - 未提交，仍留在工作区：`scripts/export_onnx.py`，以及 `pyproject.toml` dev extra 和 `requirements-dev.txt` 里的 `onnx>=1.16`。
+  - 已导出的模型在 `models/onnx/`（gitignore）。
+  - 以后如果重启：先在 11 代 i5 上测一次 torch 与 ORT fp32/int8 的对比，再决定。
+- **用户的硬件要求**：最低配置是 11 代 i5 笔记本，必须能用；同时要适配更高配的机器。阶段 2 的推算规则满足这一点：worker 数和线程数都随物理核数变化，24 核机器上是 4 个 worker × 6 个 OCR 线程，所有核都用上。后续的默认值和优化都要在这两端同时验证。
+- 2026-10-30 阶段 8 准备（开发机部分）：
+  - 偏差：没有修改 `bench_corpus.py`（那是用户未提交的文件），改为新增独立脚本 `scripts/bench_laptop.py`。
+    - 使用实际生效的配置：`.env` 加自动推算结果。
+    - 冷建库期间每 2 秒查询一次，建库结束后再空闲查询 3 轮。
+    - 按阶段记录进程树 RSS、使用核数、系统 CPU 和内存。
+    - 结果只写到新目录，不碰 `data/` 下的现有索引。
+  - 测试语料 `data/bench-corpus-mixed/`（已被 gitignore）：
+    - sample 4 个文件；
+    - `intrepc 24-25.pdf`（69 页，有文字层）；
+    - `scanned-5p.pdf`（取自 intrepc 23-24 的 5 页，以 150dpi 渲染成纯图片，触发 OCR）。
+  - 三种配置在同一台开发机上各跑一次（`PARSE_IN_SUBPROCESS=true`，OCR 缓存均为空），每次都是 6/6 文件、213 块、0 失败：
+
+    | | 改动前 2a5bfef（4 worker，OCR 不限线程） | 改动后 auto（4×6，嵌入 24） | 模拟 4 核 i5（2×2，嵌入 4） |
+    |---|---:|---:|---:|
+    | 建库 | 74.2 s | **33.8 s** | 61.7 s |
+    | parse / embed | 70.5 / 3.6 s | 30.6 / 3.1 s | 54.0 / 7.7 s |
+    | 建库期间查询 p50 / p95 | 163 / 1256 ms | **16 / 179 ms** | 8 / 16 ms |
+    | 空闲查询 p50 / p95 | 7.4 / 8.5 ms | 6.3 / 7.5 ms | 6.5 / 10.1 ms |
+    | 进程树使用核数 / 系统 CPU 均值 | 20.0 / 93.6% | 8.9 / 51.2% | 2.6 / 22.4% |
+    | 建库峰值 RSS | 1504 MB | 1437 MB | 1255 MB |
+
+    - 结论：在高配机器上，改动后建库快 2.2 倍，建库期间查询的 p95 从 1.26 s 降到 0.18 s，没有退化。
+    - 扫描 PDF 在两种新配置下都 OCR 出 5 页、18 块、7714 字，结果完全一致。
+    - 每种配置只跑了一次。"模拟 i5"只是在 24 核机器上限制了线程数，**不代表真实 i5 的速度**。
+    - 原始报告：`data/bench-corpus-mixed-report-{old,auto,i5}.json`。
+  - 还没做：在真实的 11 代 i5 上运行。需要用户把 `data/bench-corpus-mixed/` 拷过去，执行 `python scripts/bench_laptop.py --corpus data/bench-corpus-mixed`，然后把 `report.json` 发回来。

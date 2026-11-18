@@ -59,6 +59,9 @@ class ParserRegistry:
         min_image_pixels: int = 40_000,
         max_image_pixels: int = 16_000_000,
         max_image_aspect_ratio: float = 8.0,
+        ocr_min_confidence: float = 0.5,
+        ocr_layout_rows: bool = True,
+        ocr_garbled_page: bool = True,
         spreadsheet_rows_per_block: int = 40,
         spreadsheet_max_blocks: int = 0,
         office_enabled: bool = True,
@@ -75,6 +78,9 @@ class ParserRegistry:
             min_image_pixels=min_image_pixels,
             max_image_pixels=max_image_pixels,
             max_image_aspect_ratio=max_image_aspect_ratio,
+            ocr_min_confidence=ocr_min_confidence,
+            ocr_layout_rows=ocr_layout_rows,
+            ocr_garbled_page=ocr_garbled_page,
         )
         self._parsers = parsers or [
             MarkdownParser(),
@@ -94,6 +100,8 @@ class ParserRegistry:
                 ocr=ocr,
                 max_pixels=max_image_pixels,
                 max_aspect_ratio=max_image_aspect_ratio,
+                min_confidence=ocr_min_confidence,
+                layout_rows=ocr_layout_rows,
             ),
             CodeParser(),
             TextParser(),

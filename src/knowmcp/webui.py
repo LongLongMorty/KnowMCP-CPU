@@ -372,6 +372,35 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
             }
         )
 
+    async def report_api(request: Request) -> Response:
+        try:
+            if request.method == "GET":
+                params = request.query_params
+                collection = params.get("collection", "default")
+                if request.url.path == "/api/report-search":
+                    result = await run(app.reports.search, collection, params.get("q", ""),
+                                       report_ids=params.getlist("report_id") or None,
+                                       limit=int(params.get("limit", "5")),
+                                       mode=params.get("mode", "hybrid"),
+                                       rerank=params.get("rerank", "true").lower() != "false")
+                else:
+                    result = await run(app.reports.list_reports, collection,
+                                       **{k: params.get(k) for k in ("entity", "fiscal_year", "report_type")})
+            else:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise ValueError("Expected an object")
+                collection = body.get("collection", "default")
+                if request.method == "PATCH":
+                    result = await run(app.reports.update_report, collection,
+                                       request.path_params["report_id"], body.get("metadata", {}))
+                else:
+                    roots = [Path(p).resolve() for p in settings.indexing.allowed_roots] or [settings.data_dir.resolve()]
+                    result = await run(app.pipeline.refresh_reports, collection, allowed_roots=roots)
+            return JSONResponse(result)
+        except (ValueError, TypeError) as exc:
+            return json_error(str(exc))
+
     async def no_store(request, call_next):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -393,6 +422,10 @@ def create_web_app(app, settings: Settings, tasks: TaskManager | None = None) ->
         Route("/api/tasks/{task_id}", task_status),
         Route("/api/tasks/{task_id}/retry", retry_failed, methods=["POST"]),
         Route("/api/search", search),
+        Route("/api/reports", report_api),
+        Route("/api/reports/refresh", report_api, methods=["POST"]),
+        Route("/api/reports/{report_id}", report_api, methods=["PATCH"]),
+        Route("/api/report-search", report_api),
         Route("/api/context", read_context),
     ]
     starlette_app = Starlette(
@@ -572,6 +605,9 @@ INDEX_HTML = """<!doctype html>
       <input id="qText" placeholder="查询内容" style="flex:1" aria-label="查询内容">
       <select id="qMode"><option value="hybrid">hybrid</option><option value="dense">dense</option><option value="sparse">sparse</option></select>
       <button class="primary" id="searchBtn" onclick="doSearch(this)">搜索</button>
+      <label><input type="checkbox" id="qReportMode">报告检索</label>
+      <select id="qReport" aria-label="选择报告"><option value="">自动判断报告范围</option></select>
+      <button onclick="loadReports(true)">刷新报告目录</button>
       <button class="ghost" onclick="clearResults()">清空</button>
     </div>
     <div id="results" aria-live="polite"></div>
@@ -720,6 +756,8 @@ async function loadCollections(opts = {}) {
       lastNamesSignature = namesSignature;
       fillSelect($("upColl"), names, true);
       fillSelect($("qColl"), names, false);
+      $("qReport").value = "";
+      await loadReports();
     }
   } catch (err) {
     $("collBody").innerHTML = `<tr><td colspan="5" class="error">${esc(err.message)}</td></tr>`;
@@ -1102,6 +1140,23 @@ async function startUpload() {
   else toast(`已上传 ${done - fail} 个文件，但批量索引提交失败`, "error");
 }
 
+async function loadReports(refresh = false) {
+  const collection = $("qColl").value;
+  if (!collection) return;
+  try {
+    if (refresh) {
+      const result = await api("/api/reports/refresh", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({collection})});
+      if (result.errors.length) toast("部分报告无法更新，请检查文件访问权限或重新索引", "error");
+    }
+    const data = await api("/api/reports?collection=" + encodeURIComponent(collection));
+    if ($("qColl").value !== collection) return;
+    const previous = $("qReport").value;
+    $("qReport").innerHTML = '<option value="">自动判断报告范围</option>' + data.reports.map(r =>
+      `<option value="${esc(r.report_id)}">${esc(r.entity || "公司待确认")} · ${esc(r.fiscal_year || "财年待确认")} · ${esc(r.report_type)} · ${esc(r.source_path.split(/[\\/]/).pop())}</option>`).join("");
+    if (data.reports.some(r => r.report_id === previous)) $("qReport").value = previous;
+  } catch (err) { toast(err.message, "error"); }
+}
+
 async function doSearch(button) {
   const collection = $("qColl").value;
   const q = $("qText").value.trim();
@@ -1109,11 +1164,17 @@ async function doSearch(button) {
   $("results").innerHTML = '<div class="muted">检索中…</div>';
   await withBusy(button, async () => {
     try {
-      const url = "/api/search?collection=" + encodeURIComponent(collection)
+      const reportMode = $("qReportMode").checked;
+      const url = (reportMode ? "/api/report-search?collection=" : "/api/search?collection=") + encodeURIComponent(collection)
         + "&q=" + encodeURIComponent(q)
         + "&mode=" + encodeURIComponent($("qMode").value)
-        + "&limit=5";
+        + "&limit=5" + (reportMode && $("qReport").value ? "&report_id=" + encodeURIComponent($("qReport").value) : "");
       const data = await api(url);
+      if (data.scope && data.scope.action !== "search") {
+        await loadReports();
+        $("results").innerHTML = `<div class="muted">请在目录中确认公司、财年及报告类型，再选择报告检索。状态：${esc(data.scope.action)}。${esc(data.scope.reason)}</div>`;
+        return;
+      }
       renderResults(data);
     } catch (err) {
       $("results").innerHTML = `<div class="error">${esc(err.message)}</div>`;
@@ -1122,7 +1183,10 @@ async function doSearch(button) {
 }
 
 function renderResults(data) {
-  const summary = `<div class="muted" style="margin-bottom:8px">共 ${data.count} 条 · 实际模式 ${esc(data.effective_mode || "")}${data.truncated ? " · 部分片段已截断" : ""}</div>`;
+  const scope = data.scope ? " · 报告范围：" + data.scope.candidates.map(r =>
+    [r.entity || "公司待确认", r.fiscal_year || "财年待确认", r.report_type].join(" / ")).join("；") : "";
+  const missing = data.reports_without_results?.length ? " · 部分选定报告未返回证据，不能据此完成跨报告比较" : "";
+  const summary = `<div class="muted" style="margin-bottom:8px">共 ${data.count} 条 · 实际模式 ${esc(data.effective_mode || "")}${esc(scope)}${esc(missing)}${data.truncated ? " · 部分片段已截断" : ""}</div>`;
   if (!data.results.length) {
     $("results").innerHTML = summary + '<div class="muted">当前未找到足够证据，请调整问法或检查知识库资料范围。</div>';
     return;
@@ -1178,6 +1242,9 @@ $("drop").addEventListener("drop", async (e) => {
   addToStaging(await dropEntries(e.dataTransfer));
 });
 $("qText").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch($("searchBtn")); });
+$("qColl").addEventListener("change", () => { $("qReport").value = ""; loadReports(); });
+$("qReportMode").addEventListener("change", () => loadReports());
+$("qReport").addEventListener("change", () => { $("qReportMode").checked = true; });
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) { loadCollections(); refreshServerTasks(true); }
 });
