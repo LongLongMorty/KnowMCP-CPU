@@ -5,8 +5,10 @@ from pathlib import Path
 from ..logging import get_logger
 from ..models import ContentType
 from ..ocr.base import OcrEngine
+from ..ocr.grid import parse_grid
 from ..ocr.layout import filter_lines, reconstruct_rows
 from .base import Parser, TextBlock, image_worth_ocr
+from .table_context import annotate_durations, extract_table_context
 
 logger = get_logger(__name__)
 
@@ -52,15 +54,21 @@ class ImageParser(Parser):
             if self._layout_rows
             else [line.text.strip() for line in kept if line.text.strip()]
         )
-        text = "\n".join(rows).strip()
+        text = annotate_durations("\n".join(rows).strip())
         if not text:
             return []
-        return [
-            TextBlock(
-                text=text,
-                metadata={"kind": "image", "ocr": self._ocr.name},
-            )
-        ]
+        metadata: dict = {"kind": "image", "ocr": self._ocr.name}
+        context = extract_table_context(text)
+        if context is not None:
+            metadata["table_context"] = context.to_dict()
+        try:
+            grid = parse_grid(kept, image_path=path, merge=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Table grid recovery failed for %s: %s", path, exc)
+            grid = None
+        if grid is not None and grid.n_rows <= 200 and grid.n_cols <= 30:
+            metadata["table_grid"] = grid.to_dict(path.stem, path.name)
+        return [TextBlock(text=text, metadata=metadata)]
 
     def _worth_ocr(self, path: Path) -> bool:
         try:

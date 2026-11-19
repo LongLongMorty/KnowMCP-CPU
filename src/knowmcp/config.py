@@ -145,6 +145,9 @@ class ParsersSettings(BaseModel):
     # Convert HTML to Markdown (keeps tables/lists/code/links) before chunking.
     # Requires `markdownify`; falls back to plain-text extraction if missing.
     html_to_markdown: bool = True
+    # Carry a report's statement-level unit/currency to its notes tables, keyed
+    # by company + report year (e.g. 002's "人民币元" -> 006's bad-debt table).
+    inherit_table_context: bool = True
 
 
 class RetrievalSettings(BaseModel):
@@ -282,6 +285,9 @@ class IndexingSettings(BaseModel):
     chunk_size: int = 480
     # Preserve the overlap used by the validated 132-query 480-char baseline.
     chunk_overlap: int = 166
+    # Repeat a table's unit/currency/footnote header on every chunk derived
+    # from that table, so later chunks keep the scale after 480/166 splitting.
+    table_context_header: bool = True
     batch_size: int = 32
     # Parse/OCR workers; 0 = auto from physical cores and RAM (see hardware.py).
     max_workers: int = 0

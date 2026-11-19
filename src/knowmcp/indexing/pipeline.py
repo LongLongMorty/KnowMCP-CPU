@@ -130,10 +130,12 @@ class IndexPipeline:
             office_soffice=settings.office.soffice_path,
             office_timeout=settings.office.timeout,
             html_to_markdown=settings.parsers.html_to_markdown,
+            inherit_table_context=settings.parsers.inherit_table_context,
         )
         self._splitter = splitter or ChunkSplitter(
             chunk_size=settings.indexing.chunk_size,
             chunk_overlap=settings.indexing.chunk_overlap,
+            table_context_header=settings.indexing.table_context_header,
         )
         self._fetcher = fetcher
         self._html_parser = HtmlParser()
