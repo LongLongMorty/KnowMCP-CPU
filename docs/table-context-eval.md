@@ -112,8 +112,27 @@ OCR 只在第一行表头识别到这些单位，5 个 chunk 里每个单位只�
 [表：CONSOLIDATED BALANCE SHEETS | 单位：In Thousands | 币种：USD | 注：See accompanying notes...]
 ```
 
-加上后三项都是 7/7。产品实现时建议把这段放在 **metadata** 或检索时渲染的前缀里，
-不要计入 480 字的分块预算，否则会挤压正文。
+加上后三项都是 7/7。
+
+## 产品修复（已落地）
+
+- `src/knowmcp/parsers/table_context.py`：`extract_table_context()` 识别单位 / 币种 /
+  脚注 / 列级单位，`render_context_header()` 生成 header。
+- `DocumentParser` / `ImageParser` 把 `table_context` 放进 `TextBlock.metadata`。
+- `ChunkSplitter` 在每个 chunk 前重复 header，并把有效正文长度减去 header 长度，
+  保证 header + 正文不超过 480。
+- `ocr/layout.py`：`filter_lines` 去掉 `⇩⇧⇅▲▼☑` 等 UI 符号，但保留 `$`（Price 列单位）。
+
+产品链路实测（parser + 480/166 splitter）：
+
+| 表 | 修复前 | 修复后 |
+|---|---|---|
+| 077 | unit 1/7、currency 0/7、footnote 1/7 | **25/25、25/25、25/25** |
+| 006 | unit 0/8、footnote 1/8 | unit 0/9、footnote 5/9 |
+| 084 | 箭头存在；列单位 1/5 | 箭头 0/8；Density/Price **8/8** |
+
+006 的单位仍在 002（扫描件）上，单页 parser 看不到；需要文档级 context 继承。
+006 的脚注只挂在第 2 页的 chunk 上，第 1 页没有脚注可挂。
 
 ## 运行
 

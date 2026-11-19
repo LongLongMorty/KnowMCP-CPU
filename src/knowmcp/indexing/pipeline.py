@@ -134,6 +134,7 @@ class IndexPipeline:
         self._splitter = splitter or ChunkSplitter(
             chunk_size=settings.indexing.chunk_size,
             chunk_overlap=settings.indexing.chunk_overlap,
+            table_context_header=settings.indexing.table_context_header,
         )
         self._fetcher = fetcher
         self._html_parser = HtmlParser()

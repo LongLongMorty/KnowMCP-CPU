@@ -17,10 +17,32 @@ from .base import OcrLine
 logger = get_logger(__name__)
 
 
+_UNIT_SYMBOLS = set("$￥€£")
+
+
 def _has_content(text: str) -> bool:
     # ``str.isalnum`` is True for CJK characters too; punctuation/symbol-only
     # lines are decorative noise (rules, bullets, brackets split off by OCR).
-    return any(ch.isalnum() for ch in text)
+    # Currency symbols are the exception: a lone "$" is the Price column unit.
+    return any(ch.isalnum() for ch in text) or any(ch in _UNIT_SYMBOLS for ch in text)
+
+
+def _is_noise_char(ch: str) -> bool:
+    """UI chrome that OCR often glues onto a header/cell (sort arrows, boxes)."""
+    code = ord(ch)
+    return (
+        ch in "⇩⇧⇅⇄⇆▲▼◀▶△▽☑☐□✓✔✗✘"
+        or 0x2190 <= code <= 0x21FF  # arrows (⇩ ⇧ ⇅ ...)
+        or 0x2610 <= code <= 0x2612  # checkboxes
+        or 0x2713 <= code <= 0x2718  # check marks
+        or code == 0xFFFD
+        or 0xE000 <= code <= 0xF8FF  # private use area (broken glyphs)
+    )
+
+
+def strip_noise(text: str) -> str:
+    """Remove UI symbols that are not table content; keeps the rest of the line."""
+    return "".join(ch for ch in text if not _is_noise_char(ch)).strip()
 
 
 def filter_lines(
@@ -28,8 +50,13 @@ def filter_lines(
     *,
     min_confidence: float = 0.5,
     drop_symbol_only: bool = True,
+    strip_noise_chars: bool = True,
 ) -> tuple[list[OcrLine], int]:
-    """Drop low-confidence and symbol-only lines; returns (kept, dropped)."""
+    """Drop low-confidence/symbol-only lines and strip UI noise characters.
+
+    Returns ``(kept, dropped)``.  A line that becomes empty after stripping is
+    counted as dropped; the caller's confidence threshold is unchanged.
+    """
     kept: list[OcrLine] = []
     dropped = 0
     for line in lines:
@@ -39,6 +66,14 @@ def filter_lines(
         if min_confidence > 0 and 0 < line.score < min_confidence:
             dropped += 1
             continue
+        if strip_noise_chars:
+            stripped = strip_noise(text)
+            if not stripped:
+                dropped += 1
+                continue
+            if stripped != text:
+                line = OcrLine(text=stripped, box=line.box, score=line.score)
+                text = stripped
         if drop_symbol_only and not _has_content(text):
             dropped += 1
             continue

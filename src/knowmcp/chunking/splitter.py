@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..parsers.base import TextBlock
+from ..parsers.table_context import render_context_header
 
 
 @dataclass(slots=True)
@@ -19,11 +20,18 @@ class ChunkSplitter:
     line boundaries near the end of the window.
     """
 
-    def __init__(self, chunk_size: int = 1200, chunk_overlap: int = 200) -> None:
+    def __init__(
+        self,
+        chunk_size: int = 1200,
+        chunk_overlap: int = 200,
+        *,
+        table_context_header: bool = True,
+    ) -> None:
         if chunk_overlap >= chunk_size:
             raise ValueError("chunk_overlap must be smaller than chunk_size")
         self._chunk_size = chunk_size
         self._chunk_overlap = chunk_overlap
+        self._table_context_header = table_context_header
 
     @property
     def chunk_size(self) -> int:
@@ -41,9 +49,20 @@ class ChunkSplitter:
 
     def split_block(self, block: TextBlock) -> list[SplitChunk]:
         text = block.text
+        header = ""
+        if self._table_context_header:
+            header = render_context_header(block.metadata.get("table_context"))
         limit = self._effective_limit(block)
+        if header:
+            # Keep header + body within the configured chunk size.
+            limit = max(limit - len(header) - 1, 64)
+
         if len(text) <= limit:
-            return [SplitChunk(text=text, metadata=dict(block.metadata))]
+            metadata = dict(block.metadata)
+            if header:
+                metadata["context_header"] = header
+                text = f"{header}\n{text}"
+            return [SplitChunk(text=text, metadata=metadata)]
 
         chunks: list[SplitChunk] = []
         position = 0
@@ -57,6 +76,9 @@ class ChunkSplitter:
             if piece:
                 metadata = dict(block.metadata)
                 metadata["part"] = part
+                if header:
+                    metadata["context_header"] = header
+                    piece = f"{header}\n{piece}"
                 chunks.append(SplitChunk(text=piece, metadata=metadata))
                 part += 1
             if end >= total:

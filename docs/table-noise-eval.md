@@ -65,6 +65,15 @@ python scripts/table_noise_eval.py \
   --gold data/multimodal_table_recognition/noise_gold/084.json
 ```
 
+## 产品修复
+
+`src/knowmcp/ocr/layout.py` 的 `filter_lines` 现在会：
+
+- 去掉 `⇩ ⇧ ⇅ ⇄ ⇆ ▲ ▼ ☑ ☐ ✓ ✔ ✗ ✘`、箭头/几何/复选框区间、U+FFFD 和 PUA 字符；
+- 保留 `$ ￥ € £`（它们是 Price/金额列的单位，不是噪声）。
+
+修复后 `084` 的 `⇩Resistance` 变成 `Resistance`，`arrow` 从 1 个 token 降到 0；数值纯度仍为 1.000。
+
 ## 结论
 
 这两张表的主要风险不是“红章/箭头把数字读错”，而是：

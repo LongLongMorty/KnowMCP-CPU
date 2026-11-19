@@ -10,6 +10,7 @@ from ..ocr.base import OcrEngine
 from ..ocr.layout import filter_lines, reconstruct_rows
 from ..quality import assess_text
 from .base import Parser, TextBlock, image_worth_ocr
+from .table_context import extract_table_context
 
 logger = get_logger(__name__)
 
@@ -188,6 +189,9 @@ class DocumentParser(Parser):
                         metadata["ocr"] = True
                     if garbled_layer:
                         metadata["text_layer_garbled"] = True
+                    context = extract_table_context(text)
+                    if context is not None:
+                        metadata["table_context"] = context.to_dict()
                     blocks.append(TextBlock(text=text, metadata=metadata))
                 # Embedded figures only when the page is not text-rich (its text
                 # is already in the layer) and was not OCR'd as a whole (a scanned

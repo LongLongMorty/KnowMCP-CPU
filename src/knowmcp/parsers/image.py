@@ -7,6 +7,7 @@ from ..models import ContentType
 from ..ocr.base import OcrEngine
 from ..ocr.layout import filter_lines, reconstruct_rows
 from .base import Parser, TextBlock, image_worth_ocr
+from .table_context import extract_table_context
 
 logger = get_logger(__name__)
 
@@ -55,12 +56,11 @@ class ImageParser(Parser):
         text = "\n".join(rows).strip()
         if not text:
             return []
-        return [
-            TextBlock(
-                text=text,
-                metadata={"kind": "image", "ocr": self._ocr.name},
-            )
-        ]
+        metadata: dict = {"kind": "image", "ocr": self._ocr.name}
+        context = extract_table_context(text)
+        if context is not None:
+            metadata["table_context"] = context.to_dict()
+        return [TextBlock(text=text, metadata=metadata)]
 
     def _worth_ocr(self, path: Path) -> bool:
         try:

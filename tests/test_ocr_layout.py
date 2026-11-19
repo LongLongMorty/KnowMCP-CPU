@@ -33,6 +33,23 @@ def test_filter_lines_drops_low_confidence_and_symbols() -> None:
     assert dropped == 2
 
 
+def test_filter_lines_keeps_currency_symbol() -> None:
+    kept, dropped = filter_lines([OcrLine("$", score=0.9)])
+    assert [line.text for line in kept] == ["$"]
+    assert dropped == 0
+
+
+def test_filter_lines_strips_sort_arrows_and_checkboxes() -> None:
+    lines = [
+        OcrLine("⇩Resistance", score=0.9),
+        OcrLine("☑", score=0.9),
+        OcrLine("正常文本", score=0.9),
+    ]
+    kept, dropped = filter_lines(lines)
+    assert [line.text for line in kept] == ["Resistance", "正常文本"]
+    assert dropped == 1
+
+
 class _InnerOcr:
     name = "fake"
 
