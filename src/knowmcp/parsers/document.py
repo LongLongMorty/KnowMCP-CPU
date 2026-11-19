@@ -13,6 +13,7 @@ from ..quality import assess_text
 from .base import Parser, TextBlock, image_worth_ocr
 from .table_context import (
     TableContext,
+    annotate_durations,
     document_key,
     extract_table_context,
     looks_like_table,
@@ -190,6 +191,7 @@ class DocumentParser(Parser):
                         else:
                             text = f"{text}\n{ocr_text}".strip() if text else ocr_text
                         used_ocr = True
+                text = annotate_durations(text)
                 if text:
                     metadata: dict = {
                         "kind": "page",

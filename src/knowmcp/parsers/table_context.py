@@ -155,6 +155,45 @@ def looks_like_table(text: str) -> bool:
     return sum(hint.casefold() in lowered for hint in _TABLE_HINTS) >= 2
 
 
+_TIME_RANGE = re.compile(
+    r"(\d{1,2})[:：](\d{2})\s*[-–—－~至]\s*(\d{1,2})[:：](\d{2})"
+)
+_TIME = re.compile(r"(\d{1,2})[:：](\d{2})")
+
+
+def _minutes(hour: str, minute: str) -> int:
+    return int(hour) * 60 + int(minute)
+
+
+def annotate_durations(text: str, *, pair_times: bool = False) -> str:
+    """Append ``（N 分钟）`` to a time range so the row keeps its unit.
+
+    ``pair_times`` is for a table cell that contains a start and an end time on
+    separate lines (010's time column): ``9:30\\n12:00`` becomes
+    ``9:30\\n12:00（150 分钟）``.  Do not enable it for a whole page, where the
+    first two times may belong to different rows.
+    """
+    if not text or "分钟" in text or "小时" in text:
+        return text
+
+    def replace(match: re.Match) -> str:
+        minutes = _minutes(match.group(3), match.group(4)) - _minutes(
+            match.group(1), match.group(2)
+        )
+        return f"{match.group(0)}（{minutes} 分钟）" if minutes > 0 else match.group(0)
+
+    result = _TIME_RANGE.sub(replace, text)
+    if result != text:
+        return result
+    if pair_times:
+        times = _TIME.findall(result)
+        if len(times) == 2:
+            minutes = _minutes(*times[1]) - _minutes(*times[0])
+            if minutes > 0:
+                return f"{result}（{minutes} 分钟）"
+    return result
+
+
 def render_context_header(context: TableContext | dict | None) -> str:
     """Render ``[表：... | 单位：... | 币种：... | 注：...]`` (bounded length)."""
     if context is None:

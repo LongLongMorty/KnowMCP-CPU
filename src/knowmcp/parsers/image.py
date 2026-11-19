@@ -7,7 +7,7 @@ from ..models import ContentType
 from ..ocr.base import OcrEngine
 from ..ocr.layout import filter_lines, reconstruct_rows
 from .base import Parser, TextBlock, image_worth_ocr
-from .table_context import extract_table_context
+from .table_context import annotate_durations, extract_table_context
 
 logger = get_logger(__name__)
 
@@ -53,7 +53,7 @@ class ImageParser(Parser):
             if self._layout_rows
             else [line.text.strip() for line in kept if line.text.strip()]
         )
-        text = "\n".join(rows).strip()
+        text = annotate_durations("\n".join(rows).strip())
         if not text:
             return []
         metadata: dict = {"kind": "image", "ocr": self._ocr.name}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from knowmcp.parsers.document import DocumentParser
 from knowmcp.parsers.table_context import (
+    annotate_durations,
     document_key,
     extract_table_context,
     looks_like_table,
@@ -74,6 +75,23 @@ def test_render_header_accepts_dict_and_caps_length() -> None:
     )
     assert len(header) <= 240
     assert header.endswith("]")
+
+
+def test_annotate_durations_range() -> None:
+    result = annotate_durations("9:30-12:00")
+    assert "150" in result
+    assert "分钟" in result
+
+
+def test_annotate_durations_pair_of_times() -> None:
+    result = annotate_durations("9:30\n12:00", pair_times=True)
+    assert "150" in result
+    assert annotate_durations("21:30", pair_times=True) == "21:30"
+
+
+def test_annotate_durations_does_not_double() -> None:
+    text = "9:30-12:00（150 分钟）"
+    assert annotate_durations(text) == text
 
 
 def test_document_key_requires_company_and_year() -> None:
