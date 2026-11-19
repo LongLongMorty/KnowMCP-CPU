@@ -156,7 +156,29 @@ def _header_cols(values: list[list[str | None]]) -> int:
         return 0
     time_like = sum(1 for value in first if ":" in value or "：" in value)
     short = sum(1 for value in first if len(value) <= 10)
-    return 1 if time_like >= 2 or short >= max(2, len(first) * 0.7) else 0
+    if time_like >= 2 or short >= max(2, len(first) * 0.7):
+        return 1
+    # Label column + numeric value column (020's budget rows).
+    numeric_second = sum(
+        1 for row in values[1:]
+        if len(row) > 1 and row[1] and re.fullmatch(r"[\d,.\-]+", row[1].strip())
+    )
+    text_first = sum(
+        1 for row in values[1:]
+        if row[0] and re.search(r"[A-Za-z\u4e00-\u9fff]", row[0])
+    )
+    return 1 if numeric_second >= 2 and text_first >= 2 else 0
+
+
+def _drop_title_row(values: list[list[str | None]]) -> list[list[str | None]]:
+    """Skip a single long caption above the real header row."""
+    if len(values) < 2:
+        return values
+    first = [value for value in values[0] if value and value.strip()]
+    second = [value for value in values[1] if value and value.strip()]
+    if len(first) == 1 and len(second) >= 3 and len(first[0]) > 12:
+        return values[1:]
+    return values
 
 
 def _time_like_column(values: list[list[str | None]], header_cols: int) -> bool:
@@ -379,16 +401,15 @@ def _rule_grid(
     if image is None:
         return None
     height, width = image.shape
-    _, binary = cv2.threshold(
-        image, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
-    )
+    # 220 keeps light-grey rules that Otsu drops on mostly-white tables.
+    binary = (image < 220).astype("uint8") * 255
     horizontal = cv2.morphologyEx(
         binary, cv2.MORPH_OPEN,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (max(15, width // 40), 1)),
+        cv2.getStructuringElement(cv2.MORPH_RECT, (max(10, width // 60), 1)),
     )
     vertical = cv2.morphologyEx(
         binary, cv2.MORPH_OPEN,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(15, height // 40))),
+        cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(10, height // 60))),
     )
 
     def positions(mask, axis: int, threshold: float) -> list[float]:
@@ -402,8 +423,8 @@ def _rule_grid(
                 groups.append([index])
         return [float(sum(group) / len(group)) for group in groups]
 
-    xs = positions(vertical, 0, height * 0.15)
-    ys = positions(horizontal, 1, width * 0.15)
+    xs = positions(vertical, 0, height * 0.2)
+    ys = positions(horizontal, 1, width * 0.2)
     if len(xs) < 2 or len(ys) < 2:
         return None
     # Text strokes / card borders can look like rules; a real table has a
@@ -431,7 +452,7 @@ def _box_grid(lines: Sequence[OcrLine], *, merge: bool) -> TableGrid | None:
     if len(positioned) < 2:
         return None
     heights = [line.height for line in positioned if line.height > 0]
-    row_tolerance = max((median(heights) if heights else 10.0) * 1.5, 12.0)
+    row_tolerance = max((median(heights) if heights else 10.0) * 1.2, 10.0)
 
     ordered = sorted(positioned, key=lambda line: line.center_y)
     row_groups: list[list[OcrLine]] = []
@@ -472,6 +493,7 @@ def _box_grid(lines: Sequence[OcrLine], *, merge: bool) -> TableGrid | None:
             values[r][c] = (
                 f"{values[r][c]}\n{line.text.strip()}" if values[r][c] else line.text.strip()
             )
+    values = _drop_title_row(values)
     header_rows = _header_rows(values)
     header_cols = _header_cols(values)
     if _time_like_column(values, header_cols):
