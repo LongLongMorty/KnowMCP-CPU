@@ -47,8 +47,10 @@ DEFAULT_DIR = ROOT / "data" / "multimodal_table_recognition"
 
 
 def norm(text: str) -> str:
+    # Remove all whitespace: PDF text layers break Chinese phrases across
+    # lines ("坏账准备\n减少"), so a space-preserving comparison misses them.
     text = unicodedata.normalize("NFKC", str(text or ""))
-    return re.sub(r"\s+", " ", text).strip().casefold()
+    return re.sub(r"\s+", "", text).casefold()
 
 
 def contains(text: str, needle: str) -> bool:
@@ -57,9 +59,12 @@ def contains(text: str, needle: str) -> bool:
 
 def page_chunks(gold: dict, chunk_size: int, overlap: int) -> list[str]:
     path = DEFAULT_DIR / "files" / gold["file"]
+    pages = gold.get("pages") or [gold.get("page", 1)]
+    blocks = []
     with pymupdf.open(path) as document:
-        text = document[int(gold.get("page", 1)) - 1].get_text("text")
-    blocks = [TextBlock(text=text, metadata={"kind": "page"})]
+        for page in pages:
+            text = document[int(page) - 1].get_text("text")
+            blocks.append(TextBlock(text=text, metadata={"kind": "page", "page": int(page)}))
     return [chunk.text for chunk in ChunkSplitter(chunk_size, overlap).split(blocks)]
 
 

@@ -39,9 +39,20 @@ table_level    是否所有 chunk 都含三者
 
 ## 结果
 
+| 表 | chunks | unit | currency | footnote | all |
+|---|---:|---:|---:|---:|---:|
+| 077 | 7 | 0.14 | 0.00 | 0.14 | 0.00 |
+| 006（跨页） | 8 | 0.00 | 0.00 | 0.12 | 0.00 |
+
+两张表加 context header 后，三项都是 **1.00**。
+
 ```text
 table=077  chunks=7
   baseline  unit=0.14 currency=0.00 footnote=0.14 all=0.00
+  +header   unit=1.00 currency=1.00 footnote=1.00 all=1.00
+
+table=006  chunks=8
+  baseline  unit=0.00 currency=0.00 footnote=0.12 all=0.00
   +header   unit=1.00 currency=1.00 footnote=1.00 all=1.00
 ```
 
@@ -49,6 +60,24 @@ table=077  chunks=7
 - 脚注只在最后 1 个 chunk（1/7）。
 - 币种 `USD` 在原文中没有显式声明（只有 `$`），所以 0/7。
 - 三者同时出现的 chunk 为 0。
+
+### 006：真正的跨页上下文
+
+`006.pdf` 是坏账表（2 页），但单位“（除特别注明外，金额单位均为人民币元）”在**报表页 002.pdf** 上，而且 002 是扫描件、没有文本层；脚注在 006 第 2 页末尾。
+
+- 单位：006 的 8 个 chunk 里 **0 个**包含“人民币元”。
+- 脚注：只有最后 1 个 chunk 包含（0.12）。
+- 三者同时出现：0。
+
+gold 里用 `context_source` 记录单位来自 `002.pdf` 第 1 页：
+
+```json
+"pages": [1, 2],
+"context_source": {"file": "002.pdf", "page": 1,
+                   "note": "（除特别注明外，金额单位均为人民币元）"}
+```
+
+这说明只解析表格所在页是不够的：单位必须从报表页继承过来，脚注必须从末页回填到每个 chunk。
 
 ## 修复方式
 
@@ -69,10 +98,13 @@ python scripts/table_context_eval.py \
 
 python scripts/table_context_eval.py \
   --gold data/multimodal_table_recognition/context_gold/077.json --fix
+
+python scripts/table_context_eval.py \
+  --gold data/multimodal_table_recognition/context_gold/006.json --fix
 ```
 
 ## 下一步
 
-1. `006.pdf`：单位在报表页（002），表格在附注页，测**跨页上下文继承**。
+1. ~~`006.pdf` 跨页上下文~~：已完成（单位 0/8，脚注 1/8；加 header 后 8/8）。
 2. `010.png`：没有全局单位，但有“分钟/小时”这类行内单位，测行级上下文。
 3. `084.png`：单位是**列级**的（kg / L / g/m³ / m²/s），需要绑定到列路径，而不是整表。
