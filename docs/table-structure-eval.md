@@ -1,0 +1,113 @@
+# 表格结构评测（Cell Triplet F1）
+
+第一版结构评测，跑通 `010.png`（合并单元格日程表）和 `089.png`（合成合并单元格网格）。
+
+## 指标定义
+
+一张表先规范化为**逻辑网格**：
+
+```json
+{
+  "table_id": "010",
+  "n_rows": 9,
+  "n_cols": 7,
+  "header_rows": 2,
+  "header_cols": 1,
+  "cells": [
+    {"r": 0, "c": 1, "value": "Day 1", "is_header": true},
+    {"r": 3, "c": 1, "value": "自由调整 + 午餐", "colspan": 6},
+    {"r": 2, "c": 2, "value": "AI应用商业探索\n..."}
+  ]
+}
+```
+
+`expand()` 把 `rowspan/colspan` 展开成稠密网格：合并单元格的值复制到每个被覆盖的格子。这样：
+
+- 保留 `rowspan/colspan` 的系统 → 展开后参与比较；
+- 直接把合并展开成重复值的系统 → 天然一致。
+
+每个非表头单元格生成一个三元组：
+
+```text
+(行表头路径, 列表头路径, 单元格值)
+```
+
+例如 `("一、账面原值/1. 期初余额", "期末余额/账面价值", "161,545,571.17")`。
+
+- 行路径：该行在 `header_cols` 列内的表头值，按层级用 `/` 连接；没有则用 `#r{r}`。
+- 列路径：该列在 `header_rows` 行内的表头值，按层级用 `/` 连接；没有则用 `#c{c}`。
+- 路径归一化：NFKC、去空白、全角横线归一、casefold，并去掉标点；`9:30-12:00` 与 `9:30 12:00` 视为同一路径。
+- 值归一化：NFKC、去空白、casefold；长文本用相似度做软匹配。
+
+指标：
+
+```text
+P = |T_pred ∩ T_gold| / |T_pred|
+R = |T_pred ∩ T_gold| / |T_gold|
+F1 = 2PR / (P + R)
+```
+
+同时报：
+
+- `triplet_strict`：三元组完全一致；
+- `triplet_soft`：同一路径下值相似度 ≥ 0.8 也算命中；
+- `cell`：稠密网格逐格比较（不看表头路径），用来区分“结构错”还是“值错”。
+
+## 文件
+
+| 文件 | 说明 |
+|---|---|
+| `scripts/table_structure_eval.py` | 规范化、三元组、P/R/F1、cell F1 |
+| `scripts/table_structure_baseline.py` | OCR 行 + 表头/时间列边界 → 稠密网格（不恢复合并） |
+| `data/.../structure_gold/010.json` | 010 的逻辑网格 gold |
+| `data/.../structure_gold/089.json` | 089 的逻辑网格 gold |
+| `data/.../structure_pred/*.json` | baseline 预测 |
+| `tests/test_table_structure_eval.py` | 合并展开、表头路径、未展开合并掉 recall 的单元测试 |
+
+## 运行
+
+```bash
+python scripts/table_structure_baseline.py --image 010.png
+python scripts/table_structure_baseline.py --image 089.png
+
+python scripts/table_structure_eval.py \
+  --gold data/multimodal_table_recognition/structure_gold/010.json \
+  --pred data/multimodal_table_recognition/structure_pred/010.json
+
+python scripts/table_structure_eval.py \
+  --gold data/multimodal_table_recognition/structure_gold/089.json \
+  --pred data/multimodal_table_recognition/structure_pred/089.json
+```
+
+## Baseline 结果
+
+| 表 | gold 三元组 | pred 三元组 | strict P | strict R | strict F1 | soft P | soft R | soft F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 010 | 42 | 22 | 0.909 | 0.476 | 0.625 | 1.000 | 0.524 | 0.688 |
+| 089 | 45 | 18 | 0.944 | 0.378 | 0.540 | 0.944 | 0.378 | 0.540 |
+
+### 怎么读
+
+- **precision 高、recall 低**：baseline 找到的单元格基本是对的，但合并单元格只填了一个位置。
+- `010` 的 42 个三元组里，有 24 个来自 4 条跨 6 列的合并行（午餐、晚餐、复盘、休息）。baseline 把每条文本只放进 Day 4 一列，所以少 20 个；剩下 2 个 strict 未命中是 OCR 把“梳理”读成“整理”、把“/”读成“|”，soft 匹配能救回来。
+- `089` 的 45 个三元组里，18 个数字分布在 1~15 个格子的合并块中。baseline 只把数字放在 OCR 中心所在的那一格，所以 recall 只有 0.378；唯一一个 strict 未命中是 OCR 把“3”读成“m”。
+- **cell F1 与 triplet F1 接近**，说明当前主要问题不是表头路径错，而是**合并单元格没有展开**。
+
+### 自检
+
+- gold 对 gold：`P=R=F1=1.000`（两张表）。
+- 单元测试 5 个全过：合并展开、表头多级路径、未展开合并掉 recall、时间列行路径。
+
+## 当前 baseline 的边界
+
+`table_structure_baseline.py` 用的是**从图片读出的列边界/时间列边界**（010 的 Day 表头框、089 的黑色网格线），不是产品 parser 的输出。它代表“能定位表格、但不恢复合并”的解析器。
+
+产品当前的 `ImageParser` 只输出 OCR 行，不输出网格；要接入这套指标，需要把 OCR 行按列聚类成网格。下一步可以先在 010/089 上做，再推广。
+
+## 下一步
+
+1. **合并恢复**：在 baseline 上做“同值/同色/同边界”的 span 合并，看 triplet recall 能到多少。
+2. **跨页表头继承**：加 `009.pdf` 的逻辑表 gold，验证第 2 页列路径是否继承第 1 页。
+3. **上下文绑定**：对 010/089 加 unit/currency/footnote 字段，测 chunk 级 attachment。
+4. **噪声**：对 `002.pdf`（红章）和 `084.png`（UI 箭头/复选框）加 CER、digit-CER、numeric cell purity。
+5. **接入产品 parser**：把 OCR 行 + 坐标聚成网格，替代硬编码边界。
