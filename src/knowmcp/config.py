@@ -145,6 +145,9 @@ class ParsersSettings(BaseModel):
     # Convert HTML to Markdown (keeps tables/lists/code/links) before chunking.
     # Requires `markdownify`; falls back to plain-text extraction if missing.
     html_to_markdown: bool = True
+    # Carry a report's statement-level unit/currency to its notes tables, keyed
+    # by company + report year (e.g. 002's "人民币元" -> 006's bad-debt table).
+    inherit_table_context: bool = True
 
 
 class RetrievalSettings(BaseModel):

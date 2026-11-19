@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from knowmcp.parsers.table_context import extract_table_context, render_context_header
+from knowmcp.parsers.document import DocumentParser
+from knowmcp.parsers.table_context import (
+    document_key,
+    extract_table_context,
+    looks_like_table,
+    render_context_header,
+)
 
 
 def test_chinese_unit_and_footnote() -> None:
@@ -68,3 +74,55 @@ def test_render_header_accepts_dict_and_caps_length() -> None:
     )
     assert len(header) <= 240
     assert header.endswith("]")
+
+
+def test_document_key_requires_company_and_year() -> None:
+    assert (
+        document_key("新疆东方环宇燃气股份有限公司 2025 年度")
+        == "新疆东方环宇燃气股份有限公司|2025"
+    )
+    assert document_key("没有年份的公司") is None
+
+
+def test_looks_like_table() -> None:
+    assert looks_like_table("项目 期末余额\n1,234.56\n2,345.67\n3,456.78")
+    assert not looks_like_table("这是一段叙述文字，只有 2025 年。")
+
+
+def test_statement_unit_inherited_by_notes_page() -> None:
+    parser = DocumentParser()
+    statement = (
+        "新疆东方环宇燃气股份有限公司 2025 年度\n"
+        "（除特别注明外，金额单位均为人民币元）\n"
+        "项目 期末余额\n1,234.56"
+    )
+    notes = "新疆东方环宇燃气股份有限公司 2025 年度\n项目 期末余额\n2,345.67"
+    first = parser._table_context_for_page(statement)  # noqa: SLF001
+    assert first is not None and first.unit == "人民币元"
+    second = parser._table_context_for_page(notes)  # noqa: SLF001
+    assert second is not None and second.unit == "人民币元"
+
+
+def test_statement_unit_inherited_despite_ocr_typo() -> None:
+    parser = DocumentParser()
+    statement = (
+        "新疆东方环宇燃气股份有限公司 2025 年度\n"
+        "（除特别注明外，金额单位均为人民币元）\n"
+        "项目 期末余额\n1,234.56"
+    )
+    notes = "新疆东方环字燃气股份有限公司 2025 年度\n项目 期末余额\n2,345.67"
+    parser._table_context_for_page(statement)  # noqa: SLF001
+    context = parser._table_context_for_page(notes)  # noqa: SLF001
+    assert context is not None and context.unit == "人民币元"
+
+
+def test_narrative_page_does_not_inherit_unit() -> None:
+    parser = DocumentParser()
+    statement = (
+        "新疆东方环宇燃气股份有限公司 2025 年度\n"
+        "（除特别注明外，金额单位均为人民币元）\n"
+        "项目 期末余额\n1,234.56"
+    )
+    parser._table_context_for_page(statement)  # noqa: SLF001
+    narrative = "新疆东方环宇燃气股份有限公司 2025 年度\n本年度公司经营情况良好。"
+    assert parser._table_context_for_page(narrative) is None  # noqa: SLF001

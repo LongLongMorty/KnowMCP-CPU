@@ -121,18 +121,23 @@ OCR 只在第一行表头识别到这些单位，5 个 chunk 里每个单位只�
 - `DocumentParser` / `ImageParser` 把 `table_context` 放进 `TextBlock.metadata`。
 - `ChunkSplitter` 在每个 chunk 前重复 header，并把有效正文长度减去 header 长度，
   保证 header + 正文不超过 480。
+- `DocumentParser` 维护 **company + report year** 的 document context store：
+  002 报表页的“人民币元”会带到 006 附注页；同一公司名允许 OCR 一字之差
+  （`SequenceMatcher` ≥ 0.85），避免 OCR 错字导致继承失败。
 - `ocr/layout.py`：`filter_lines` 去掉 `⇩⇧⇅▲▼☑` 等 UI 符号，但保留 `$`（Price 列单位）。
+- 配置：`PARSERS__INHERIT_TABLE_CONTEXT`（默认 `true`）。
 
 产品链路实测（parser + 480/166 splitter）：
 
 | 表 | 修复前 | 修复后 |
 |---|---|---|
 | 077 | unit 1/7、currency 0/7、footnote 1/7 | **25/25、25/25、25/25** |
-| 006 | unit 0/8、footnote 1/8 | unit 0/9、footnote 5/9 |
+| 006 | unit 0/8、footnote 1/8 | **unit 9/9**、footnote 5/9 |
 | 084 | 箭头存在；列单位 1/5 | 箭头 0/8；Density/Price **8/8** |
 
-006 的单位仍在 002（扫描件）上，单页 parser 看不到；需要文档级 context 继承。
-006 的脚注只挂在第 2 页的 chunk 上，第 1 页没有脚注可挂。
+006 的单位来自 002（扫描件，OCR 识别出“人民币元”），通过 company+year 的
+document context store 继承到 006 的 9 个 chunk。脚注只挂在第 2 页的 5 个 chunk 上；
+第 1 页本身没有脚注，不应强行回填。
 
 ## 运行
 
@@ -152,6 +157,6 @@ python scripts/table_context_eval.py \
 
 ## 下一步
 
-1. ~~`006.pdf` 跨页上下文~~：已完成（单位 0/8，脚注 1/8；加 header 后 8/8）。
+1. ~~`006.pdf` 跨页上下文~~：已完成（产品链路 unit 9/9；脚注 5/9，只挂在有脚注的第 2 页）。
 2. ~~`084.png` 列级单位~~：已完成（每个列单位 1/5；加 header 后 5/5）。
 3. `010.png`：没有全局单位，但有“分钟/小时”这类行内单位，测行级上下文。

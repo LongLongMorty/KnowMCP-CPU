@@ -68,6 +68,7 @@ class ParserRegistry:
         office_soffice: str = "",
         office_timeout: float = 120.0,
         html_to_markdown: bool = True,
+        inherit_table_context: bool = True,
     ) -> None:
         document = DocumentParser(
             ocr=ocr,
@@ -81,6 +82,7 @@ class ParserRegistry:
             ocr_min_confidence=ocr_min_confidence,
             ocr_layout_rows=ocr_layout_rows,
             ocr_garbled_page=ocr_garbled_page,
+            inherit_table_context=inherit_table_context,
         )
         self._parsers = parsers or [
             MarkdownParser(),

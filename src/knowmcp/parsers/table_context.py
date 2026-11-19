@@ -124,6 +124,37 @@ def extract_table_context(text: str) -> TableContext | None:
     )
 
 
+_COMPANY = re.compile(
+    r"([\u4e00-\u9fff（）()]{4,40}?(?:股份有限公司|有限责任公司|有限公司|集团|公司))"
+)
+_YEAR = re.compile(r"(20\d{2})")
+_TABLE_HINTS = ("项目", "期末余额", "期初余额", "合计", "金额", "Table", "Total", "Amount")
+_TABLE_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2}")
+
+
+def document_key(text: str) -> str | None:
+    """Company + report year, used to carry a statement's unit to its notes.
+
+    Returns ``None`` when either part is missing, so unrelated documents never
+    inherit each other's context.
+    """
+    company = _COMPANY.search(text or "")
+    year = _YEAR.search(text or "")
+    if not company or not year:
+        return None
+    # OCR often prefixes the name with "编制单位：" / "公司名称：".
+    name = re.sub(r"^(?:编制单位|公司名称|单位名称|单位)\s*[:：]?\s*", "", company.group(1))
+    return f"{name}|{year.group(1)}"
+
+
+def looks_like_table(text: str) -> bool:
+    """Cheap gate before attaching an inherited unit to a narrative page."""
+    if len(_TABLE_NUMBER.findall(text or "")) >= 3:
+        return True
+    lowered = (text or "").casefold()
+    return sum(hint.casefold() in lowered for hint in _TABLE_HINTS) >= 2
+
+
 def render_context_header(context: TableContext | dict | None) -> str:
     """Render ``[表：... | 单位：... | 币种：... | 注：...]`` (bounded length)."""
     if context is None:

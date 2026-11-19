@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Callable
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from ..logging import get_logger
@@ -10,7 +11,12 @@ from ..ocr.base import OcrEngine
 from ..ocr.layout import filter_lines, reconstruct_rows
 from ..quality import assess_text
 from .base import Parser, TextBlock, image_worth_ocr
-from .table_context import extract_table_context
+from .table_context import (
+    TableContext,
+    document_key,
+    extract_table_context,
+    looks_like_table,
+)
 
 logger = get_logger(__name__)
 
@@ -45,6 +51,7 @@ class DocumentParser(Parser):
         ocr_min_confidence: float = 0.5,
         ocr_layout_rows: bool = True,
         ocr_garbled_page: bool = True,
+        inherit_table_context: bool = True,
     ) -> None:
         self._ocr = ocr
         self._ocr_min_chars = ocr_min_chars
@@ -57,6 +64,11 @@ class DocumentParser(Parser):
         self._ocr_min_confidence = ocr_min_confidence
         self._ocr_layout_rows = ocr_layout_rows
         self._ocr_garbled_page = ocr_garbled_page
+        self._inherit_table_context = inherit_table_context
+        # Company+year -> statement-level unit/currency.  A single annual report
+        # is often split into statement and notes PDFs; the notes table needs
+        # the unit stated on the statement page.  Bounded to avoid growth.
+        self._context_store: dict[str, TableContext] = {}
 
     def parse(self, path: Path) -> list[TextBlock]:
         return self._parse(path, force_ocr=False)
@@ -189,7 +201,7 @@ class DocumentParser(Parser):
                         metadata["ocr"] = True
                     if garbled_layer:
                         metadata["text_layer_garbled"] = True
-                    context = extract_table_context(text)
+                    context = self._table_context_for_page(text)
                     if context is not None:
                         metadata["table_context"] = context.to_dict()
                     blocks.append(TextBlock(text=text, metadata=metadata))
@@ -211,6 +223,47 @@ class DocumentParser(Parser):
     def _page_text_rich(self, chars: int) -> bool:
         limit = self._embedded_images_min_page_chars
         return limit > 0 and chars >= limit
+
+    def _lookup_context(self, key: str) -> TableContext | None:
+        """Exact key first, then a same-year company name within OCR tolerance."""
+        if key in self._context_store:
+            return self._context_store[key]
+        company, _, year = key.partition("|")
+        for stored_key, context in self._context_store.items():
+            stored_company, _, stored_year = stored_key.partition("|")
+            if stored_year != year:
+                continue
+            if SequenceMatcher(None, company, stored_company).ratio() >= 0.85:
+                return context
+        return None
+
+    def _table_context_for_page(self, text: str) -> TableContext | None:
+        """Page context, with the report-level unit inherited from other pages.
+
+        The statement page usually states "金额单位均为人民币元" once; the notes
+        table pages then have no unit of their own.  The store is keyed by
+        company + report year, so unrelated documents never share a unit.
+        """
+        key = document_key(text)
+        context = extract_table_context(text)
+        if context is not None and (context.unit or context.currency) and key:
+            self._context_store[key] = TableContext(
+                unit=context.unit, currency=context.currency
+            )
+            if len(self._context_store) > 256:
+                self._context_store.pop(next(iter(self._context_store)))
+        if self._inherit_table_context and key and looks_like_table(text):
+            inherited = self._lookup_context(key)
+            if inherited is not None:
+                if context is None:
+                    context = TableContext()
+                context.unit = context.unit or inherited.unit
+                context.currency = context.currency or inherited.currency
+        if context is not None and (
+            context.unit or context.currency or context.footnotes or context.column_units
+        ):
+            return context
+        return None
 
     def _pdf_embedded_images(
         self, document, page, page_index: int, seen: set[int]
