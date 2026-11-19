@@ -43,6 +43,7 @@ table_level    是否所有 chunk 都含三者
 |---|---:|---:|---:|---:|---:|
 | 077 | 7 | 0.14 | 0.00 | 0.14 | 0.00 |
 | 006（跨页） | 8 | 0.00 | 0.00 | 0.12 | 0.00 |
+| 084（列级） | 5 | — | — | — | 0.20 |
 
 两张表加 context header 后，三项都是 **1.00**。
 
@@ -79,6 +80,30 @@ gold 里用 `context_source` 记录单位来自 `002.pdf` 第 1 页：
 
 这说明只解析表格所在页是不够的：单位必须从报表页继承过来，脚注必须从末页回填到每个 chunk。
 
+### 084：列级单位
+
+084 的单位不是全局的，而是**列级**的：
+
+```text
+Density = g/m³
+Viscosity = m²/s
+Freezing point = °C
+Price = $
+```
+
+OCR 只在第一行表头识别到这些单位，5 个 chunk 里每个单位只出现 1 次（0.20）；`all=0.20`。
+
+加列级 context header 后：
+
+```text
+[表：Catalog of chemicals | 列单位：Density=g/m³；Viscosity=m²/s；Freezing point=°C；Price=$]
+```
+
+每个 chunk 都含全部列单位，`all=1.00`。
+
+这一类不能用“整表 unit”解决，必须把单位绑定到**列路径**上；后续结构评测可以把
+`column_units` 直接放进 `Grid` 的列元数据。
+
 ## 修复方式
 
 在每个 chunk 前加一行合成的 context header：
@@ -101,10 +126,13 @@ python scripts/table_context_eval.py \
 
 python scripts/table_context_eval.py \
   --gold data/multimodal_table_recognition/context_gold/006.json --fix
+
+python scripts/table_context_eval.py \
+  --gold data/multimodal_table_recognition/context_gold/084.json --fix
 ```
 
 ## 下一步
 
 1. ~~`006.pdf` 跨页上下文~~：已完成（单位 0/8，脚注 1/8；加 header 后 8/8）。
-2. `010.png`：没有全局单位，但有“分钟/小时”这类行内单位，测行级上下文。
-3. `084.png`：单位是**列级**的（kg / L / g/m³ / m²/s），需要绑定到列路径，而不是整表。
+2. ~~`084.png` 列级单位~~：已完成（每个列单位 1/5；加 header 后 5/5）。
+3. `010.png`：没有全局单位，但有“分钟/小时”这类行内单位，测行级上下文。

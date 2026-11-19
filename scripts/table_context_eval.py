@@ -59,12 +59,18 @@ def contains(text: str, needle: str) -> bool:
 
 def page_chunks(gold: dict, chunk_size: int, overlap: int) -> list[str]:
     path = DEFAULT_DIR / "files" / gold["file"]
-    pages = gold.get("pages") or [gold.get("page", 1)]
     blocks = []
-    with pymupdf.open(path) as document:
-        for page in pages:
-            text = document[int(page) - 1].get_text("text")
-            blocks.append(TextBlock(text=text, metadata={"kind": "page", "page": int(page)}))
+    if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+        from knowmcp.ocr.rapidocr import RapidOcrEngine
+
+        text = RapidOcrEngine(num_threads=2).image_to_text(path.read_bytes())
+        blocks.append(TextBlock(text=text, metadata={"kind": "image"}))
+    else:
+        pages = gold.get("pages") or [gold.get("page", 1)]
+        with pymupdf.open(path) as document:
+            for page in pages:
+                text = document[int(page) - 1].get_text("text")
+                blocks.append(TextBlock(text=text, metadata={"kind": "page", "page": int(page)}))
     return [chunk.text for chunk in ChunkSplitter(chunk_size, overlap).split(blocks)]
 
 
@@ -74,6 +80,10 @@ def context_header(gold: dict) -> str:
         parts.append(f"单位：{gold['unit']}")
     if gold.get("currency"):
         parts.append(f"币种：{gold['currency']}")
+    if gold.get("column_units"):
+        parts.append("列单位：" + "；".join(
+            f"{column['column']}={column['unit']}" for column in gold["column_units"]
+        ))
     for note in gold.get("footnotes") or []:
         parts.append(f"注：{note['text']}")
     return "[" + " | ".join(parts) + "]"
@@ -92,8 +102,24 @@ def attachment(chunks: list[str], gold: dict, header: str = "") -> dict:
         all(contains(text, note["text"]) for note in notes) if notes else True
         for text in texts
     ]
+    columns = gold.get("column_units") or []
+    column_hits = []
+    for column in columns:
+        markers = column.get("markers") or [column["unit"]]
+        column_hits.append([any(contains(text, marker) for marker in markers) for text in texts])
+    column_rates = {
+        column["column"]: sum(hits) / max(len(texts), 1)
+        for column, hits in zip(columns, column_hits, strict=False)
+    }
+    all_columns = (
+        [all(hits[i] for hits in column_hits) for i in range(len(texts))]
+        if column_hits else [True] * len(texts)
+    )
     n = max(len(texts), 1)
-    all_hit = [u and c and f for u, c, f in zip(unit, currency, footnote, strict=False)]
+    all_hit = [
+        u and c and f and a
+        for u, c, f, a in zip(unit, currency, footnote, all_columns, strict=False)
+    ]
     return {
         "chunks": len(texts),
         "unit_rate": sum(unit) / n,
@@ -101,6 +127,8 @@ def attachment(chunks: list[str], gold: dict, header: str = "") -> dict:
         "footnote_rate": sum(footnote) / n,
         "all_rate": sum(all_hit) / n,
         "table_level": all(all_hit) if all_hit else False,
+        "column_rates": column_rates,
+        "all_columns_rate": sum(all_columns) / n,
     }
 
 
@@ -122,16 +150,28 @@ def main() -> None:
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=1))
         return
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+
+    def summary(metrics: dict) -> str:
+        parts = []
+        if gold.get("unit"):
+            parts.append(f"unit={metrics['unit_rate']:.2f}")
+        if gold.get("currency_markers") or gold.get("currency"):
+            parts.append(f"currency={metrics['currency_rate']:.2f}")
+        if gold.get("footnotes"):
+            parts.append(f"footnote={metrics['footnote_rate']:.2f}")
+        parts.append(f"all={metrics['all_rate']:.2f}")
+        return " ".join(parts)
+
     print(f"table={gold['table_id']}  chunks={baseline['chunks']}")
-    print(f"  baseline  unit={baseline['unit_rate']:.2f} "
-          f"currency={baseline['currency_rate']:.2f} "
-          f"footnote={baseline['footnote_rate']:.2f} "
-          f"all={baseline['all_rate']:.2f}")
+    print(f"  baseline  {summary(baseline)}")
+    if baseline["column_rates"]:
+        print("  columns: " + " ".join(
+            f"{name}={rate:.2f}" for name, rate in baseline["column_rates"].items()
+        ))
     if fixed:
-        print(f"  +header   unit={fixed['unit_rate']:.2f} "
-              f"currency={fixed['currency_rate']:.2f} "
-              f"footnote={fixed['footnote_rate']:.2f} "
-              f"all={fixed['all_rate']:.2f}")
+        print(f"  +header   {summary(fixed)}")
         print(f"  header: {header}")
 
 
