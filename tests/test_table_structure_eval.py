@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from table_structure_baseline import _merge_full_width_rows  # noqa: E402
 from table_structure_eval import Cell, Grid, evaluate, triplets  # noqa: E402
 
 
@@ -74,6 +75,21 @@ def test_multi_level_header_path_keeps_all_ancestors() -> None:
     result = triplets(grid)
     assert ("r2", "期末余额/金额", "100") in result
     assert ("r2", "期末余额/比例", "50") in result
+
+
+def test_full_width_row_merge_uses_all_data_columns() -> None:
+    cells = [
+        {"r": 0, "c": 0, "value": "时间"},
+        {"r": 0, "c": 1, "value": "Day 1"},
+        {"r": 1, "c": 0, "value": "9:30"},
+        {"r": 1, "c": 1, "value": "x"},
+        {"r": 2, "c": 0, "value": "12:00"},
+        {"r": 2, "c": 2, "value": "lunch"},
+    ]
+    merged = _merge_full_width_rows(cells, n_rows=3, n_cols=3,
+                                    header_rows=1, header_cols=1)
+    assert {"r": 2, "c": 1, "value": "lunch", "colspan": 2} in merged
+    assert {"r": 1, "c": 1, "value": "x"} in merged
 
 
 def test_row_header_path_uses_time_column() -> None:

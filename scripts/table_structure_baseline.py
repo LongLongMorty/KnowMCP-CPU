@@ -62,7 +62,76 @@ def _prepare_image(path: Path, scale: int) -> bytes:
     return tmp.read_bytes()
 
 
-def build_grid(image: str, *, engine: RapidOcrEngine | None = None) -> dict:
+def _merge_full_width_rows(cells: list[dict], n_rows: int, n_cols: int,
+                           header_rows: int, header_cols: int) -> list[dict]:
+    """A row with a single data cell is a full-width merge (010's lunch rows)."""
+    by_row: dict[int, list[dict]] = defaultdict(list)
+    for cell in cells:
+        by_row[cell["r"]].append(cell)
+    merged: list[dict] = []
+    for r in range(n_rows):
+        row = by_row.get(r, [])
+        data = [cell for cell in row if cell["c"] >= header_cols]
+        header = [cell for cell in row if cell["c"] < header_cols]
+        # A single card at the first data column is a legitimate narrow cell;
+        # a single card further right is the centred text of a full-width row.
+        if r >= header_rows and len(data) == 1 and data[0]["c"] != header_cols:
+            merged.extend(header)
+            merged.append({
+                "r": r,
+                "c": header_cols,
+                "value": data[0]["value"],
+                "colspan": n_cols - header_cols,
+            })
+        else:
+            merged.extend(row)
+    return merged
+
+
+def _merge_regions(image: str, cells: list[dict], xs: list[int], ys: list[int]) -> list[dict]:
+    """Grow each value to the bordered region it sits in (089's coloured blocks)."""
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage
+
+    arr = np.asarray(Image.open(DS / "files" / image).convert("RGB"))
+    free = arr.max(axis=2) >= 150  # black rules are barriers
+    labels, _ = ndimage.label(free)
+
+    def label_at(cx: float, cy: float) -> int:
+        # The text itself is black, so take the most common non-zero label
+        # in a small window around the cell centre.
+        x0, x1 = int(max(cx - 10, 0)), int(min(cx + 11, arr.shape[1]))
+        y0, y1 = int(max(cy - 10, 0)), int(min(cy + 11, arr.shape[0]))
+        window = labels[y0:y1, x0:x1]
+        values, counts = np.unique(window[window > 0], return_counts=True)
+        return int(values[counts.argmax()]) if len(values) else 0
+
+    merged: list[dict] = []
+    for cell in cells:
+        cx = (xs[cell["c"]] + xs[cell["c"] + 1]) / 2
+        cy = (ys[cell["r"]] + ys[cell["r"] + 1]) / 2
+        label = label_at(cx, cy)
+        if label == 0:
+            merged.append(cell)
+            continue
+        yy, xx = np.where(labels == label)
+        r0 = max(bisect_right(ys, int(yy.min())) - 1, 0)
+        r1 = min(max(bisect_right(ys, int(yy.max())) - 1, 0), len(ys) - 2)
+        c0 = max(bisect_right(xs, int(xx.min())) - 1, 0)
+        c1 = min(max(bisect_right(xs, int(xx.max())) - 1, 0), len(xs) - 2)
+        merged.append({
+            "r": r0,
+            "c": c0,
+            "rowspan": r1 - r0 + 1,
+            "colspan": c1 - c0 + 1,
+            "value": cell["value"],
+        })
+    return merged
+
+
+def build_grid(image: str, *, engine: RapidOcrEngine | None = None,
+               merge: bool = False) -> dict:
     layout = LAYOUTS[image]
     path = DS / "files" / image
     engine = engine or RapidOcrEngine(num_threads=2)
@@ -85,6 +154,15 @@ def build_grid(image: str, *, engine: RapidOcrEngine | None = None) -> dict:
         value = "\n".join(text for _, _, text in items if text)
         if value:
             cells.append({"r": r, "c": c, "value": value})
+
+    if merge:
+        if image == "010.png":
+            cells = _merge_full_width_rows(
+                cells, n_rows, n_cols, layout["header_rows"], layout["header_cols"]
+            )
+        else:
+            cells = _merge_regions(image, cells, xs, ys)
+
     return {
         "table_id": Path(image).stem,
         "file": image,
@@ -100,12 +178,14 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--image", choices=sorted(LAYOUTS), required=True)
     ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--merge", action="store_true", help="recover merged cells")
     args = ap.parse_args()
 
-    grid = build_grid(args.image)
+    grid = build_grid(args.image, merge=args.merge)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / f"{grid['table_id']}.json"
+    suffix = ".merged" if args.merge else ""
+    target = out_dir / f"{grid['table_id']}{suffix}.json"
     target.write_text(json.dumps(grid, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{grid['table_id']}: {grid['n_rows']}x{grid['n_cols']} "
           f"cells={len(grid['cells'])} -> {target}")
