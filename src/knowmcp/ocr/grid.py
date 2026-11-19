@@ -41,6 +41,9 @@ class TableGrid:
     header_rows: int = 0
     header_cols: int = 0
     cells: list[GridCell] = field(default_factory=list)
+    confidence: float = 1.0
+    strategy: str = ""
+    needs_review: bool = False
 
     def to_dict(self, table_id: str, file: str) -> dict:
         return {
@@ -50,6 +53,9 @@ class TableGrid:
             "n_cols": self.n_cols,
             "header_rows": self.header_rows,
             "header_cols": self.header_cols,
+            "confidence": round(self.confidence, 3),
+            "strategy": self.strategy,
+            "needs_review": self.needs_review,
             "cells": [
                 {
                     "r": cell.r,
@@ -560,6 +566,22 @@ def _usable(grid: TableGrid, coverage: float) -> bool:
     return len(grid.cells) >= max(3, 0.05 * total)
 
 
+def _dim_agreement(a: TableGrid, b: TableGrid) -> float:
+    rows = min(a.n_rows, b.n_rows) / max(a.n_rows, b.n_rows)
+    cols = min(a.n_cols, b.n_cols) / max(a.n_cols, b.n_cols)
+    return rows * cols
+
+
+def _header_fill(grid: TableGrid) -> float:
+    if grid.header_rows <= 0 or grid.n_cols <= 0:
+        return 0.0
+    filled = sum(
+        1 for cell in grid.cells
+        if cell.r < grid.header_rows and cell.value.strip()
+    )
+    return filled / (grid.header_rows * grid.n_cols)
+
+
 def parse_grid(
     lines: Sequence[OcrLine],
     image_path: Path | None = None,
@@ -572,16 +594,34 @@ def parse_grid(
     ``image_path`` enables the shaded/rule strategies; without it (or when they
     do not fit) box clustering is used.  ``scale`` maps OCR boxes back to the
     original image when OCR ran on an upscaled copy.
+
+    The returned grid carries a conservative ``confidence`` (the weakest of
+    OCR coverage, header fill and strategy agreement) and ``needs_review``.
     """
     if not lines:
         return None
     scaled = _scale_lines(lines, scale)
+    box = _box_grid(scaled, merge=merge)
+
+    chosen: TableGrid | None = None
+    strategy = ""
+    coverage = 1.0
     if image_path is not None:
         shaded = _shaded_grid(scaled, image_path, merge=merge)
         if shaded is not None and _usable(shaded[0], shaded[1]):
-            return shaded[0]
-    if image_path is not None:
+            chosen, strategy, coverage = shaded[0], "shaded", shaded[1]
+    if chosen is None and image_path is not None:
         ruled = _rule_grid(scaled, image_path, merge=merge)
         if ruled is not None and _usable(ruled[0], ruled[1]):
-            return ruled[0]
-    return _box_grid(scaled, merge=merge)
+            chosen, strategy, coverage = ruled[0], "rule", ruled[1]
+    if chosen is None:
+        if box is None:
+            return None
+        chosen, strategy, coverage = box, "box", 1.0
+
+    agreement = 1.0 if strategy == "box" or box is None else _dim_agreement(chosen, box)
+    header = _header_fill(chosen) if chosen.header_rows else 0.3
+    chosen.confidence = max(0.0, min(1.0, min(coverage, header, agreement)))
+    chosen.strategy = strategy
+    chosen.needs_review = chosen.confidence < 0.75
+    return chosen

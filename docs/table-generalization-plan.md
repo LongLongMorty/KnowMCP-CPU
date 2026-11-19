@@ -44,14 +44,31 @@ gold：`data/multimodal_table_recognition/generalization_gold/`。
 
 ## 当前 held-out 基线（未调参）
 
-| 表 | 类别 | gold | pred | strict F1 | cell F1 |
-|---|---|---|---|---|---|
-| 024 | multi_level_header | 9×7 | 9×8 | 0.000 | 0.102 |
-| 026 | merged_column | 16×8 | 5×8 | 0.000 | 0.146 |
+| 表 | 类别 | gold | pred | confidence | review | strict F1 | cell F1 |
+|---|---|---|---|---|---|---|---|
+| 024 | multi_level_header | 9×7 | 9×8 | 0.17 | True | 0.000 | 0.102 |
+| 026 | merged_column | 16×8 | 5×8 | 0.88 | False | 0.000 | 0.146 |
 
 结论：**当前解析器在 clean held-out 表上不可用**。024 多识别了一列、表头/列路径全错；026 的行被压成 5 行（gold 16），合并 Units 列也没恢复。
 
 这比 dev 的 0.920 更能说明真实水平。
+
+## confidence / abstention（第一版）
+
+`parse_grid` 现在返回：
+
+- `confidence`：OCR 覆盖率、表头填充率、策略维度一致性三者的**最小值**；
+- `strategy`：`shaded` / `rule` / `box`；
+- `needs_review`：`confidence < 0.75`。
+
+结果：
+
+- 024：confidence 0.17 → **正确 abstain**；
+- 026：confidence 0.88 → **false positive**（F1 0）。原因是 rule 和 box 都犯了同一个“行合并”错误，维度一致性看不出问题。
+
+dev 上：010 0.86（parsed）、020 1.00（parsed）、089 0.30（review）、028 0.42（review）。
+
+**局限**：当前信号只能识别“表头缺失/策略分歧”，识别不了“行被合并”这类共同错误。要可靠 abstain，需要行密度/线密度信号，或一个 CPU 表格结构模型；在这之前，026 这类表仍会漏进 parsed。
 
 ## 纯 CPU 的局限
 
@@ -61,7 +78,8 @@ gold：`data/multimodal_table_recognition/generalization_gold/`。
 
 ## 下一步
 
-1. **confidence / abstention**：`parse_grid` 返回置信度（策略一致性、单元格填充率、线/块覆盖率）；低于阈值 `table_grid=None` + `needs_review`。
-2. **策略选择靠证据**：规则/线框/box 三者交叉验证，不一致时降置信度，而不是硬选。
-3. **消融**：逐个关闭表特定启发式（`_drop_unit_row`、`_drop_year_row`、时间列 merge、长标签表头），看 held-out 增量；只保留有泛化收益的。
-4. **扩 held-out**：先到 10 张，每类至少 2 张；再决定是否值得投入 CPU 表格模型。
+1. ~~**confidence / abstention 第一版**~~：已完成；024 正确 abstain，026 是 false positive。
+2. **行密度信号**：用 OCR 行的 y 聚类数 / 网格行数、单元格平均行数，识别“行被合并”；先在 dev 上调阈值，再到 held-out 验证。
+3. **策略选择靠证据**：规则/线框/box 三者交叉验证，不一致时降置信度，而不是硬选。
+4. **消融**：逐个关闭表特定启发式（`_drop_unit_row`、`_drop_year_row`、时间列 merge、长标签表头），看 held-out 增量；只保留有泛化收益的。
+5. **扩 held-out**：先到 10 张，每类至少 2 张；再决定是否值得投入 CPU 表格模型。
