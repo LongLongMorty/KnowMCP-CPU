@@ -21,6 +21,8 @@ python scripts/table_eval_report.py
 table  strict P  strict R  strict F1  soft F1  cell F1
 010       0.952     0.952      0.952    1.000    1.000
 089       0.955     0.955      0.955    0.955    0.955
+020       0.000     0.000      0.000    0.000    0.000
+028       0.000     0.000      0.000    0.000    0.000
 
 [context] chunk-level attachment (baseline/fixed)
 table  chunks  unit          currency      footnote      columns       all
@@ -54,6 +56,8 @@ python scripts/table_eval_report.py --json
 
 ## 说明
 
+- 结构套件已扩到 4 张表：010/089 通过（0.952/0.955），020/028 仍为 0；
+  扩表暴露的是解析器泛化问题，不是指标问题，详见 `table-structure-eval.md`。
 - gold / pred JSON 在 `data/multimodal_table_recognition/` 下（`data/` 已 gitignore）；
   缺失的套件会打印 `skipped`，不会中断。
 - `context` 的 `fixed` 是**合成 context header** 的结果；产品实现里

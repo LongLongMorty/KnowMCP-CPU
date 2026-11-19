@@ -26,7 +26,7 @@ DS = ROOT / "data" / "multimodal_table_recognition"
 OUT = DS / "structure_pred"
 
 # OCR runs on an upscaled copy for the small synthetic grid.
-SCALES = {"010.png": 1, "089.png": 3}
+SCALES = {"010.png": 1, "020.png": 1, "028.jpg": 1, "089.png": 3}
 
 
 def _prepare_image(path: Path, scale: int) -> bytes:

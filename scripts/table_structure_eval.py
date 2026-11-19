@@ -98,7 +98,9 @@ def expand(grid: Grid) -> tuple[list[list[str | None]], list[list[bool]]]:
                 if r >= grid.n_rows or c >= grid.n_cols:
                     raise ValueError(f"{grid.table_id}: span out of range at ({cell.r},{cell.c})")
                 if values[r][c] not in (None, "") and values[r][c] != cell.value:
-                    raise ValueError(f"{grid.table_id}: overlapping cells at ({r},{c})")
+                    # Malformed prediction: keep the first value instead of
+                    # aborting the whole report.
+                    continue
                 values[r][c] = cell.value
                 header[r][c] = cell.is_header
     return values, header

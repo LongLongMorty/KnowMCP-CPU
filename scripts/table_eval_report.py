@@ -51,7 +51,7 @@ def _load(path: Path):
 
 def run_structure(dataset: Path, missing: list[str]) -> dict:
     result = {}
-    for table in ("010", "089"):
+    for table in ("010", "089", "020", "028"):
         gold_path = dataset / "structure_gold" / f"{table}.json"
         pred_path = dataset / "structure_pred" / f"{table}.merged.json"
         gold, pred = _load(gold_path), _load(pred_path)

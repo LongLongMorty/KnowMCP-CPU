@@ -286,6 +286,20 @@ def _shaded_grid(
         boxes.append((int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())))
     if len(boxes) < 3:
         return None
+    table_height = max(box[3] for box in boxes) - min(box[1] for box in boxes)
+    table_width = max(box[2] for box in boxes) - min(box[0] for box in boxes)
+    median_height = median(box[3] - box[1] for box in boxes)
+    median_width = median(box[2] - box[0] for box in boxes)
+    # Column shading spans the whole table; it is not a cell grid.
+    if median_height > table_height * 0.5 or median_width > table_width * 0.5:
+        return None
+    # The shaded regions should cover most of the table, otherwise the table
+    # is mostly white cells and the components are only decorative bands.
+    area_ratio = sum(
+        (box[2] - box[0]) * (box[3] - box[1]) for box in boxes
+    ) / max(table_width * table_height, 1)
+    if area_ratio < 0.6:
+        return None
 
     xs = _unique([value for box in boxes for value in (box[0], box[2])])
     ys = _unique([value for box in boxes for value in (box[1], box[3])])
@@ -293,6 +307,9 @@ def _shaded_grid(
         return None
     # Many small cards produce hundreds of edges; that is not a cell grid.
     if len(xs) > 30 or len(ys) > 40:
+        return None
+    n_cells = (len(xs) - 1) * (len(ys) - 1)
+    if len(boxes) < max(8, 0.15 * n_cells):
         return None
 
     values = [[None] * (len(xs) - 1) for _ in range(len(ys) - 1)]
@@ -489,6 +506,6 @@ def parse_grid(
             return shaded[0]
     if image_path is not None:
         ruled = _rule_grid(scaled, image_path, merge=merge)
-        if ruled is not None:
+        if ruled is not None and ruled[1] >= 0.8:
             return ruled[0]
     return _box_grid(scaled, merge=merge)
