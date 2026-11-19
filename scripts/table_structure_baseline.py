@@ -26,7 +26,14 @@ DS = ROOT / "data" / "multimodal_table_recognition"
 OUT = DS / "structure_pred"
 
 # OCR runs on an upscaled copy for the small synthetic grid.
-SCALES = {"010.png": 1, "020.png": 1, "028.jpg": 1, "089.png": 3}
+SCALES = {
+    "010.png": 1,
+    "020.png": 1,
+    "024.png": 2,
+    "026.png": 2,
+    "028.jpg": 1,
+    "089.png": 3,
+}
 
 
 def _prepare_image(path: Path, scale: int) -> bytes:
@@ -45,9 +52,9 @@ def _prepare_image(path: Path, scale: int) -> bytes:
 
 
 def build_grid(image: str, *, engine: RapidOcrEngine | None = None,
-               merge: bool = False) -> dict:
+               merge: bool = False, scale: int | None = None) -> dict:
     path = DS / "files" / image
-    scale = SCALES[image]
+    scale = scale if scale is not None else SCALES.get(image, 1)
     engine = engine or RapidOcrEngine(num_threads=2)
     lines = engine.image_to_lines(_prepare_image(path, scale))
     grid = parse_grid(lines, image_path=path, scale=scale, merge=merge)

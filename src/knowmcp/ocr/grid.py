@@ -552,6 +552,14 @@ def _box_grid(lines: Sequence[OcrLine], *, merge: bool) -> TableGrid | None:
     )
 
 
+def _usable(grid: TableGrid, coverage: float) -> bool:
+    """Reject degenerate grids (one cell in a 8x7 frame) before falling back."""
+    if coverage < 0.8:
+        return False
+    total = max(grid.n_rows * grid.n_cols, 1)
+    return len(grid.cells) >= max(3, 0.05 * total)
+
+
 def parse_grid(
     lines: Sequence[OcrLine],
     image_path: Path | None = None,
@@ -570,10 +578,10 @@ def parse_grid(
     scaled = _scale_lines(lines, scale)
     if image_path is not None:
         shaded = _shaded_grid(scaled, image_path, merge=merge)
-        if shaded is not None and shaded[1] >= 0.8:
+        if shaded is not None and _usable(shaded[0], shaded[1]):
             return shaded[0]
     if image_path is not None:
         ruled = _rule_grid(scaled, image_path, merge=merge)
-        if ruled is not None and ruled[1] >= 0.8:
+        if ruled is not None and _usable(ruled[0], ruled[1]):
             return ruled[0]
     return _box_grid(scaled, merge=merge)
