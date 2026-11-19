@@ -86,6 +86,9 @@ python scripts/table_structure_eval.py \
 | 010 | 42 | 22 | 0.909 | 0.476 | 0.625 | 1.000 | 0.524 | 0.688 |
 | 089 | 44 | 18 | 0.944 | 0.386 | 0.548 | 0.944 | 0.386 | 0.548 |
 
+> 这是**未开 profile** 的早期 baseline。当前 010 的 0.952 使用 `schedule` profile；
+> general 基线只有 0.198。020 的 0.920 使用 `budget` profile；general 为 0.000。
+
 ### 怎么读
 
 - **precision 高、recall 低**：baseline 找到的单元格基本是对的，但合并单元格只填了一个位置。

@@ -27,16 +27,15 @@ from knowmcp.ocr.rapidocr import RapidOcrEngine  # noqa: E402
 
 DS = ROOT / "data" / "multimodal_table_recognition"
 TABLES = [
-    ("010", "010.png", "structure_gold/010.json"),
-    ("020", "020.png", "structure_gold/020.json"),
-    ("028", "028.jpg", "structure_gold/028.json"),
-    ("089", "089.png", "structure_gold/089.json"),
-    ("024", "024.png", "generalization_gold/024.json"),
-    ("026", "026.png", "generalization_gold/026.json"),
+    ("010", "010.png", "structure_gold/010.json", "schedule"),
+    ("020", "020.png", "structure_gold/020.json", "budget"),
+    ("028", "028.jpg", "structure_gold/028.json", "general"),
+    ("089", "089.png", "structure_gold/089.json", "general"),
+    ("024", "024.png", "generalization_gold/024.json", "general"),
+    ("026", "026.png", "generalization_gold/026.json", "general"),
 ]
 HEURISTICS = (
     "none",
-    "no_title",
     "no_unit",
     "no_year",
     "no_header_long",
@@ -60,7 +59,7 @@ def _to_eval_grid(grid: G.TableGrid) -> Grid:
     )
 
 
-def _old_header_rows(values, max_rows: int = 3) -> int:
+def _old_header_rows(values, max_rows: int = 3, *, budget: bool = False) -> int:
     count = 0
     for row in values[:max_rows]:
         filled = [value for value in row if value and value.strip()]
@@ -74,7 +73,7 @@ def _old_header_rows(values, max_rows: int = 3) -> int:
     return count
 
 
-def _old_header_cols(values) -> int:
+def _old_header_cols(values, *, budget: bool = False) -> int:
     if not values or not values[0]:
         return 0
     first = [row[0] for row in values if row[0] and row[0].strip()]
@@ -88,7 +87,7 @@ def _old_header_cols(values) -> int:
 def main() -> None:
     engine = RapidOcrEngine(num_threads=2)
     cached = {}
-    for table, file, gold in TABLES:
+    for table, file, gold, profile in TABLES:
         path = DS / "files" / file
         scale = SCALES[file]
         cached[table] = (
@@ -96,12 +95,12 @@ def main() -> None:
             path,
             scale,
             Grid.load(DS / gold),
+            profile,
         )
 
     original = {
         name: getattr(G, name)
         for name in (
-            "_drop_title_row",
             "_drop_unit_row",
             "_drop_year_row",
             "_header_rows",
@@ -117,9 +116,7 @@ def main() -> None:
 
     def patch(kind: str) -> None:
         restore()
-        if kind == "no_title":
-            G._drop_title_row = lambda values: values
-        elif kind == "no_unit":
+        if kind == "no_unit":
             G._drop_unit_row = lambda values: values
         elif kind == "no_year":
             G._drop_year_row = lambda values: values
@@ -136,8 +133,10 @@ def main() -> None:
     for kind in HEURISTICS:
         patch(kind)
         results[kind] = {}
-        for table, (lines, path, scale, gold) in cached.items():
-            grid = G.parse_grid(lines, image_path=path, scale=scale, merge=True)
+        for table, (lines, path, scale, gold, profile) in cached.items():
+            grid = G.parse_grid(
+                lines, image_path=path, scale=scale, merge=True, profile=profile
+            )
             if grid is None:
                 results[kind][table] = 0.0
                 continue

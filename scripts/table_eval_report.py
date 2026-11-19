@@ -61,6 +61,7 @@ def run_structure(dataset: Path, missing: list[str]) -> dict:
         metrics = structure_evaluate(
             Grid.load(gold_path), Grid.load(pred_path)
         )
+        metrics["profile"] = pred.get("profile", "general")
         result[table] = metrics
     return result
 
@@ -135,11 +136,12 @@ def _pair(base, fixed, key: str) -> str:
 
 def print_structure(data: dict) -> None:
     print("\n[structure] Cell Triplet F1")
-    print("table  strict P  strict R  strict F1  soft F1  cell F1")
+    print("table  profile   strict P  strict R  strict F1  soft F1  cell F1")
     for table, metrics in data.items():
         strict = metrics["triplet_strict"]
         soft = metrics["triplet_soft"]
-        print(f"{table:5s}  {strict['precision']:8.3f}  {strict['recall']:8.3f}  "
+        print(f"{table:5s}  {metrics.get('profile', 'general'):8s}  "
+              f"{strict['precision']:8.3f}  {strict['recall']:8.3f}  "
               f"{strict['f1']:9.3f}  {soft['f1']:7.3f}  {metrics['cell']['f1']:7.3f}")
 
 

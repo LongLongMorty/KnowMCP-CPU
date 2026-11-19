@@ -52,12 +52,13 @@ def _prepare_image(path: Path, scale: int) -> bytes:
 
 
 def build_grid(image: str, *, engine: RapidOcrEngine | None = None,
-               merge: bool = False, scale: int | None = None) -> dict:
+               merge: bool = False, scale: int | None = None,
+               profile: str = "general") -> dict:
     path = DS / "files" / image
     scale = scale if scale is not None else SCALES.get(image, 1)
     engine = engine or RapidOcrEngine(num_threads=2)
     lines = engine.image_to_lines(_prepare_image(path, scale))
-    grid = parse_grid(lines, image_path=path, scale=scale, merge=merge)
+    grid = parse_grid(lines, image_path=path, scale=scale, merge=merge, profile=profile)
     if grid is None:
         return {
             "table_id": Path(image).stem,
@@ -76,9 +77,12 @@ def main() -> None:
     ap.add_argument("--image", choices=sorted(SCALES), required=True)
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--merge", action="store_true", help="recover merged cells")
+    ap.add_argument("--profile", choices=["general", "budget", "schedule"],
+                    default="general",
+                    help="table-specific heuristics (default: general)")
     args = ap.parse_args()
 
-    grid = build_grid(args.image, merge=args.merge)
+    grid = build_grid(args.image, merge=args.merge, profile=args.profile)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     suffix = ".merged" if args.merge else ""

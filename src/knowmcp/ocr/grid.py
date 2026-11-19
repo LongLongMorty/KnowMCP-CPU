@@ -43,6 +43,7 @@ class TableGrid:
     cells: list[GridCell] = field(default_factory=list)
     confidence: float = 1.0
     strategy: str = ""
+    profile: str = "general"
     needs_review: bool = False
     # Diagnostic only: grid rows / OCR text bands.  It does NOT enter
     # ``confidence`` because multi-line cards look the same as merged rows.
@@ -58,6 +59,7 @@ class TableGrid:
             "header_cols": self.header_cols,
             "confidence": round(self.confidence, 3),
             "strategy": self.strategy,
+            "profile": self.profile,
             "needs_review": self.needs_review,
             "row_density": round(self.row_density, 3),
             "cells": [
@@ -144,9 +146,11 @@ def _join(lines: Sequence[OcrLine]) -> str:
     return "\n".join(line.text.strip() for line in ordered if line.text.strip())
 
 
-def _header_rows(values: list[list[str | None]], max_rows: int = 3) -> int:
+def _header_rows(
+    values: list[list[str | None]], max_rows: int = 3, *, budget: bool = False
+) -> int:
     # A header row with long year labels followed by a numeric row (020).
-    if len(values) > 1:
+    if budget and len(values) > 1:
         first = [value for value in values[0] if value and value.strip()]
         second = [value for value in values[1] if value and value.strip()]
         first_numeric = sum(
@@ -171,7 +175,7 @@ def _header_rows(values: list[list[str | None]], max_rows: int = 3) -> int:
     return count
 
 
-def _header_cols(values: list[list[str | None]]) -> int:
+def _header_cols(values: list[list[str | None]], *, budget: bool = False) -> int:
     if not values or not values[0]:
         return 0
     first = [row[0] for row in values if row[0] and row[0].strip()]
@@ -181,27 +185,18 @@ def _header_cols(values: list[list[str | None]]) -> int:
     short = sum(1 for value in first if len(value) <= 10)
     if time_like >= 2 or short >= max(2, len(first) * 0.7):
         return 1
-    # Label column + numeric value column (020's budget rows).
-    numeric_second = sum(
-        1 for row in values[1:]
-        if len(row) > 1 and row[1] and re.fullmatch(r"[\d,.\-]+", row[1].strip())
-    )
-    text_first = sum(
-        1 for row in values[1:]
-        if row[0] and re.search(r"[A-Za-z\u4e00-\u9fff]", row[0])
-    )
-    return 1 if numeric_second >= 2 and text_first >= 2 else 0
-
-
-def _drop_title_row(values: list[list[str | None]]) -> list[list[str | None]]:
-    """Skip a single long caption above the real header row."""
-    if len(values) < 2:
-        return values
-    first = [value for value in values[0] if value and value.strip()]
-    second = [value for value in values[1] if value and value.strip()]
-    if len(first) == 1 and len(second) >= 3 and len(first[0]) > 12:
-        return values[1:]
-    return values
+    if budget:
+        # Label column + numeric value column (020's budget rows).
+        numeric_second = sum(
+            1 for row in values[1:]
+            if len(row) > 1 and row[1] and re.fullmatch(r"[\d,.\-]+", row[1].strip())
+        )
+        text_first = sum(
+            1 for row in values[1:]
+            if row[0] and re.search(r"[A-Za-z\u4e00-\u9fff]", row[0])
+        )
+        return 1 if numeric_second >= 2 and text_first >= 2 else 0
+    return 0
 
 
 def _drop_unit_row(values: list[list[str | None]]) -> list[list[str | None]]:
@@ -316,7 +311,7 @@ def _full_width_merge(
 
 def _grid_from_values(
     values: list[list[str | None]], *, header_rows: int, header_cols: int,
-    merge: bool,
+    merge: bool, full_width: bool = False,
 ) -> TableGrid:
     cells: list[GridCell] = []
     for r, row in enumerate(values):
@@ -330,7 +325,7 @@ def _grid_from_values(
         header_cols=header_cols,
         cells=cells,
     )
-    return _full_width_merge(grid, values) if merge else grid
+    return _full_width_merge(grid, values) if merge and full_width else grid
 
 
 def _image_arrays(image_path: Path):
@@ -344,7 +339,8 @@ def _image_arrays(image_path: Path):
 
 
 def _shaded_grid(
-    lines: Sequence[OcrLine], image_path: Path, *, merge: bool = True
+    lines: Sequence[OcrLine], image_path: Path, *, merge: bool = True,
+    budget: bool = False,
 ) -> tuple[TableGrid, float] | None:
     try:
         import numpy as np
@@ -429,7 +425,7 @@ def _shaded_grid(
         values[r][c] = text
         cells.append(GridCell(r=r, c=c, value=text))
 
-    header_rows = _header_rows(values)
+    header_rows = _header_rows(values, budget=budget)
     grid = TableGrid(
         n_rows=len(ys) - 1,
         n_cols=len(xs) - 1,
@@ -444,7 +440,8 @@ def _shaded_grid(
 
 
 def _rule_grid(
-    lines: Sequence[OcrLine], image_path: Path, *, merge: bool
+    lines: Sequence[OcrLine], image_path: Path, *, merge: bool,
+    budget: bool = False, full_width: bool = False,
 ) -> tuple[TableGrid, float] | None:
     try:
         import cv2
@@ -490,18 +487,23 @@ def _rule_grid(
     values = [[None] * (len(xs) - 1) for _ in range(len(ys) - 1)]
     for (r, c), group in buckets.items():
         values[r][c] = _join(group)
-    header_rows = _header_rows(values)
+    header_rows = _header_rows(values, budget=budget)
     grid = _grid_from_values(
         values,
         header_rows=header_rows,
-        header_cols=_header_cols(values),
+        header_cols=_header_cols(values, budget=budget),
         merge=merge,
+        full_width=full_width,
     )
     coverage = sum(len(group) for group in buckets.values()) / max(len(lines), 1)
     return grid, coverage
 
 
-def _box_grid(lines: Sequence[OcrLine], *, merge: bool) -> TableGrid | None:
+def _box_grid(
+    lines: Sequence[OcrLine], *, merge: bool, profile: str = "general"
+) -> TableGrid | None:
+    budget = profile == "budget"
+    schedule = profile == "schedule"
     positioned = [line for line in lines if line.has_geometry and line.text.strip()]
     if len(positioned) < 2:
         return None
@@ -547,18 +549,19 @@ def _box_grid(lines: Sequence[OcrLine], *, merge: bool) -> TableGrid | None:
             values[r][c] = (
                 f"{values[r][c]}\n{line.text.strip()}" if values[r][c] else line.text.strip()
             )
-    values = _drop_title_row(values)
-    values = _drop_unit_row(values)
-    values = _drop_year_row(values)
-    header_rows = _header_rows(values)
-    header_cols = _header_cols(values)
-    if _time_like_column(values, header_cols):
+    if budget:
+        values = _drop_unit_row(values)
+        values = _drop_year_row(values)
+    header_rows = _header_rows(values, budget=budget)
+    header_cols = _header_cols(values, budget=budget)
+    if schedule and _time_like_column(values, header_cols):
         values = _merge_section_rows(values, header_rows, header_cols)
     return _grid_from_values(
         values,
         header_rows=header_rows,
         header_cols=header_cols,
         merge=merge,
+        full_width=schedule,
     )
 
 
@@ -603,12 +606,16 @@ def _header_fill(grid: TableGrid) -> float:
     return filled / (grid.header_rows * grid.n_cols)
 
 
+PROFILES = ("general", "budget", "schedule")
+
+
 def parse_grid(
     lines: Sequence[OcrLine],
     image_path: Path | None = None,
     *,
     scale: float = 1,
     merge: bool = True,
+    profile: str = "general",
 ) -> TableGrid | None:
     """Recover a logical table grid from OCR lines.
 
@@ -616,23 +623,33 @@ def parse_grid(
     do not fit) box clustering is used.  ``scale`` maps OCR boxes back to the
     original image when OCR ran on an upscaled copy.
 
+    ``profile`` controls the table-specific heuristics: ``general`` (default)
+    only uses general geometry; ``budget`` enables the title/unit/year/header
+    rules; ``schedule`` enables time-column section and full-width merges.
+
     The returned grid carries a conservative ``confidence`` (the weakest of
     OCR coverage, header fill and strategy agreement) and ``needs_review``.
     """
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile: {profile}")
     if not lines:
         return None
     scaled = _scale_lines(lines, scale)
-    box = _box_grid(scaled, merge=merge)
+    budget = profile == "budget"
+    schedule = profile == "schedule"
+    box = _box_grid(scaled, merge=merge, profile=profile)
 
     chosen: TableGrid | None = None
     strategy = ""
     coverage = 1.0
     if image_path is not None:
-        shaded = _shaded_grid(scaled, image_path, merge=merge)
+        shaded = _shaded_grid(scaled, image_path, merge=merge, budget=budget)
         if shaded is not None and _usable(shaded[0], shaded[1]):
             chosen, strategy, coverage = shaded[0], "shaded", shaded[1]
     if chosen is None and image_path is not None:
-        ruled = _rule_grid(scaled, image_path, merge=merge)
+        ruled = _rule_grid(
+            scaled, image_path, merge=merge, budget=budget, full_width=schedule
+        )
         if ruled is not None and _usable(ruled[0], ruled[1]):
             chosen, strategy, coverage = ruled[0], "rule", ruled[1]
     if chosen is None:
@@ -644,6 +661,7 @@ def parse_grid(
     header = _header_fill(chosen) if chosen.header_rows else 0.3
     chosen.confidence = max(0.0, min(1.0, min(coverage, header, agreement)))
     chosen.strategy = strategy
+    chosen.profile = profile
     chosen.needs_review = chosen.confidence < 0.75
     bands = ocr_row_count(scaled)
     chosen.row_density = (

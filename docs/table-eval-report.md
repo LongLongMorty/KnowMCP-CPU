@@ -18,11 +18,11 @@ python scripts/table_eval_report.py
 
 ```text
 [structure] Cell Triplet F1
-table  strict P  strict R  strict F1  soft F1  cell F1
-010       0.952     0.952      0.952    1.000    1.000
-089       0.955     0.955      0.955    0.955    0.955
-020       1.000     0.852      0.920    0.920    0.200
-028       0.471     0.333      0.390    0.390    0.146
+table  profile   strict P  strict R  strict F1  soft F1  cell F1
+010    schedule     0.952     0.952      0.952    1.000    1.000
+089    general      0.955     0.955      0.955    0.955    0.955
+020    budget       1.000     0.852      0.920    0.920    0.200
+028    general      0.471     0.333      0.390    0.390    0.146
 
 [context] chunk-level attachment (baseline/fixed)
 table  chunks  unit          currency      footnote      columns       all
