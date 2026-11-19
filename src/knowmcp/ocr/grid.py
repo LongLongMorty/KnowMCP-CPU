@@ -1,0 +1,494 @@
+"""Heuristic table-grid recovery from OCR lines.
+
+Three strategies, tried in order:
+
+1. **shaded cells** — coloured/shaded blocks (UI screenshots, designed tables):
+   connected components give the cell spans directly.
+2. **rule lines** — bordered tables: detect horizontal/vertical rules and use
+   the regions between them as cells.
+3. **box clustering** — borderless tables (cards, schedules): cluster OCR line
+   centres into rows and columns, then infer full-width merges.
+
+The result is a logical grid (row/column/span/value) that the structure
+evaluator and future table chunkers can consume.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from statistics import median
+
+from .base import OcrLine
+
+
+@dataclass(slots=True)
+class GridCell:
+    r: int
+    c: int
+    value: str
+    rowspan: int = 1
+    colspan: int = 1
+
+
+@dataclass(slots=True)
+class TableGrid:
+    n_rows: int
+    n_cols: int
+    header_rows: int = 0
+    header_cols: int = 0
+    cells: list[GridCell] = field(default_factory=list)
+
+    def to_dict(self, table_id: str, file: str) -> dict:
+        return {
+            "table_id": table_id,
+            "file": file,
+            "n_rows": self.n_rows,
+            "n_cols": self.n_cols,
+            "header_rows": self.header_rows,
+            "header_cols": self.header_cols,
+            "cells": [
+                {
+                    "r": cell.r,
+                    "c": cell.c,
+                    "value": cell.value,
+                    "rowspan": cell.rowspan,
+                    "colspan": cell.colspan,
+                }
+                for cell in self.cells
+            ],
+        }
+
+
+def _scale_lines(lines: Sequence[OcrLine], scale: float) -> list[OcrLine]:
+    if scale == 1:
+        return list(lines)
+    return [
+        OcrLine(
+            text=line.text,
+            box=(
+                line.box[0] / scale,
+                line.box[1] / scale,
+                line.box[2] / scale,
+                line.box[3] / scale,
+            ),
+            score=line.score,
+        )
+        for line in lines
+    ]
+
+
+def _unique(values: Sequence[float], tolerance: float = 3.0) -> list[float]:
+    ordered = sorted(values)
+    merged: list[float] = []
+    for value in ordered:
+        if merged and value - merged[-1] <= tolerance:
+            merged[-1] = (merged[-1] + value) / 2
+        else:
+            merged.append(value)
+    return merged
+
+
+def _cluster(values: Sequence[float], tolerance: float) -> list[float]:
+    ordered = sorted(values)
+    groups: list[list[float]] = []
+    for value in ordered:
+        if groups and value - groups[-1][-1] <= tolerance:
+            groups[-1].append(value)
+        else:
+            groups.append([value])
+    return [sum(group) / len(group) for group in groups]
+
+
+def _index_of(bounds: Sequence[float], value: float) -> int:
+    if value < bounds[0]:
+        return 0
+    if value >= bounds[-1]:
+        return len(bounds) - 2
+    for index in range(len(bounds) - 1):
+        if bounds[index] <= value < bounds[index + 1]:
+            return index
+    return len(bounds) - 2
+
+
+def _dense_cells(
+    lines: Sequence[OcrLine], xs: Sequence[float], ys: Sequence[float]
+) -> dict[tuple[int, int], list[OcrLine]]:
+    buckets: dict[tuple[int, int], list[OcrLine]] = defaultdict(list)
+    for line in lines:
+        if not line.has_geometry:
+            continue
+        cx = (line.box[0] + line.box[2]) / 2
+        cy = (line.box[1] + line.box[3]) / 2
+        if not (xs[0] <= cx <= xs[-1] and ys[0] <= cy <= ys[-1]):
+            continue
+        buckets[(_index_of(ys, cy), _index_of(xs, cx))].append(line)
+    return buckets
+
+
+def _join(lines: Sequence[OcrLine]) -> str:
+    ordered = sorted(lines, key=lambda line: (line.box[1], line.box[0]))
+    return "\n".join(line.text.strip() for line in ordered if line.text.strip())
+
+
+def _header_rows(values: list[list[str | None]], max_rows: int = 3) -> int:
+    count = 0
+    for row in values[:max_rows]:
+        filled = [value for value in row if value and value.strip()]
+        if len(filled) < 2:
+            break
+        if any(len(value) > 12 for value in filled):
+            break
+        if all(value.replace(",", "").replace(".", "").isdigit() for value in filled):
+            break
+        count += 1
+    return count
+
+
+def _header_cols(values: list[list[str | None]]) -> int:
+    if not values or not values[0]:
+        return 0
+    first = [row[0] for row in values if row[0] and row[0].strip()]
+    if len(first) < 2:
+        return 0
+    time_like = sum(1 for value in first if ":" in value or "：" in value)
+    short = sum(1 for value in first if len(value) <= 10)
+    return 1 if time_like >= 2 or short >= max(2, len(first) * 0.7) else 0
+
+
+def _time_like_column(values: list[list[str | None]], header_cols: int) -> bool:
+    if header_cols <= 0 or not values:
+        return False
+    count = sum(
+        1 for row in values
+        if row[0] and re.search(r"\d{1,2}[:：]\d{2}", row[0])
+    )
+    return count >= 2
+
+
+def _merge_section_rows(
+    values: list[list[str | None]], header_rows: int, header_cols: int
+) -> list[list[str | None]]:
+    """Collapse schedule sub-rows between full-width section rows.
+
+    010's 14:00-17:30 slot is OCR'd as three visual rows (two cards plus the
+    time labels); the lunch/dinner/review rows span every column and delimit
+    the logical rows.
+    """
+    def is_full(row: list[str | None]) -> bool:
+        # At this stage a full-width row still has one value (the OCR box is
+        # centred), so detect the offset single data cell, not duplicated text.
+        data = [
+            (c, value) for c, value in enumerate(row)
+            if c >= header_cols and value and value.strip()
+        ]
+        return len(data) == 1 and data[0][0] != header_cols
+
+    # Only schedule-like tables with real section breaks (lunch/dinner rows)
+    # are collapsed; a plain time column with no breaks is left alone.
+    if sum(1 for row in values[header_rows:] if is_full(row)) < 2:
+        return values
+
+    merged: list[list[str | None]] = []
+    run: list[list[str | None]] = []
+
+    def flush() -> None:
+        if not run:
+            return
+        row = []
+        for c in range(len(values[0])):
+            parts = [item[c] for item in run if item[c] and item[c].strip()]
+            row.append("\n".join(parts) if parts else None)
+        merged.append(row)
+        run.clear()
+
+    for r, row in enumerate(values):
+        if r < header_rows:
+            merged.append(row)
+        elif is_full(row):
+            flush()
+            merged.append(row)
+        else:
+            run.append(row)
+    flush()
+    return merged
+
+
+def _full_width_merge(
+    grid: TableGrid, values: list[list[str | None]]
+) -> TableGrid:
+    """A single data cell offset from the first data column spans the row."""
+    if grid.header_cols <= 0:
+        return grid
+    by_row: dict[int, list[GridCell]] = defaultdict(list)
+    for cell in grid.cells:
+        by_row[cell.r].append(cell)
+    merged: list[GridCell] = []
+    for r in range(grid.n_rows):
+        row = by_row.get(r, [])
+        data = [cell for cell in row if cell.c >= grid.header_cols]
+        if r >= grid.header_rows and len(data) == 1 and data[0].c != grid.header_cols:
+            data[0].c = grid.header_cols
+            data[0].colspan = grid.n_cols - grid.header_cols
+        merged.extend(row)
+    grid.cells = merged
+    return grid
+
+
+def _grid_from_values(
+    values: list[list[str | None]], *, header_rows: int, header_cols: int,
+    merge: bool,
+) -> TableGrid:
+    cells: list[GridCell] = []
+    for r, row in enumerate(values):
+        for c, value in enumerate(row):
+            if value and value.strip():
+                cells.append(GridCell(r=r, c=c, value=value.strip()))
+    grid = TableGrid(
+        n_rows=len(values),
+        n_cols=len(values[0]) if values else 0,
+        header_rows=header_rows,
+        header_cols=header_cols,
+        cells=cells,
+    )
+    return _full_width_merge(grid, values) if merge else grid
+
+
+def _image_arrays(image_path: Path):
+    import numpy as np
+    from PIL import Image
+
+    arr = np.asarray(Image.open(image_path).convert("RGB"))
+    dark = arr.max(axis=2) < 120
+    white = arr.min(axis=2) > 235
+    return arr, dark, white
+
+
+def _shaded_grid(
+    lines: Sequence[OcrLine], image_path: Path, *, merge: bool = True
+) -> tuple[TableGrid, float] | None:
+    try:
+        import numpy as np
+        from scipy import ndimage
+    except ImportError:
+        return None
+    arr, dark, white = _image_arrays(image_path)
+    colored = ~dark & ~white
+    labels, count = ndimage.label(colored)
+    boxes: list[tuple[int, int, int, int]] = []
+    for index in range(1, count + 1):
+        ys, xs = np.where(labels == index)
+        if len(xs) < 200:
+            continue
+        boxes.append((int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())))
+    if len(boxes) < 3:
+        return None
+
+    xs = _unique([value for box in boxes for value in (box[0], box[2])])
+    ys = _unique([value for box in boxes for value in (box[1], box[3])])
+    if len(xs) < 2 or len(ys) < 2:
+        return None
+    # Many small cards produce hundreds of edges; that is not a cell grid.
+    if len(xs) > 30 or len(ys) > 40:
+        return None
+
+    values = [[None] * (len(xs) - 1) for _ in range(len(ys) - 1)]
+    cells: list[GridCell] = []
+    if merge:
+        assigned: dict[tuple[int, int, int, int], list[OcrLine]] = defaultdict(list)
+        loose: list[OcrLine] = []
+        for line in lines:
+            if not line.has_geometry:
+                loose.append(line)
+                continue
+            cx = (line.box[0] + line.box[2]) / 2
+            cy = (line.box[1] + line.box[3]) / 2
+            hit = next(
+                (box for box in boxes if box[0] <= cx <= box[2] and box[1] <= cy <= box[3]),
+                None,
+            )
+            if hit is None:
+                loose.append(line)
+            else:
+                assigned[hit].append(line)
+        for (x0, y0, x1, y1), group in assigned.items():
+            r0 = max(_index_of(ys, y0), 0)
+            r1 = min(_index_of(ys, y1), len(ys) - 2)
+            c0 = max(_index_of(xs, x0), 0)
+            c1 = min(_index_of(xs, x1), len(xs) - 2)
+            text = _join(group)
+            if not text:
+                continue
+            cells.append(GridCell(r=r0, c=c0, value=text,
+                                  rowspan=r1 - r0 + 1, colspan=c1 - c0 + 1))
+            values[r0][c0] = text
+        buckets = _dense_cells(loose, xs, ys)
+    else:
+        buckets = _dense_cells(lines, xs, ys)
+
+    for (r, c), group in buckets.items():
+        text = _join(group)
+        if not text or values[r][c]:
+            continue
+        values[r][c] = text
+        cells.append(GridCell(r=r, c=c, value=text))
+
+    header_rows = _header_rows(values)
+    grid = TableGrid(
+        n_rows=len(ys) - 1,
+        n_cols=len(xs) - 1,
+        header_rows=header_rows,
+        header_cols=0,
+        cells=cells,
+    )
+    coverage = sum(len(group) for group in buckets.values())
+    if merge:
+        coverage += sum(len(group) for group in assigned.values())
+    return grid, coverage / max(len(lines), 1)
+
+
+def _rule_grid(
+    lines: Sequence[OcrLine], image_path: Path, *, merge: bool
+) -> tuple[TableGrid, float] | None:
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
+    image = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return None
+    height, width = image.shape
+    _, binary = cv2.threshold(
+        image, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+    )
+    horizontal = cv2.morphologyEx(
+        binary, cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (max(15, width // 40), 1)),
+    )
+    vertical = cv2.morphologyEx(
+        binary, cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(15, height // 40))),
+    )
+
+    def positions(mask, axis: int, threshold: float) -> list[float]:
+        projection = (mask > 0).sum(axis=axis)
+        indices = np.where(projection > threshold)[0]
+        groups: list[list[int]] = []
+        for index in indices:
+            if groups and index - groups[-1][-1] <= 2:
+                groups[-1].append(index)
+            else:
+                groups.append([index])
+        return [float(sum(group) / len(group)) for group in groups]
+
+    xs = positions(vertical, 0, height * 0.15)
+    ys = positions(horizontal, 1, width * 0.15)
+    if len(xs) < 2 or len(ys) < 2:
+        return None
+    # Text strokes / card borders can look like rules; a real table has a
+    # bounded number of rows/columns.
+    if len(xs) > 40 or len(ys) > 60:
+        return None
+
+    buckets = _dense_cells(lines, xs, ys)
+    values = [[None] * (len(xs) - 1) for _ in range(len(ys) - 1)]
+    for (r, c), group in buckets.items():
+        values[r][c] = _join(group)
+    header_rows = _header_rows(values)
+    grid = _grid_from_values(
+        values,
+        header_rows=header_rows,
+        header_cols=_header_cols(values),
+        merge=merge,
+    )
+    coverage = sum(len(group) for group in buckets.values()) / max(len(lines), 1)
+    return grid, coverage
+
+
+def _box_grid(lines: Sequence[OcrLine], *, merge: bool) -> TableGrid | None:
+    positioned = [line for line in lines if line.has_geometry and line.text.strip()]
+    if len(positioned) < 2:
+        return None
+    heights = [line.height for line in positioned if line.height > 0]
+    row_tolerance = max((median(heights) if heights else 10.0) * 1.5, 12.0)
+
+    ordered = sorted(positioned, key=lambda line: line.center_y)
+    row_groups: list[list[OcrLine]] = []
+    for line in ordered:
+        if row_groups and line.center_y - row_groups[-1][-1].center_y <= row_tolerance:
+            row_groups[-1].append(line)
+        else:
+            row_groups.append([line])
+
+    # Columns: the first row with >= 3 boxes is the header; otherwise cluster.
+    header_row = next((group for group in row_groups if len(group) >= 3), None)
+    if header_row is not None:
+        centres = _cluster([(line.box[0] + line.box[2]) / 2 for line in header_row], 20)
+    else:
+        widths = [line.box[2] - line.box[0] for line in positioned if line.box[2] > line.box[0]]
+        centres = _cluster(
+            [(line.box[0] + line.box[2]) / 2 for line in positioned],
+            max((median(widths) if widths else 20.0) * 0.8, 15.0),
+        )
+    if len(centres) < 2:
+        return None
+    # Add a left-hand label/time column when text sits well left of the first column.
+    left = min(line.box[0] for line in positioned)
+    if centres[0] - left > 40:
+        centres.insert(0, (left + centres[0]) / 2)
+    centres.sort()
+
+    boundaries = [min(left, centres[0]) - 1]
+    for left_c, right_c in zip(centres, centres[1:], strict=False):
+        boundaries.append((left_c + right_c) / 2)
+    boundaries.append(centres[-1] + 1)
+
+    values = [[None] * len(centres) for _ in row_groups]
+    for r, group in enumerate(row_groups):
+        for line in group:
+            cx = (line.box[0] + line.box[2]) / 2
+            c = min(_index_of(boundaries, cx), len(centres) - 1)
+            values[r][c] = (
+                f"{values[r][c]}\n{line.text.strip()}" if values[r][c] else line.text.strip()
+            )
+    header_rows = _header_rows(values)
+    header_cols = _header_cols(values)
+    if _time_like_column(values, header_cols):
+        values = _merge_section_rows(values, header_rows, header_cols)
+    return _grid_from_values(
+        values,
+        header_rows=header_rows,
+        header_cols=header_cols,
+        merge=merge,
+    )
+
+
+def parse_grid(
+    lines: Sequence[OcrLine],
+    image_path: Path | None = None,
+    *,
+    scale: float = 1,
+    merge: bool = True,
+) -> TableGrid | None:
+    """Recover a logical table grid from OCR lines.
+
+    ``image_path`` enables the shaded/rule strategies; without it (or when they
+    do not fit) box clustering is used.  ``scale`` maps OCR boxes back to the
+    original image when OCR ran on an upscaled copy.
+    """
+    if not lines:
+        return None
+    scaled = _scale_lines(lines, scale)
+    if image_path is not None:
+        shaded = _shaded_grid(scaled, image_path, merge=merge)
+        if shaded is not None and shaded[1] >= 0.8:
+            return shaded[0]
+    if image_path is not None:
+        ruled = _rule_grid(scaled, image_path, merge=merge)
+        if ruled is not None:
+            return ruled[0]
+    return _box_grid(scaled, merge=merge)

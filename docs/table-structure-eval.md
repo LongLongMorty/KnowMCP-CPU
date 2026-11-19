@@ -117,11 +117,20 @@ python scripts/table_structure_eval.py \
 - gold 对 gold：`P=R=F1=1.000`（两张表）。
 - 单元测试 5 个全过：合并展开、表头多级路径、未展开合并掉 recall、时间列行路径。
 
-## 当前 baseline 的边界
+## 网格解析器（已落地）
 
-`table_structure_baseline.py` 用的是**从图片读出的列边界/时间列边界**（010 的 Day 表头框、089 的黑色网格线），不是产品 parser 的输出。它代表“能定位表格、但不恢复合并”的解析器。
+`src/knowmcp/ocr/grid.py` 的 `parse_grid()` 不再使用硬编码边界，按顺序尝试三种策略：
 
-产品当前的 `ImageParser` 只输出 OCR 行，不输出网格；要接入这套指标，需要把 OCR 行按列聚类成网格。下一步可以先在 010/089 上做，再推广。
+1. **shaded cells**：检测彩色/底色连通块，块 bbox 直接给出 rowspan/colspan（089）。
+2. **rule lines**：检测横竖线，线之间的区域作为单元格（有边框的表格）。
+3. **box clustering**：按 OCR 框的 y 中心聚行、按表头 x 中心聚列（010 的卡片表）；对时间列做 section merge（午餐/晚餐行之间的小行合并），再对单格偏移行做 full-width merge。
+
+`table_structure_baseline.py` 现在只负责 OCR + 调 `parse_grid`。010/089 的指标与硬编码版本一致：
+
+- 010：0.952 strict / 1.000 soft
+- 089：0.955
+
+`ImageParser` 也会把解析出的网格放进 `metadata["table_grid"]`（限制 ≤200 行 × ≤30 列，避免元数据膨胀），供后续表格 chunker 使用。
 
 ## 下一步
 
@@ -129,4 +138,4 @@ python scripts/table_structure_eval.py \
 2. **跨页表头继承**：加 `009.pdf` 的逻辑表 gold，验证第 2 页列路径是否继承第 1 页。
 3. **上下文绑定**：对 010/089 加 unit/currency/footnote 字段，测 chunk 级 attachment。
 4. **噪声**：对 `002.pdf`（红章）和 `084.png`（UI 箭头/复选框）加 CER、digit-CER、numeric cell purity。
-5. **接入产品 parser**：把 OCR 行 + 坐标聚成网格，替代硬编码边界；把 010 的行合并启发式换成通用信号。
+5. ~~接入产品 parser~~：已完成（`parse_grid` + `ImageParser` 的 `table_grid` metadata）。
