@@ -44,6 +44,9 @@ class TableGrid:
     confidence: float = 1.0
     strategy: str = ""
     needs_review: bool = False
+    # Diagnostic only: grid rows / OCR text bands.  It does NOT enter
+    # ``confidence`` because multi-line cards look the same as merged rows.
+    row_density: float = 0.0
 
     def to_dict(self, table_id: str, file: str) -> dict:
         return {
@@ -56,6 +59,7 @@ class TableGrid:
             "confidence": round(self.confidence, 3),
             "strategy": self.strategy,
             "needs_review": self.needs_review,
+            "row_density": round(self.row_density, 3),
             "cells": [
                 {
                     "r": cell.r,
@@ -572,6 +576,23 @@ def _dim_agreement(a: TableGrid, b: TableGrid) -> float:
     return rows * cols
 
 
+def ocr_row_count(lines: Sequence[OcrLine], *, factor: float = 0.8) -> int:
+    """Count visual text bands (diagnostic for merged-row detection)."""
+    positioned = [line for line in lines if line.has_geometry and line.text.strip()]
+    if not positioned:
+        return 0
+    heights = [line.height for line in positioned if line.height > 0]
+    tolerance = max((median(heights) if heights else 10.0) * factor, 6.0)
+    ordered = sorted(positioned, key=lambda line: line.center_y)
+    count = 1
+    previous = ordered[0].center_y
+    for line in ordered[1:]:
+        if line.center_y - previous > tolerance:
+            count += 1
+        previous = line.center_y
+    return count
+
+
 def _header_fill(grid: TableGrid) -> float:
     if grid.header_rows <= 0 or grid.n_cols <= 0:
         return 0.0
@@ -624,4 +645,8 @@ def parse_grid(
     chosen.confidence = max(0.0, min(1.0, min(coverage, header, agreement)))
     chosen.strategy = strategy
     chosen.needs_review = chosen.confidence < 0.75
+    bands = ocr_row_count(scaled)
+    chosen.row_density = (
+        min(chosen.n_rows, bands) / max(chosen.n_rows, bands) if bands else 0.0
+    )
     return chosen

@@ -44,10 +44,10 @@ gold：`data/multimodal_table_recognition/generalization_gold/`。
 
 ## 当前 held-out 基线（未调参）
 
-| 表 | 类别 | gold | pred | confidence | review | strict F1 | cell F1 |
-|---|---|---|---|---|---|---|---|
-| 024 | multi_level_header | 9×7 | 9×8 | 0.17 | True | 0.000 | 0.102 |
-| 026 | merged_column | 16×8 | 5×8 | 0.88 | False | 0.000 | 0.146 |
+| 表 | 类别 | gold | pred | confidence | row_density | review | strict F1 | cell F1 |
+|---|---|---|---|---|---|---|---|---|
+| 024 | multi_level_header | 9×7 | 9×8 | 0.17 | 0.89 | True | 0.000 | 0.102 |
+| 026 | merged_column | 16×8 | 5×8 | 0.88 | 0.31 | False | 0.000 | 0.146 |
 
 结论：**当前解析器在 clean held-out 表上不可用**。024 多识别了一列、表头/列路径全错；026 的行被压成 5 行（gold 16），合并 Units 列也没恢复。
 
@@ -68,7 +68,28 @@ gold：`data/multimodal_table_recognition/generalization_gold/`。
 
 dev 上：010 0.86（parsed）、020 1.00（parsed）、089 0.30（review）、028 0.42（review）。
 
-**局限**：当前信号只能识别“表头缺失/策略分歧”，识别不了“行被合并”这类共同错误。要可靠 abstain，需要行密度/线密度信号，或一个 CPU 表格结构模型；在这之前，026 这类表仍会漏进 parsed。
+**局限**：当前信号只能识别“表头缺失/策略分歧”，识别不了“行被合并”这类共同错误。
+
+## 行密度实验（负结果）
+
+`row_density = min(网格行数, OCR 文本带数) / max(...)`，只作为诊断字段，不进入 confidence：
+
+| 表 | grid 行 | row_density | strict F1 | 判断 |
+|---|---:|---:|---:|---|
+| 010 | 9 | 0.36 | 0.952 | 好 |
+| 020 | 7 | 0.41 | 0.920 | 好 |
+| 028 | 9 | 0.53 | 0.390 | 差 |
+| 089 | 19 | 0.79 | 0.955 | 好（合成） |
+| 024 | 9 | 0.89 | 0.000 | 差（列/表头错） |
+| 026 | 5 | 0.31 | 0.000 | 差（行合并） |
+
+**没有阈值能分开好/坏**：
+
+- 010/020 的卡片有多行文本，row_density 天然低；
+- 024 的失败是列/表头，不是行合并，row_density 反而高；
+- 026 的行合并 row_density 低，但 010/020 也低。
+
+决定：**不把 row_density 接入 confidence**，只保留为诊断字段。要可靠 abstain，需要 CPU 表格结构模型，或接受“图片表默认进复核队列”的产品口径。
 
 ## 纯 CPU 的局限
 
@@ -79,7 +100,8 @@ dev 上：010 0.86（parsed）、020 1.00（parsed）、089 0.30（review）、0
 ## 下一步
 
 1. ~~**confidence / abstention 第一版**~~：已完成；024 正确 abstain，026 是 false positive。
-2. **行密度信号**：用 OCR 行的 y 聚类数 / 网格行数、单元格平均行数，识别“行被合并”；先在 dev 上调阈值，再到 held-out 验证。
+2. ~~**行密度信号**~~：实验为负（好/坏表重叠），不接入 confidence，只保留诊断字段。
 3. **策略选择靠证据**：规则/线框/box 三者交叉验证，不一致时降置信度，而不是硬选。
 4. **消融**：逐个关闭表特定启发式（`_drop_unit_row`、`_drop_year_row`、时间列 merge、长标签表头），看 held-out 增量；只保留有泛化收益的。
-5. **扩 held-out**：先到 10 张，每类至少 2 张；再决定是否值得投入 CPU 表格模型。
+5. **产品口径**：图片表默认 `needs_review`，除非日后再加 CPU 表格结构模型；原生 PDF 走 `find_tables`，不依赖这套启发式。
+6. **扩 held-out**：先到 10 张，每类至少 2 张。

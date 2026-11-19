@@ -63,6 +63,7 @@ def main() -> None:
             "confidence": pred_dict.get("confidence"),
             "strategy": pred_dict.get("strategy"),
             "needs_review": pred_dict.get("needs_review"),
+            "row_density": pred_dict.get("row_density"),
             "strict_f1": metrics["triplet_strict"]["f1"],
             "soft_f1": metrics["triplet_soft"]["f1"],
             "cell_f1": metrics["cell"]["f1"],
@@ -94,7 +95,7 @@ def main() -> None:
         sys.stdout.reconfigure(errors="replace")
     print(f"held-out: {len(manifest.get('tables', []))} tables "
           f"(frozen={manifest.get('frozen', True)})")
-    print("table  category             gold    pred    conf  review  strict F1  cell F1")
+    print("table  category             gold    pred    conf  dens  review  strict F1  cell F1")
     for result in results:
         if "skipped" in result:
             print(f"{result['id']:5s}  {result['category']:20s} skipped ({result['skipped']})")
@@ -102,7 +103,8 @@ def main() -> None:
         print(f"{result['id']:5s}  {result['category']:20s} "
               f"{result['gold'][0]}x{result['gold'][1]:<4d}  "
               f"{result['pred'][0]}x{result['pred'][1]:<4d}  "
-              f"{result['confidence']:.2f}  {str(result['needs_review']):5s}  "
+              f"{result['confidence']:.2f}  {result['row_density']:.2f}  "
+              f"{str(result['needs_review']):5s}  "
               f"{result['strict_f1']:8.3f}  {result['cell_f1']:7.3f}")
     print("\ncategory means (strict F1):")
     for name, values in sorted(by_category.items()):
