@@ -8,3 +8,5 @@ qdrant-client>=1.10.0
 onnx>=1.16
 # 数据收集脚本 scripts/collect_ocr_eval_dataset.py 需要（仅开发期）
 requests>=2.31
+# 表格基准脚本 scripts/table_bench_*.py 读取 tests.xlsx 需要（仅开发期）
+openpyxl>=3.1.0
