@@ -135,6 +135,19 @@ def _join(lines: Sequence[OcrLine]) -> str:
 
 
 def _header_rows(values: list[list[str | None]], max_rows: int = 3) -> int:
+    # A header row with long year labels followed by a numeric row (020).
+    if len(values) > 1:
+        first = [value for value in values[0] if value and value.strip()]
+        second = [value for value in values[1] if value and value.strip()]
+        first_numeric = sum(
+            1 for value in first if re.fullmatch(r"[\d,.\-]+", value.strip())
+        )
+        second_numeric = sum(
+            1 for value in second if re.fullmatch(r"[\d,.\-]+", value.strip())
+        )
+        if len(first) >= 3 and first_numeric < 2 and second_numeric >= 2:
+            return 1
+
     count = 0
     for row in values[:max_rows]:
         filled = [value for value in row if value and value.strip()]
@@ -178,6 +191,37 @@ def _drop_title_row(values: list[list[str | None]]) -> list[list[str | None]]:
     second = [value for value in values[1] if value and value.strip()]
     if len(first) == 1 and len(second) >= 3 and len(first[0]) > 12:
         return values[1:]
+    return values
+
+
+def _drop_unit_row(values: list[list[str | None]]) -> list[list[str | None]]:
+    """Drop a title + unit row such as ``Program 1.1 ... | $'000 | S'000``."""
+    for index in range(1, min(3, len(values))):
+        data = [value for value in values[index][1:] if value and value.strip()]
+        if not data:
+            continue
+        unit_like = sum(
+            1 for value in data
+            if re.fullmatch(r"[A-Za-z$￥€£]?'?0+", value.strip())
+        )
+        if unit_like >= len(data) * 0.8 and values[index][0] and len(values[index][0]) > 10:
+            return values[:index] + values[index + 1:]
+    return values
+
+
+def _drop_year_row(values: list[list[str | None]]) -> list[list[str | None]]:
+    """Drop a sub-header of year labels before a numeric row (020 staffing)."""
+    for index in range(1, len(values) - 1):
+        data = [value for value in values[index][1:] if value and value.strip()]
+        if not data:
+            continue
+        if not all(re.fullmatch(r"20\d{2}([-–]\d{2})?", value.strip()) for value in data):
+            continue
+        following = [
+            value for value in values[index + 1][1:] if value and value.strip()
+        ]
+        if any(re.fullmatch(r"[\d,.\-]+", value.strip()) for value in following):
+            return values[:index] + values[index + 1:]
     return values
 
 
@@ -494,6 +538,8 @@ def _box_grid(lines: Sequence[OcrLine], *, merge: bool) -> TableGrid | None:
                 f"{values[r][c]}\n{line.text.strip()}" if values[r][c] else line.text.strip()
             )
     values = _drop_title_row(values)
+    values = _drop_unit_row(values)
+    values = _drop_year_row(values)
     header_rows = _header_rows(values)
     header_cols = _header_cols(values)
     if _time_like_column(values, header_cols):
