@@ -58,14 +58,41 @@ def cluster_rows(words, y_tol: float = 3.0) -> list[WordRow]:
     return rows
 
 
+def merge_wrapped(rows: list[WordRow], max_gap: float) -> list[WordRow]:
+    """Merge physical rows closer than ``max_gap`` into one logical row.
+
+    A cell whose text wraps puts its lines above and below the (vertically
+    centred) values of the same row, much closer together than the normal row
+    pitch.  Words keep their top-to-bottom order within a column.
+    """
+    merged: list[WordRow] = []
+    prev_y = None
+    for row in rows:
+        if merged and prev_y is not None and row.y_center - prev_y < max_gap:
+            target = merged[-1]
+            target.words = sorted([*target.words, *row.words], key=lambda w: w[0])
+        else:
+            merged.append(WordRow(y_center=row.y_center, words=list(row.words)))
+        prev_y = row.y_center
+    return merged
+
+
 def split_cells(row: WordRow, cell_gap: float) -> list[Cell]:
     """Merge horizontally adjacent words into cells; a wide gap starts a new cell."""
     cells: list[Cell] = []
     for x0, x1, text in row.words:
         if cells and x0 - cells[-1].x1 < cell_gap:
             last = cells[-1]
+            # Wrapped text stacked within a cell: join without space if both
+            # sides are CJK and this word left-aligns with the cell (x0 delta
+            # small relative to cell width).
+            sep = " "
+            if (abs(x0 - last.x0) < cell_gap / 3
+                and last.text and text
+                and ord(last.text[-1]) >= 0x2E80 and ord(text[0]) >= 0x2E80):
+                sep = ""
             last.x1 = max(last.x1, x1)
-            last.text = f"{last.text} {text}"
+            last.text = f"{last.text}{sep}{text}"
         else:
             cells.append(Cell(x0, x1, text))
     row.cells = cells
@@ -123,19 +150,50 @@ def find_regions(rows: list[WordRow], *, max_header_rows: int = 3, min_rows: int
         if not _is_table_row(rows[i]):
             i += 1
             continue
+        # Left edge of the value columns: label-only rows stay left of it.
+        value_left = _amount_left(rows[i])
         end = i + 1
-        while end < len(rows) and _is_table_row(rows[end]) and near(end):
-            end += 1
-        if end - i >= min_rows:
-            start = i
-            floor = regions[-1][2] if regions else 0
-            label_right = rows[i].cells[0].x1  # right edge of the label column
-            while (start > floor and i - start < max_header_rows and near(start)
-                   and _is_header_row(rows[start - 1], label_right)):
-                start -= 1
+        while end < len(rows) and near(end):
+            if _is_table_row(rows[end]):
+                value_left = min(value_left, _amount_left(rows[end]))
+                end += 1
+                continue
+            # Row labels without values (empty rows, section titles, wrapped
+            # label lines) belong to the table only if a data row follows.
+            j = end
+            while (j < len(rows) and near(j) and not _is_table_row(rows[j])
+                   and _is_label_only(rows[j], value_left)):
+                j += 1
+            if j < len(rows) and j > end and near(j) and _is_table_row(rows[j]):
+                end = j
+            else:
+                break
+
+        # Expand upward to capture header rows
+        start = i
+        floor = regions[-1][2] if regions else 0
+        label_right = rows[i].cells[0].x1  # right edge of the label column
+        while (start > floor and i - start < max_header_rows and near(start)
+               and _is_header_row(rows[start - 1], label_right)):
+            start -= 1
+
+        # Accept region if: (a) enough data rows, or (b) has header + at least 1 data row
+        data_rows = end - i
+        has_header = start < i
+        if data_rows >= min_rows or (has_header and data_rows >= 1):
             regions.append((start, i, end))
+
         i = end
     return regions
+
+
+def _amount_left(row: WordRow) -> float:
+    return min(c.x0 for c in row.cells if is_amount(c.text))
+
+
+def _is_label_only(row: WordRow, value_left: float) -> bool:
+    """Every cell ends left of the value columns (a row label with no values)."""
+    return bool(row.cells) and all(c.x1 <= value_left for c in row.cells)
 
 
 def _is_header_row(row: WordRow, label_right: float) -> bool:
@@ -230,7 +288,7 @@ def extract_tables(words, *, y_tol: float = 3.0, cell_gap: float | None = None,
     if cell_gap is None:
         heights = sorted(w[3] - w[1] for w in words)
         cell_gap = max(heights[len(heights) // 2], 1.0)
-    rows = cluster_rows(words, y_tol=y_tol)
+    rows = merge_wrapped(cluster_rows(words, y_tol=y_tol), max_gap=cell_gap)
     for row in rows:
         split_cells(row, cell_gap)
     tables: list[PdfTable] = []
