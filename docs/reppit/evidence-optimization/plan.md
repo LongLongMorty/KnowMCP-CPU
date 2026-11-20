@@ -25,6 +25,7 @@
 ```
 B.0 Baseline ──► B.1 Schema ──► B.2 Extract ──► B.3 Query ──► B.4 Eval
   记录现状       建表+迁移       facts生成      lookup工具     证据质量
+     ✅            ✅              ✅
 ```
 
 ---
@@ -298,8 +299,10 @@ assert count > 0
 - [x] `pdf_table_words.py` 新增 `table_cells()` / `PdfTable.cells()` + 单测通过
 - [x] `vectorstore/sqlite_store.py` 在 upsert/delete 时写入/删除 facts（同事务）
 - [x] `vectorstore/facts.py` 从 Markdown 解析单元格（支持转义、括号负数、百分号）
-- [ ] 手工验证：006.pdf 索引后 facts 表有数据（进行中）
+- [x] 手工验证：006.pdf 索引后 facts 表有 120 条数据，全部关联到 chunks
 - [x] ruff 通过（34 个单测全部通过）
+
+**Commit**: `87f86c6`
 
 ---
 
@@ -488,7 +491,7 @@ async def lookup_facts(
 所有阶段完成后：
 - [x] B.0 baseline 记录 (Hit@1 96%, row text 25.7%)
 - [x] B.1 schema 建表测试通过 (facts + facts_fts trigram)
-- [ ] B.2 facts 提取，006.pdf 验证通过
+- [x] B.2 facts 提取，006.pdf 验证通过（120 条 facts，全部关联到 chunks）
 - [ ] B.3 lookup_facts 工具可调用
 - [ ] B.4 eval 显示证据质量提升
 

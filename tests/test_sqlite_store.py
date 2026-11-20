@@ -384,3 +384,54 @@ def test_facts_replaced_on_reindex(store):
     store.delete_collection("c")
     assert conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM facts_fts").fetchone()[0] == 0
+
+
+def _table_chunk(i, source, rows, page=1):
+    body = "\n".join(f"| {label} | {a} | {b} |" for label, a, b in rows)
+    text = f"| 项目 | 期末余额 | 期初余额 |\n|---|---|---|\n{body}"
+    return _chunk(i, source=source, text=text,
+                  meta={"kind": "pdf_table", "page": page, "table_index": 0,
+                        "table_rows": [0, len(rows)]})
+
+
+def test_lookup_facts_short_and_long_terms(store):
+    store.upsert([
+        _table_chunk(0, "a.pdf", [("减：坏账准备", "32,239,502.30", "30,650,191.70"),
+                                  ("应收账款", "100", "90")]),
+        _table_chunk(1, "b.pdf", [("单项计提坏账准备的应收账款", "12,851,007.45", "1")], page=3),
+    ], [_vec(1), _vec(2)])
+    # Two-character terms (LIKE path)
+    hits = store.lookup_facts("c", "坏账", "期末")
+    assert [h["value"] for h in hits] == ["32,239,502.30", "12,851,007.45"]
+    assert hits[0]["citation"]["row_label"] == "减：坏账准备"
+    assert hits[0]["value_num"] == 32239502.30
+    # Three+ character terms (trigram path) give the same substring semantics
+    hits = store.lookup_facts("c", "坏账准备", "期初余额")
+    assert {h["value"] for h in hits} == {"30,650,191.70", "1"}
+    # Filters
+    assert [h["value"] for h in store.lookup_facts("c", "坏账", "期末", source="b.pdf")] == ["12,851,007.45"]
+    assert [h["value"] for h in store.lookup_facts("c", "坏账", "期末", page=1)] == ["32,239,502.30"]
+    assert store.lookup_facts("c", "不存在的行", "期末") == []
+
+
+def test_lookup_facts_escapes_user_input(store):
+    store.upsert([_table_chunk(0, "a.pdf", [("增长率_%", "5%", "4%"), ("其他", "1", "2")])], [_vec(1)])
+    # LIKE wildcards in the term are literal, not patterns
+    assert [h["value"] for h in store.lookup_facts("c", "_%", "期末")] == ["5%"]
+    assert store.lookup_facts("c", "%", "期末") == [] or all(
+        "%" in h["citation"]["row_label"] for h in store.lookup_facts("c", "%", "期末"))
+    # FTS syntax characters are quoted
+    assert store.lookup_facts("c", 'a" OR "b', "期末余额") == []
+
+
+def test_lookup_facts_normalizes_whitespace(store):
+    # Stored label has spaces/fullwidth chars; query has neither
+    store.upsert([
+        _table_chunk(0, "a.pdf", [("1 年以内", "100", "90"), ("1－2 年", "50", "40")]),
+    ], [_vec(1)])
+    # Query without space matches "1 年以内"
+    hits = store.lookup_facts("c", "1年以内", "期末余额")
+    assert [h["value"] for h in hits] == ["100"]
+    # Query with ASCII hyphen matches "1－2 年" (fullwidth hyphen normalized to ASCII)
+    hits = store.lookup_facts("c", "1-2年", "期末余额")
+    assert [h["value"] for h in hits] == ["50"]

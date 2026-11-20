@@ -22,6 +22,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from collections.abc import Iterable, Sequence
 from fnmatch import fnmatch
 from pathlib import Path
@@ -59,6 +60,17 @@ def fts_tokens(text: str) -> str:
     """Space-separated tokens stored in FTS5 (CJK split into characters, so
     the default unicode61 tokenizer can match Chinese)."""
     return " ".join(_FTS_TOKEN_RE.findall((text or "").lower()))
+
+
+def _label_key(text: str) -> str:
+    """Normalize a table label for fuzzy matching: NFKC + whitespace removed."""
+    if not text:
+        return ""
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def fts_query(text: str) -> str | None:
@@ -302,6 +314,7 @@ class SqliteVectorStore(VectorStore):
             Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self._path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._conn.create_function("label_key", 1, _label_key, deterministic=True)
         if self._path != ":memory:":
             self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=5000")
@@ -364,7 +377,8 @@ class SqliteVectorStore(VectorStore):
                 self._conn.execute(
                     "INSERT INTO facts_fts (rowid, row_label, col_label, value_text) "
                     "VALUES (?, ?, ?, ?)",
-                    (fact_id, fact.row_label, fact.col_label, fact.value_text),
+                    (fact_id, _label_key(fact.row_label), _label_key(fact.col_label),
+                     fact.value_text),
                 )
 
     def _delete_facts(self, collection: str, chunk_ids: Sequence[str]) -> None:
@@ -772,6 +786,76 @@ class SqliteVectorStore(VectorStore):
         return self._to_results(collection, best, matched)
 
     # ------------------------------------------------------------ misc
+
+    def lookup_facts(
+        self,
+        collection: str,
+        row: str,
+        col: str,
+        source: str | None = None,
+        page: int | None = None,
+        limit: int = 20,
+    ) -> list[dict]:
+        """Table cells whose row and column labels contain ``row`` / ``col``.
+
+        A term of >= 3 characters uses the facts_fts trigram index (when
+        available); shorter terms, which trigram cannot match, use LIKE. Both
+        are substring matches, so results are the same either way.
+
+        Labels and terms are compared after NFKC + whitespace removal
+        (``_label_key``), so "1年以内" matches "1 年以内" and "1-2年" matches
+        "1－2 年" (fullwidth hyphen normalized to ASCII).
+        """
+        limit = max(1, min(int(limit), 50))
+        where = ["f.collection = ?"]
+        params: list = [collection]
+        match_terms = []
+        for column, raw in (("row_label", row), ("col_label", col)):
+            term = _label_key(raw)
+            if not term:
+                continue
+            if self._facts_fts and len(term) >= 3:
+                match_terms.append(f'{column}:"{term.replace(chr(34), chr(34) * 2)}"')
+            else:
+                where.append(f"label_key(f.{column}) LIKE ? ESCAPE '\\'")
+                params.append(f"%{_like_escape(term)}%")
+        if match_terms:
+            where.append("f.id IN (SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?)")
+            params.append(" AND ".join(match_terms))
+        if source:
+            where.append("f.source_path LIKE ? ESCAPE '\\'")
+            params.append(f"%{_like_escape(source)}%")
+        if page is not None:
+            where.append("f.page = ?")
+            params.append(int(page))
+        sql = (
+            "SELECT f.value_text, f.value_num, f.unit, f.source_path, f.page, f.table_index, "
+            "f.row_index, f.row_label, f.col_label, f.chunk_id FROM facts f WHERE "
+            + " AND ".join(where)
+            # Shorter labels first: a closer match to the query terms.
+            + " ORDER BY length(f.row_label) + length(f.col_label), f.source_path, f.page,"
+            " f.table_index, f.row_index, f.col_index LIMIT ?"
+        )
+        params.append(limit)
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [
+            {
+                "value": r["value_text"],
+                "value_num": r["value_num"],
+                "unit": r["unit"],
+                "citation": {
+                    "source_path": r["source_path"],
+                    "page": r["page"],
+                    "table_index": r["table_index"],
+                    "row_index": r["row_index"],
+                    "row_label": r["row_label"],
+                    "col_label": r["col_label"],
+                    "chunk_id": r["chunk_id"],
+                },
+            }
+            for r in rows
+        ]
 
     def read_context(self, collection, chunk_id, before, after) -> list[SearchResult]:
         with self._lock:
