@@ -119,6 +119,13 @@ class PdfTable:
     def n_cols(self) -> int:
         return len(self.header)
 
+    def cells(self):
+        """Yield ``(row_idx, col_idx, row_label, col_label, value)`` per value cell.
+
+        See :func:`table_cells`.
+        """
+        return table_cells(self.header, self.rows)
+
     def header_markdown(self) -> str:
         head = "| " + " | ".join(self.header) + " |"
         return head + "\n|" + "---|" * self.n_cols
@@ -126,6 +133,23 @@ class PdfTable:
     def to_markdown(self) -> str:
         body = ["| " + " | ".join(r) + " |" for r in self.rows]
         return "\n".join([self.header_markdown(), *body])
+
+
+def table_cells(header: list[str], rows: list[list[str]]):
+    """Yield ``(row_idx, col_idx, row_label, col_label, value)`` per value cell.
+
+    The row label is the leftmost non-empty, non-amount cell (a label column
+    may be empty on total rows, with the label shifted right).  The label cell
+    itself and empty cells are not yielded.
+    """
+    for row_idx, row in enumerate(rows):
+        label_col = next((i for i, v in enumerate(row) if v and not is_amount(v)), None)
+        row_label = row[label_col] if label_col is not None else ""
+        for col_idx, value in enumerate(row):
+            if not value or col_idx == label_col:
+                continue
+            col_label = header[col_idx] if col_idx < len(header) else ""
+            yield (row_idx, col_idx, row_label, col_label, value)
 
 
 def find_regions(rows: list[WordRow], *, max_header_rows: int = 3, min_rows: int = 3,

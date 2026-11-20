@@ -180,6 +180,28 @@ CREATE INDEX IF NOT EXISTS ix_chunks_source ON chunks (collection, source_path);
 CREATE INDEX IF NOT EXISTS ix_chunks_type ON chunks (collection, content_type);
 """),
     _vector_times,
+    _sql("""
+CREATE TABLE IF NOT EXISTS facts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    collection TEXT NOT NULL,
+    source_path TEXT NOT NULL,
+    file_hash TEXT NOT NULL,
+    chunk_id TEXT,
+    page INTEGER,
+    table_index INTEGER,
+    row_index INTEGER,
+    row_label TEXT,
+    col_index INTEGER,
+    col_label TEXT,
+    value_text TEXT NOT NULL,
+    value_num REAL,
+    unit TEXT,
+    indexed_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_facts_source ON facts (collection, source_path, page);
+CREATE INDEX IF NOT EXISTS ix_facts_chunk ON facts (chunk_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(row_label, col_label, value_text, tokenize='trigram');
+"""),
 )
 EMBEDDING_MIGRATIONS = (
     _sql(
