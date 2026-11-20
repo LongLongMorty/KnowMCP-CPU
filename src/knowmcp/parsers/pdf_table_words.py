@@ -1,0 +1,245 @@
+"""Native-PDF tables rebuilt from word coordinates (no table detection).
+
+Rows come from clustering PyMuPDF word boxes on their vertical centre; this was
+measured at 30/30 same-row coverage on Lenovo annual reports where
+``find_tables().extract()`` reached 21/30 (docs/report-table-b0-words-2026-10-19.md).
+
+Everything here is geometry plus a generic "does this cell look like a number"
+test, so it applies to any native PDF, not to a particular report layout:
+
+1. ``cluster_rows``: words -> rows (vertical centre within ``y_tol``).
+2. ``split_cells``: within a row, words closer than ``cell_gap`` form one cell.
+3. ``find_regions``: runs of rows with >= 2 cells and a numeric cell.
+4. ``column_bounds``: vertical whitespace channels of a region's cell spans.
+5. ``header_row_count``: leading region rows without amount-like cells.
+6. ``render_markdown``: cells mapped to columns -> Markdown table.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+_NUMBER = re.compile(r"^[(（]?[-+−]?\d[\d,，]*(?:\.\d+)?[)）]?%?$")
+_YEAR = re.compile(r"^(?:19|20)\d{2}(?:年(?:度)?)?$")
+
+
+@dataclass(slots=True)
+class Cell:
+    x0: float
+    x1: float
+    text: str
+
+
+@dataclass(slots=True)
+class WordRow:
+    y_center: float
+    words: list[tuple[float, float, str]] = field(default_factory=list)  # (x0, x1, text)
+    cells: list[Cell] = field(default_factory=list)
+
+
+def cluster_rows(words, y_tol: float = 3.0) -> list[WordRow]:
+    """Cluster ``page.get_text("words")`` tuples into rows by vertical centre."""
+    ordered = sorted(words, key=lambda w: (w[1] + w[3]) / 2)
+    rows: list[WordRow] = []
+    for x0, y0, x1, y1, text, *_ in ordered:
+        if not str(text).strip():
+            continue
+        yc = (y0 + y1) / 2
+        if rows and yc - rows[-1].y_center <= y_tol:
+            row = rows[-1]
+            n = len(row.words)
+            row.y_center = (row.y_center * n + yc) / (n + 1)
+            row.words.append((x0, x1, text))
+        else:
+            rows.append(WordRow(y_center=yc, words=[(x0, x1, text)]))
+    for row in rows:
+        row.words.sort(key=lambda w: w[0])
+    return rows
+
+
+def split_cells(row: WordRow, cell_gap: float) -> list[Cell]:
+    """Merge horizontally adjacent words into cells; a wide gap starts a new cell."""
+    cells: list[Cell] = []
+    for x0, x1, text in row.words:
+        if cells and x0 - cells[-1].x1 < cell_gap:
+            last = cells[-1]
+            last.x1 = max(last.x1, x1)
+            last.text = f"{last.text} {text}"
+        else:
+            cells.append(Cell(x0, x1, text))
+    row.cells = cells
+    return cells
+
+
+def is_amount(text: str) -> bool:
+    """Numeric value cell (amount, ratio, count); a bare year is not an amount."""
+    token = text.replace(" ", "")
+    return bool(_NUMBER.match(token)) and not _YEAR.match(token)
+
+
+def _is_table_row(row: WordRow) -> bool:
+    return len(row.cells) >= 2 and any(is_amount(c.text) for c in row.cells)
+
+
+@dataclass(slots=True)
+class PdfTable:
+    header: list[str]  # one flattened label per column ("" when unknown)
+    rows: list[list[str]]
+    header_rows: int  # source rows folded into ``header``
+
+    @property
+    def n_cols(self) -> int:
+        return len(self.header)
+
+    def header_markdown(self) -> str:
+        head = "| " + " | ".join(self.header) + " |"
+        return head + "\n|" + "---|" * self.n_cols
+
+    def to_markdown(self) -> str:
+        body = ["| " + " | ".join(r) + " |" for r in self.rows]
+        return "\n".join([self.header_markdown(), *body])
+
+
+def find_regions(rows: list[WordRow], *, max_header_rows: int = 3, min_rows: int = 3,
+                 max_row_gap: float = 3.0) -> list[tuple[int, int, int]]:
+    """Return ``(start, header_end, end)`` for runs of table rows.
+
+    A run is consecutive rows holding >= 2 cells and an amount, with no vertical
+    jump above ``max_row_gap`` times the median row pitch.  Up to
+    ``max_header_rows`` multi-cell rows directly above it become header rows.
+    """
+    if len(rows) < min_rows:
+        return []
+    pitches = sorted(b.y_center - a.y_center for a, b in zip(rows, rows[1:], strict=False))
+    limit = max_row_gap * pitches[len(pitches) // 2] if pitches else 0.0
+
+    def near(i: int) -> bool:  # row i follows row i-1 closely
+        return rows[i].y_center - rows[i - 1].y_center <= limit
+
+    regions: list[tuple[int, int, int]] = []
+    i = 0
+    while i < len(rows):
+        if not _is_table_row(rows[i]):
+            i += 1
+            continue
+        end = i + 1
+        while end < len(rows) and _is_table_row(rows[end]) and near(end):
+            end += 1
+        if end - i >= min_rows:
+            start = i
+            floor = regions[-1][2] if regions else 0
+            label_right = rows[i].cells[0].x1  # right edge of the label column
+            while (start > floor and i - start < max_header_rows and near(start)
+                   and _is_header_row(rows[start - 1], label_right)):
+                start -= 1
+            regions.append((start, i, end))
+        i = end
+    return regions
+
+
+def _is_header_row(row: WordRow, label_right: float) -> bool:
+    """Multi-cell row, or a single spanning cell over the value columns only.
+
+    The second case is the upper level of a multi-level header (e.g. a year over
+    two sub-columns); titles and unit lines start in the label column instead.
+    """
+    if len(row.cells) >= 2:
+        return True
+    return len(row.cells) == 1 and row.cells[0].x0 > label_right
+
+
+def column_bounds(rows: list[WordRow], min_channel: float = 4.0) -> list[float]:
+    """Separators between columns: x channels no data cell crosses.
+
+    Spans from rows that land in at most 10% of rows may cross a channel, so a
+    single misaligned cell does not merge two columns.
+    """
+    spans = [(c.x0, c.x1) for r in rows for c in r.cells]
+    if not spans:
+        return []
+    left = int(min(s[0] for s in spans))
+    right = int(max(s[1] for s in spans)) + 1
+    cover = [0] * (right - left + 1)
+    for x0, x1 in spans:
+        for x in range(int(x0) - left, int(x1) - left + 1):
+            cover[x] += 1
+    allowed = len(rows) // 10
+    bounds: list[float] = []
+    run_start = None
+    for x, count in enumerate(cover):
+        if count <= allowed:
+            if run_start is None:
+                run_start = x
+        elif run_start is not None:
+            if x - run_start >= min_channel and run_start > 0:
+                bounds.append(left + (run_start + x) / 2)
+            run_start = None
+    return bounds
+
+
+def _column_of(x: float, bounds: list[float]) -> int:
+    for index, bound in enumerate(bounds):
+        if x < bound:
+            return index
+    return len(bounds)
+
+
+def _assign(row: WordRow, bounds: list[float]) -> list[str]:
+    """Place each cell in the column holding its centre."""
+    out = [""] * (len(bounds) + 1)
+    for cell in row.cells:
+        col = _column_of((cell.x0 + cell.x1) / 2, bounds)
+        out[col] = f"{out[col]} {cell.text}".strip()
+    return out
+
+
+def _header_labels(rows: list[WordRow], bounds: list[float]) -> list[str]:
+    """Flatten multi-level header rows into one label per column.
+
+    A header cell spanning several columns (e.g. a year over two sub-columns)
+    is repeated on every column it overlaps, so each column keeps its full path.
+    """
+    n = len(bounds) + 1
+    edges = [float("-inf"), *bounds, float("inf")]
+    labels: list[list[str]] = [[] for _ in range(n)]
+    for row in rows:
+        for cell in row.cells:
+            cols = [c for c in range(n) if cell.x0 < edges[c + 1] and cell.x1 > edges[c]]
+            if not cols:
+                cols = [_column_of((cell.x0 + cell.x1) / 2, bounds)]
+            for col in cols:
+                if cell.text not in labels[col]:
+                    labels[col].append(cell.text)
+    return [" ".join(parts) for parts in labels]
+
+
+def _escape(text: str) -> str:
+    return text.replace("|", r"\|")
+
+
+def extract_tables(words, *, y_tol: float = 3.0, cell_gap: float | None = None,
+                   max_cols: int = 30) -> list[PdfTable]:
+    """Rebuild tables from ``page.get_text("words")`` tuples.
+
+    ``cell_gap`` defaults to one median word height: a normal space is well
+    below it, a column gutter well above.
+    """
+    if not words:
+        return []
+    if cell_gap is None:
+        heights = sorted(w[3] - w[1] for w in words)
+        cell_gap = max(heights[len(heights) // 2], 1.0)
+    rows = cluster_rows(words, y_tol=y_tol)
+    for row in rows:
+        split_cells(row, cell_gap)
+    tables: list[PdfTable] = []
+    for start, header_end, end in find_regions(rows):
+        data = rows[header_end:end]
+        bounds = column_bounds(data)
+        if not bounds or len(bounds) + 1 > max_cols:
+            continue
+        header = [_escape(t) for t in _header_labels(rows[start:header_end], bounds)]
+        body = [[_escape(t) for t in _assign(r, bounds)] for r in data]
+        tables.append(PdfTable(header=header, rows=body, header_rows=header_end - start))
+    return tables

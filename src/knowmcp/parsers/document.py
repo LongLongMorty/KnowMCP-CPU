@@ -192,6 +192,17 @@ class DocumentParser(Parser):
                             text = f"{text}\n{ocr_text}".strip() if text else ocr_text
                         used_ocr = True
                 text = annotate_durations(text)
+                # Extract structured tables from native PDF text layer (word coords)
+                page_tables: list = []
+                if text and not used_ocr and not garbled_layer and looks_like_table(text):
+                    try:
+                        from .pdf_table_words import extract_tables
+                        page_tables = extract_tables(page.get_text("words"))
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug(
+                            "Words-based table extraction failed for page %d: %s",
+                            page_index, exc
+                        )
                 if text:
                     metadata: dict = {
                         "kind": "page",
@@ -207,6 +218,21 @@ class DocumentParser(Parser):
                     if context is not None:
                         metadata["table_context"] = context.to_dict()
                     blocks.append(TextBlock(text=text, metadata=metadata))
+                    for table_index, table in enumerate(page_tables):
+                        table_meta: dict = {
+                            "kind": "pdf_table",
+                            "page": page_index,
+                            "start_line": page_index,
+                            "end_line": page_index,
+                            "table_index": table_index,
+                            "table_header": table.header_markdown(),
+                            "table_header_rows": table.header_rows,
+                            "table_columns": table.n_cols,
+                        }
+                        # Units/currency stated elsewhere on the page still apply.
+                        if context is not None:
+                            table_meta["table_context"] = metadata["table_context"]
+                        blocks.append(TextBlock(text=table.to_markdown(), metadata=table_meta))
                 # Embedded figures only when the page is not text-rich (its text
                 # is already in the layer) and was not OCR'd as a whole (a scanned
                 # page image would otherwise be OCR'd twice).

@@ -57,6 +57,10 @@ class ChunkSplitter:
             # Keep header + body within the configured chunk size.
             limit = max(limit - len(header) - 1, 64)
 
+        table_header = block.metadata.get("table_header") or ""
+        if table_header and len(text) > limit and text.startswith(table_header):
+            return self._split_table(block, header, table_header, limit)
+
         if len(text) <= limit:
             metadata = dict(block.metadata)
             if header:
@@ -84,6 +88,40 @@ class ChunkSplitter:
             if end >= total:
                 break
             position = max(end - self._chunk_overlap, position + 1)
+        return chunks
+
+    def _split_table(
+        self, block: TextBlock, context: str, table_header: str, limit: int
+    ) -> list[SplitChunk]:
+        """Pack whole Markdown rows; every chunk repeats the column header.
+
+        Rows are never cut and need no overlap: the repeated header carries the
+        column meaning that a character window would lose.  A single row longer
+        than the budget becomes its own chunk.
+        """
+        rows = [r for r in block.text[len(table_header):].split("\n") if r.strip()]
+        budget = max(limit - len(table_header) - 1, 1)
+        groups: list[list[str]] = []
+        size = 0
+        for row in rows:
+            if groups and size + len(row) + 1 <= budget:
+                groups[-1].append(row)
+                size += len(row) + 1
+            else:
+                groups.append([row])
+                size = len(row) + 1
+        chunks: list[SplitChunk] = []
+        first_row = 0
+        for part, group in enumerate(groups):
+            metadata = dict(block.metadata)
+            metadata["part"] = part
+            metadata["table_rows"] = [first_row, first_row + len(group)]
+            first_row += len(group)
+            piece = "\n".join([table_header, *group])
+            if context:
+                metadata["context_header"] = context
+                piece = f"{context}\n{piece}"
+            chunks.append(SplitChunk(text=piece, metadata=metadata))
         return chunks
 
     def _effective_limit(self, block: TextBlock) -> int:
