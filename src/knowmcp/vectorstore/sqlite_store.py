@@ -33,12 +33,17 @@ from ..embeddings.base import SparseVector
 from ..logging import get_logger
 from ..models import Chunk, ContentType, SearchFilter, SearchResult, iso_time
 from .base import SearchMode, VectorStore
+from .facts import facts_from_chunk
 
 logger = get_logger(__name__)
 
 # Created separately so a platform whose SQLite lacks FTS5 still works (keyword
 # search is optional and off by default).
 _FTS_SCHEMA = "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5 (tokens)"
+_FACTS_FTS_SCHEMA = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5 "
+    "(row_label, col_label, value_text, tokenize='trigram')"
+)
 
 _ROW_COLUMNS = (
     "rowid, id, collection, source_path, relative_path, content_type, "
@@ -311,6 +316,7 @@ class SqliteVectorStore(VectorStore):
             self._conn.close()
             raise
         self._fts = self._create_fts()
+        self._facts_fts = self._create_facts_fts()
         self._conn.commit()
         self._lock = threading.RLock()
         want_keyword = keyword_search and self._fts
@@ -327,6 +333,52 @@ class SqliteVectorStore(VectorStore):
         except sqlite3.OperationalError as exc:
             logger.warning("SQLite FTS5 unavailable (%s); keyword search disabled", exc)
             return False
+
+    def _create_facts_fts(self) -> bool:
+        # trigram needs SQLite >= 3.34; without it facts are still stored and
+        # can be read by chunk/page, only fuzzy label lookup is unavailable.
+        try:
+            self._conn.execute(_FACTS_FTS_SCHEMA)
+            return True
+        except sqlite3.OperationalError as exc:
+            logger.warning("SQLite FTS5 trigram unavailable (%s); fact label search disabled", exc)
+            return False
+
+    def _replace_facts(self, collection: str, chunk: Chunk) -> None:
+        """Rewrite the facts of one chunk (caller holds the transaction)."""
+        self._delete_facts(collection, [chunk.id])
+        facts = facts_from_chunk(chunk.id, chunk.text, chunk.metadata)
+        for fact in facts:
+            fact_id = self._conn.execute(
+                "INSERT INTO facts (collection, source_path, file_hash, chunk_id, page, "
+                "table_index, row_index, row_label, col_index, col_label, value_text, "
+                "value_num, unit, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    collection, chunk.source_path, chunk.file_hash, fact.chunk_id, fact.page,
+                    fact.table_index, fact.row_index, fact.row_label, fact.col_index,
+                    fact.col_label, fact.value_text, fact.value_num, fact.unit,
+                    chunk.indexed_at or time.time(),
+                ),
+            ).lastrowid
+            if self._facts_fts:
+                self._conn.execute(
+                    "INSERT INTO facts_fts (rowid, row_label, col_label, value_text) "
+                    "VALUES (?, ?, ?, ?)",
+                    (fact_id, fact.row_label, fact.col_label, fact.value_text),
+                )
+
+    def _delete_facts(self, collection: str, chunk_ids: Sequence[str]) -> None:
+        """Delete the facts of the given chunks (caller holds the transaction)."""
+        for start in range(0, len(chunk_ids), 500):
+            part = list(chunk_ids[start : start + 500])
+            marks = ",".join("?" * len(part))
+            where = f"collection = ? AND chunk_id IN ({marks})"
+            if self._facts_fts:
+                self._conn.execute(
+                    f"DELETE FROM facts_fts WHERE rowid IN (SELECT id FROM facts WHERE {where})",
+                    (collection, *part),
+                )
+            self._conn.execute(f"DELETE FROM facts WHERE {where}", (collection, *part))
 
     # ------------------------------------------------------------ collections
 
@@ -356,6 +408,12 @@ class SqliteVectorStore(VectorStore):
                 )
 
     def _drop(self, name: str) -> None:
+        if self._facts_fts:
+            self._conn.execute(
+                "DELETE FROM facts_fts WHERE rowid IN (SELECT id FROM facts WHERE collection = ?)",
+                (name,),
+            )
+        self._conn.execute("DELETE FROM facts WHERE collection = ?", (name,))
         if self._fts:
             self._conn.execute(
                 "DELETE FROM chunks_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE collection = ?)",
@@ -469,6 +527,8 @@ class SqliteVectorStore(VectorStore):
                             "INSERT INTO chunks_fts (rowid, tokens) VALUES (?, ?)",
                             (rowid, fts_tokens(chunk.text)),
                         )
+                    # Update facts for the chunk
+                    self._replace_facts(collection, chunk)
                     staged.append((rowid, vector, sparse, _stable_key(chunk.id)))
             # Memory only changes after the transaction committed.
             for rowid, vector, sparse, key in staged:
@@ -477,16 +537,16 @@ class SqliteVectorStore(VectorStore):
 
     def _delete_where(self, collection: str, clause: str, params: tuple) -> None:
         with self._lock:
-            rowids = [
-                int(r["rowid"])
-                for r in self._conn.execute(
-                    f"SELECT rowid FROM chunks WHERE collection = ? AND {clause}",
-                    (collection, *params),
-                )
-            ]
-            if not rowids:
+            rows = self._conn.execute(
+                f"SELECT rowid, id FROM chunks WHERE collection = ? AND {clause}",
+                (collection, *params),
+            ).fetchall()
+            if not rows:
                 return
+            rowids = [int(r["rowid"]) for r in rows]
+            chunk_ids = [r["id"] for r in rows]
             with self._conn:
+                self._delete_facts(collection, chunk_ids)
                 for start in range(0, len(rowids), 500):
                     part = rowids[start : start + 500]
                     marks = ",".join("?" * len(part))

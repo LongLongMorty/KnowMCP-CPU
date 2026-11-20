@@ -109,3 +109,21 @@ def test_title_line_is_not_header():
 def test_prose_page_has_no_table():
     words = [(10, y, 200, y + 5, "plain sentence text") for y in range(10, 100, 10)]
     assert extract_tables(words) == []
+
+
+def test_table_cells_skips_label_and_empty():
+    from knowmcp.parsers.pdf_table_words import PdfTable
+
+    table = PdfTable(
+        header=["账龄", "期末余额", "期初余额"],
+        rows=[
+            ["1年以内", "160,112,139.83", "180,032,578.58"],
+            ["", "合计", "14,971,288.67"],  # label shifted right, first cell empty
+        ],
+        header_rows=1,
+    )
+    assert list(table.cells()) == [
+        (0, 1, "1年以内", "期末余额", "160,112,139.83"),
+        (0, 2, "1年以内", "期初余额", "180,032,578.58"),
+        (1, 2, "合计", "期初余额", "14,971,288.67"),
+    ]

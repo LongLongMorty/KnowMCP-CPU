@@ -1,0 +1,63 @@
+"""Tests for cell-level facts extraction."""
+
+from knowmcp.vectorstore.facts import Fact, facts_from_chunk, parse_number
+
+
+def test_parse_number():
+    assert parse_number("123") == 123.0
+    assert parse_number("1,234.56") == 1234.56
+    assert parse_number("(123)") == -123.0
+    assert parse_number("(1,234.56)") == -1234.56
+    assert parse_number("12.5%") == 12.5
+    assert parse_number("（123）") == -123.0  # CJK parens
+    assert parse_number("−456") == -456.0  # unicode minus
+    assert parse_number("总资产") is None
+
+
+def test_facts_from_chunk_pdf_table():
+    text = (
+        "| 账龄 | 期末余额 | 期初余额 |\n"
+        "|---|---|---|\n"
+        "| 1年以内 | 160,112,139.83 | 180,032,578.58 |\n"
+        "| 1-2年 | 14,971,288.67 | 13,088,572.81 |\n"
+    )
+    metadata = {
+        "kind": "pdf_table",
+        "page": 2,
+        "table_index": 0,
+        "table_rows": [5, 7],
+        "table_context": {"unit": "元"},
+    }
+    facts = facts_from_chunk("ch_123", text, metadata)
+    assert len(facts) == 4
+    f0 = facts[0]
+    assert isinstance(f0, Fact)
+    assert f0.chunk_id == "ch_123"
+    assert f0.page == 2
+    assert f0.table_index == 0
+    assert f0.row_index == 5
+    assert f0.row_label == "1年以内"
+    assert f0.col_label == "期末余额"
+    assert f0.value_text == "160,112,139.83"
+    assert f0.value_num == 160112139.83
+    assert f0.unit == "元"
+
+
+def test_facts_from_chunk_skips_non_table():
+    text = "This is plain text."
+    metadata = {"kind": "page", "page": 1}
+    facts = facts_from_chunk("ch_456", text, metadata)
+    assert facts == []
+
+
+def test_facts_from_chunk_handles_escaped_pipes():
+    text = (
+        "| Label | Value |\n"
+        "|---|---|\n"
+        r"| A \| B | 123 |"
+    )
+    metadata = {"kind": "pdf_table", "table_rows": [0, 1]}
+    facts = facts_from_chunk("ch_789", text, metadata)
+    assert len(facts) == 1
+    assert facts[0].row_label == "A | B"
+    assert facts[0].value_text == "123"

@@ -199,8 +199,7 @@ CREATE TABLE IF NOT EXISTS facts (
     indexed_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_facts_source ON facts (collection, source_path, page);
-CREATE INDEX IF NOT EXISTS ix_facts_chunk ON facts (chunk_id);
-CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(row_label, col_label, value_text, tokenize='trigram');
+CREATE INDEX IF NOT EXISTS ix_facts_chunk ON facts (collection, chunk_id);
 """),
 )
 EMBEDDING_MIGRATIONS = (

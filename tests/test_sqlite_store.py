@@ -296,3 +296,91 @@ def test_app_warns_when_manifest_has_unmigrated_collections(tmp_path, caplog):
         assert "migrate_qdrant_to_sqlite" in caplog.text and "old" in caplog.text
     finally:
         app.close()
+
+
+def test_facts_written_on_upsert(store):
+    table_text = (
+        "| 账龄 | 期末余额 |\n"
+        "|---|---|\n"
+        "| 1年以内 | 160,112,139.83 |\n"
+    )
+    chunk = _chunk(
+        0,
+        source="006.pdf",
+        text=table_text,
+        meta={
+            "kind": "pdf_table",
+            "page": 2,
+            "table_index": 0,
+            "table_rows": [0, 1],
+        },
+    )
+    store.upsert([chunk], [_vec(1)])
+    conn = store._conn
+    count = conn.execute("SELECT COUNT(*) FROM facts WHERE chunk_id = ?", (chunk.id,)).fetchone()[0]
+    assert count == 1
+    fact = conn.execute(
+        "SELECT row_label, col_label, value_text, value_num FROM facts WHERE chunk_id = ?",
+        (chunk.id,),
+    ).fetchone()
+    assert fact[0] == "1年以内"
+    assert fact[1] == "期末余额"
+    assert fact[2] == "160,112,139.83"
+    assert fact[3] == 160112139.83
+
+
+def test_facts_deleted_with_chunk(store):
+    table_text = (
+        "| Label | Value |\n"
+        "|---|---|\n"
+        "| A | 123 |\n"
+    )
+    chunk = _chunk(
+        0,
+        source="f.pdf",
+        text=table_text,
+        meta={"kind": "pdf_table", "table_rows": [0, 1]},
+    )
+    store.upsert([chunk], [_vec(2)])
+    conn = store._conn
+    count = conn.execute("SELECT COUNT(*) FROM facts WHERE chunk_id = ?", (chunk.id,)).fetchone()[0]
+    assert count == 1
+
+    store.delete_by_source("c", "f.pdf")
+    count = conn.execute("SELECT COUNT(*) FROM facts WHERE chunk_id = ?", (chunk.id,)).fetchone()[0]
+    assert count == 0
+
+
+def test_facts_replaced_on_reindex(store):
+    old_text = (
+        "| Label | Value |\n"
+        "|---|---|\n"
+        "| Old | 999 |\n"
+    )
+    new_text = (
+        "| Label | Value |\n"
+        "|---|---|\n"
+        "| New | 777 |\n"
+    )
+    chunk_v1 = _chunk(0, source="g.pdf", text=old_text, meta={"kind": "pdf_table", "table_rows": [0, 1]})
+    store.upsert([chunk_v1], [_vec(3)])
+    chunk_v2 = _chunk(
+        0,
+        source="g.pdf",
+        text=new_text,
+        file_hash="h2",
+        meta={"kind": "pdf_table", "table_rows": [0, 1]},
+    )
+    store.upsert([chunk_v2], [_vec(3)])
+    store.delete_stale_by_source("c", "g.pdf", keep_hash="h2")
+    conn = store._conn
+    facts = conn.execute("SELECT row_label FROM facts WHERE source_path = ?", ("g.pdf",)).fetchall()
+    assert [f[0] for f in facts] == ["New"]
+    # Same chunk id upserted again: facts are rewritten, not duplicated.
+    store.upsert([chunk_v2], [_vec(3)])
+    assert conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM facts_fts").fetchone()[0] == 1
+    assert conn.execute("SELECT rowid FROM facts_fts WHERE facts_fts MATCH 'New'").fetchone() is not None
+    store.delete_collection("c")
+    assert conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM facts_fts").fetchone()[0] == 0

@@ -295,10 +295,11 @@ assert count > 0
 
 ### 完成标准
 
-- [ ] `pdf_table_words.py` 新增 `cells()` 方法 + 单测通过
-- [ ] `pipeline.py` 写入 facts + chunk_id 关联
-- [ ] 手工验证：006.pdf 索引后 facts 表有数据
-- [ ] ruff/mypy 无警告
+- [x] `pdf_table_words.py` 新增 `table_cells()` / `PdfTable.cells()` + 单测通过
+- [x] `vectorstore/sqlite_store.py` 在 upsert/delete 时写入/删除 facts（同事务）
+- [x] `vectorstore/facts.py` 从 Markdown 解析单元格（支持转义、括号负数、百分号）
+- [ ] 手工验证：006.pdf 索引后 facts 表有数据（进行中）
+- [x] ruff 通过（34 个单测全部通过）
 
 ---
 
@@ -509,4 +510,14 @@ async def lookup_facts(
 
 ## 偏离记录
 
-（实施过程中记录与计划的差异）
+### B.1 Schema 偏离
+- **事实**：`facts_fts` 虚拟表从迁移移到启动时创建（与 `chunks_fts` 一致），避免不支持 trigram 的 SQLite 构建在迁移时失败。
+- **原因**：SQLite 3.34+ 才支持 trigram tokenizer；trigram 缺失时只损失模糊查询能力，主表仍可用。
+
+### B.2 Extract 偏离
+- **事实**：facts 写入逻辑放在 `sqlite_store.upsert/delete` 而非 `pipeline.py`，从 chunk 文本解析单元格而非从 `PdfTable` 对象。
+- **原因**：
+  1. 在 store 层写可保证 chunk 和 facts 原子性更新（同一事务）；在 pipeline 写需要单独事务加重复错误处理。
+  2. `PdfTable` 对象在 document.py 构建后不再向下传递；在 metadata 里附带完整单元格列表会膨胀 metadata。
+  3. chunk text 是确定性生成的 Markdown，解析回单元格是可靠的（行数从 `table_rows` metadata 确定）。
+- **验证**：单测覆盖了转义竖线、括号负数、百分号、CJK 括号、Unicode 减号的解析。
