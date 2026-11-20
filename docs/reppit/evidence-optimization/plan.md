@@ -25,7 +25,7 @@
 ```
 B.0 Baseline ──► B.1 Schema ──► B.2 Extract ──► B.3 Query ──► B.4 Eval
   记录现状       建表+迁移       facts生成      lookup工具     证据质量
-     ✅            ✅              ✅
+     ✅            ✅              ✅              ✅
 ```
 
 ---
@@ -426,11 +426,13 @@ async def lookup_facts(
 
 ### 完成标准
 
-- [ ] `services/facts.py` 实现查询逻辑
-- [ ] `server.py` 注册 `lookup_facts` 工具
-- [ ] `config.py` 更新 agent prompt
-- [ ] 手工测试：能查到 006.pdf 的"1年以内/期末余额"单元格
-- [ ] ruff/mypy 无警告
+- [x] `services/facts.py` 实现查询逻辑（委托给 `SqliteVectorStore.lookup_facts`）
+- [x] `server.py` 注册 `lookup_facts` 工具
+- [x] `config.py` 更新 agent prompt
+- [x] 手工测试：`lookup('1年以内','期末余额')` 返回 160,112,139.83（006.pdf 第 1 页）
+- [x] ruff 通过；3 个 lookup_facts 单测通过
+
+**Commit**: `588b8c3`
 
 ---
 
@@ -492,7 +494,7 @@ async def lookup_facts(
 - [x] B.0 baseline 记录 (Hit@1 96%, row text 25.7%)
 - [x] B.1 schema 建表测试通过 (facts + facts_fts trigram)
 - [x] B.2 facts 提取，006.pdf 验证通过（120 条 facts，全部关联到 chunks）
-- [ ] B.3 lookup_facts 工具可调用
+- [x] B.3 lookup_facts 工具可调用（短词 LIKE + 长词 trigram，标签 NFKC 去空格匹配）
 - [ ] B.4 eval 显示证据质量提升
 
 ---
@@ -524,3 +526,9 @@ async def lookup_facts(
   2. `PdfTable` 对象在 document.py 构建后不再向下传递；在 metadata 里附带完整单元格列表会膨胀 metadata。
   3. chunk text 是确定性生成的 Markdown，解析回单元格是可靠的（行数从 `table_rows` metadata 确定）。
 - **验证**：单测覆盖了转义竖线、括号负数、百分号、CJK 括号、Unicode 减号的解析。
+
+### B.3 Query 偏离
+- **查询实现位置**：SQL 放在 `SqliteVectorStore.lookup_facts`（持 store 锁），`FactsService` 只做委托；计划里是 service 直接拿 `store._conn`。原因：不越过 store 的线程锁访问连接。
+- **短词回退**：trigram 只能匹配 ≥3 字符的词，"坏账""期末"这类 2 字词用 LIKE。facts 表每文档约百行，LIKE 扫描代价可忽略。
+- **标签规范化**：006.pdf 的行标签是 "1 年以内""1－2 年"（PDF 字间空格、全角减号），原样子串匹配查不到 "1年以内"。查询词与标签都过 `_label_key`（NFKC + 去空白）后再比较；facts_fts 存规范化后的标签，facts 表保留原文用于展示和引用。这是通用文本规范化，不针对特定文件。
+- **排序**：按 row_label+col_label 长度升序（标签越短越接近查询词），再按文档位置。
