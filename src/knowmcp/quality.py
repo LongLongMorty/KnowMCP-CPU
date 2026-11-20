@@ -30,6 +30,7 @@ _SUSPICIOUS_RANGES: tuple[tuple[int, int], ...] = (
     (0x1D00, 0x1D7F),  # Phonetic Extensions
     (0x1E00, 0x1EFF),  # Latin Extended Additional
     (0xA000, 0xA4CF),  # Yi
+    (0xE000, 0xF8FF),  # Private Use Area (garbled PDF fonts)
 )
 
 _MIN_CHARS = 40
