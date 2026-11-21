@@ -2,7 +2,7 @@
 
 import pytest
 
-from knowmcp.models import SearchResult
+from knowmcp.models import ContentType, SearchResult
 from knowmcp.rerank.onnx_cross_encoder import OnnxCrossEncoderReranker
 
 ONNX_MODEL_PATH = "models/bge-reranker-base/onnx/model.int8.onnx"
@@ -40,7 +40,8 @@ def test_onnx_reranker_single_result(onnx_reranker):
     """Test reranking with single result."""
     result = SearchResult(
         id="test1", text="This is a test document about Python programming.",
-        collection="test", source_path="test.txt", chunk_index=0, score=0.8,
+        collection="test", source_path="test.txt", relative_path="test.txt",
+        content_type=ContentType.TEXT, chunk_index=0, score=0.8,
     )
     reranked = onnx_reranker.rerank("Python programming tutorial", [result], top_k=1)
     assert len(reranked) == 1
@@ -54,7 +55,8 @@ def test_onnx_reranker_multiple_results(onnx_reranker):
     results = [
         SearchResult(
             id=f"test{i}", text=text, collection="test",
-            source_path=f"test{i}.txt", chunk_index=0, score=0.5 + i * 0.1,
+            source_path=f"test{i}.txt", relative_path=f"test{i}.txt",
+            content_type=ContentType.TEXT, chunk_index=0, score=0.5 + i * 0.1,
         )
         for i, text in enumerate(
             [
@@ -81,7 +83,8 @@ def test_onnx_reranker_health_after_load(onnx_reranker):
     # Trigger load by reranking
     result = SearchResult(
         id="test1", text="test", collection="test",
-        source_path="test.txt", chunk_index=0, score=0.5,
+        source_path="test.txt", relative_path="test.txt",
+        content_type=ContentType.TEXT, chunk_index=0, score=0.5,
     )
     onnx_reranker.rerank("test", [result], top_k=1)
     health = onnx_reranker.health()
