@@ -77,8 +77,8 @@ B.0 Baseline ──► B.1 Schema ──► B.2 Extract ──► B.3 Query ─�
 
 ### 完成标准
 
-- [ ] baseline.md 文件产出
-- [ ] 三类指标（检索/覆盖/匹配）都有数字
+- [x] baseline.md 文件产出
+- [x] 三类指标（检索/覆盖/匹配）都有数字
 
 ---
 
@@ -153,7 +153,7 @@ print('✓ Schema test passed')
 
 - [x] `db_schema.py` 添加 facts 表定义
 - [x] 验证脚本通过（建表成功 + trigram 查询成功）
-- [ ] ruff/mypy 无警告
+- [x] ruff/mypy 无警告（ruff 通过；mypy 在 `sqlite_store.py:549/675/681` 有 3 个 Optional 参数类型报错，来自 10 月的 2a5bfefe/4a3fa0b，与 facts 改动无关，未在本阶段修）
 
 ---
 
@@ -482,9 +482,9 @@ async def lookup_facts(
 
 ### 完成标准
 
-- [ ] eval.md 产出
-- [ ] Row 标签匹配率 > baseline
-- [ ] lookup_facts 工具可用（抽样验证）
+- [x] eval.md 产出
+- [x] Row 标签匹配率 > baseline（25.7% → 40.0%，+14.3pp）
+- [x] lookup_facts 工具可用（抽样 10 题：6/10 直接命中，2/10 需计算差值，1/10 排第 3，1/10 零命中）
 
 ---
 
@@ -495,7 +495,7 @@ async def lookup_facts(
 - [x] B.1 schema 建表测试通过 (facts + facts_fts trigram)
 - [x] B.2 facts 提取，006.pdf 验证通过（120 条 facts，全部关联到 chunks）
 - [x] B.3 lookup_facts 工具可调用（短词 LIKE + 长词 trigram，标签 NFKC 去空格匹配）
-- [ ] B.4 eval 显示证据质量提升
+- [x] B.4 eval 显示证据质量提升（row 匹配 +14.3pp；未达原定 40+/50，见 eval.md）
 
 ---
 
