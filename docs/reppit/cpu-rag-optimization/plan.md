@@ -944,7 +944,7 @@ app.facts.lookup(collection="...", row="营业收入", limit=5)
 
 **结果**：
 - ✅ A.1-A.3：ONNX reranker 完成（热查询 0.89-1.08s）
-- ✅ B.1-B.3：Facts 基础设施验证完成（14k+ facts，<3ms 查询）
+- ✅ B.1-B.3：B.4 评测完成，row 覆盖率 25.7% → 40.0%（+14.3pp，未达 80% 目标）
 
 **下一步**：合并到 main，部署到生产环境
 ```
@@ -1007,9 +1007,9 @@ KNOWMCP_RERANK__PROVIDER=lexical
 - [x] A.1：ONNX provider 代码完成并提交（72a217d）
 - [x] A.2：单元测试通过（6/6）
 - [~] A.3：热查询 0.89–1.08s 达标；冷启动 11.8s、质量增益未测（偏差见 status-A.md）
-- [x] B.1：替代验证脚本完成（`scripts/eval_facts_integration.py`）
-- [x] B.2：验证运行成功，14k+ facts 提取，<3ms 查询
-- [~] B.3：结果分析完成（替代验证，无 row 覆盖率量化对比）
+- [x] B.1：B.4 评测脚本完成（`scripts/eval_facts_b4.py`）
+- [x] B.2：评测运行成功，覆盖率 40.0%（strict），提升 +14.3pp
+- [x] B.3：结果分析完成，status-B.md 已更新
 - [ ] 联合验证通过
 - [ ] 文档更新（README/PERFORMANCE/plan.md）
 
