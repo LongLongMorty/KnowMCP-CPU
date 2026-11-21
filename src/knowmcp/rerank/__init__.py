@@ -29,7 +29,17 @@ def build_reranker(settings: RerankSettings) -> Reranker:
             batch_size=settings.batch_size,
             local_files_only=settings.local_files_only,
         )
+    if provider in {"onnx", "onnx-cross-encoder", "onnx_cross_encoder"}:
+        from .onnx_cross_encoder import OnnxCrossEncoderReranker
+
+        return OnnxCrossEncoderReranker(
+            onnx_path=settings.onnx_path,
+            tokenizer_path=settings.tokenizer_path,
+            batch_size=settings.batch_size,
+            max_length=settings.max_length,
+            num_threads=settings.num_threads,
+        )
     raise ValueError(
         f"Unknown rerank provider '{settings.provider}'. "
-        "Available: none, lexical, cross-encoder"
+        "Available: none, lexical, cross-encoder, onnx-cross-encoder"
     )

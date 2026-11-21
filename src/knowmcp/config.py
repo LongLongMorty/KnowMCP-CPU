@@ -141,6 +141,13 @@ class RerankSettings(BaseModel):
     alpha: float = 0.5
     candidate_multiplier: int = 4
     local_files_only: bool = True
+    # provider=onnx-cross-encoder: exported model file, e.g.
+    # models/bge-reranker-base/onnx/model.int8.onnx. tokenizer_path defaults to
+    # the directory above onnx/. num_threads=0 lets ONNX Runtime decide.
+    onnx_path: str = ""
+    tokenizer_path: str = ""
+    max_length: int = 512
+    num_threads: int = 0
 
 
 class ParsersSettings(BaseModel):
