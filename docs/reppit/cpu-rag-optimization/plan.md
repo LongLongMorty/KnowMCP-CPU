@@ -1006,9 +1006,9 @@ KNOWMCP_RERANK__PROVIDER=lexical
 
 ## 完成标准
 
-- [ ] A.1：ONNX provider 代码完成并提交
-- [ ] A.2：单元测试通过（6/6）
-- [ ] A.3：集成测试延迟 <3s，质量 ≥baseline+5pp
+- [x] A.1：ONNX provider 代码完成并提交（72a217d）
+- [x] A.2：单元测试通过（6/6）
+- [~] A.3：热查询 0.89–1.08s 达标；冷启动 11.8s、质量增益未测（偏差见 status-A.md）
 - [ ] B.1：B.4 评测脚本完成
 - [ ] B.2：评测运行成功，覆盖率 ≥70%
 - [ ] B.3：结果分析完成，baseline.md 更新

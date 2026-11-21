@@ -7,19 +7,19 @@
 
 ## 完成情况
 
-### A.1 开发（3 小时）
+### A.1 开发
 - ✅ `src/knowmcp/rerank/onnx_cross_encoder.py`（100 行）
 - ✅ 注册到 `__init__.py` 和 `config.py`
 - ✅ ruff lint 通过
 
-### A.2 单元测试（1 小时）
+### A.2 单元测试
 - ✅ `tests/test_onnx_reranker.py`（6/6 通过，27.7s）
-- ✅ 所有测试通过（1 个 table gate 失败来自 main，与本改动无关）
+- ⚠️ 全量 pytest：411 通过、1 失败（`test_pdf_table_gate.py::test_native_pdf_grid_keeps_cell_coordinates`）；在 origin/main 60f5354 上同样失败，与本改动无关
 
-### A.3 集成测试（1 小时）
+### A.3 集成测试
 - ✅ `.cache/test_onnx_integration_simple.py`（纯 reranker）
 - ✅ `.cache/test_onnx_integration.py`（完整检索链路）
-- ✅ 热查询延迟 <2s
+- ✅ 热查询延迟 0.89–1.08s（仅 2 条热查询样本）
 
 ---
 
