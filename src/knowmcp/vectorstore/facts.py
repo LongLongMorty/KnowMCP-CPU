@@ -51,6 +51,7 @@ def facts_from_chunk(chunk_id: str, text: str, metadata: dict) -> list[Fact]:
     header, rows = parsed
     table_rows = metadata.get("table_rows") or [0, len(rows)]
     first_row = int(table_rows[0])
+    row_groups = metadata.get("row_groups", [])
     unit = (metadata.get("table_context") or {}).get("unit")
     return [
         Fact(
@@ -58,7 +59,7 @@ def facts_from_chunk(chunk_id: str, text: str, metadata: dict) -> list[Fact]:
             page=metadata.get("page"),
             table_index=metadata.get("table_index"),
             row_index=first_row + row_idx,
-            row_label=row_label,
+            row_label=_with_group(row_label, row_idx, row_groups),
             col_index=col_idx,
             col_label=col_label,
             value_text=value,
@@ -67,3 +68,10 @@ def facts_from_chunk(chunk_id: str, text: str, metadata: dict) -> list[Fact]:
         )
         for row_idx, col_idx, row_label, col_label, value in table_cells(header, rows)
     ]
+
+
+def _with_group(label: str, row_idx: int, groups: list[str]) -> str:
+    """Label prefixed with its group (e.g. "累计折旧/本期计提")."""
+    if row_idx >= len(groups) or not groups[row_idx]:
+        return label
+    return f"{groups[row_idx]}/{label}" if label else groups[row_idx]

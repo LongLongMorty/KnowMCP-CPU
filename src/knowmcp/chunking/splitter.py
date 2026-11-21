@@ -124,10 +124,13 @@ class ChunkSplitter:
                 size = len(row) + 1
         chunks: list[SplitChunk] = []
         first_row = 0
+        row_groups = block.metadata.get("row_groups", [])
         for part, group in enumerate(groups):
             metadata = dict(block.metadata)
             metadata["part"] = part
             metadata["table_rows"] = [first_row, first_row + len(group)]
+            if row_groups:
+                metadata["row_groups"] = row_groups[first_row : first_row + len(group)]
             first_row += len(group)
             piece = "\n".join([table_header, *group])
             if context:

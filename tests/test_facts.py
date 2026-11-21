@@ -61,3 +61,26 @@ def test_facts_from_chunk_handles_escaped_pipes():
     assert len(facts) == 1
     assert facts[0].row_label == "A | B"
     assert facts[0].value_text == "123"
+
+
+def test_facts_with_row_groups():
+    """Group titles prefix data row labels (e.g. '累计折旧/本期计提')."""
+    text = (
+        "| 项目 | 金额 |\n|---|---|\n"
+        "| 二. 累计折旧 | |\n"
+        "| 本期计提 | 120.00 |\n"
+    )
+    meta = {"kind": "pdf_table", "row_groups": ["累计折旧", "累计折旧"]}
+    facts = facts_from_chunk("c1", text, meta)
+    assert len(facts) == 1
+    assert facts[0].row_label == "累计折旧/本期计提"
+    assert facts[0].value_text == "120.00"
+
+
+def test_facts_with_empty_row_groups():
+    """No groups -> row labels unchanged."""
+    text = "| 项目 | 金额 |\n|---|---|\n| 本期计提 | 120.00 |\n"
+    meta = {"kind": "pdf_table"}
+    facts = facts_from_chunk("c1", text, meta)
+    assert len(facts) == 1
+    assert facts[0].row_label == "本期计提"

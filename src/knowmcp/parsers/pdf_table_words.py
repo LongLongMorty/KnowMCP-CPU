@@ -22,6 +22,14 @@ from dataclasses import dataclass, field
 
 _NUMBER = re.compile(r"^[(（]?[-+−]?\d[\d,，]*(?:\.\d+)?[)）]?%?$")
 _YEAR = re.compile(r"^(?:19|20)\d{2}(?:年(?:度)?)?$")
+# Section numbering of a group row inside a table ("二. 累计折旧", "（一）...").
+# Arabic numbering ("1．期初余额") is left out: those rows carry values.
+_GROUP_PREFIX = re.compile(r"^(?:[一二三四五六七八九十]+\s*[.、．]|[(（][一二三四五六七八九十]+[)）])\s*")
+# A table continued from the previous page starts within this many rows of the
+# page top (running header lines + repeated column header).
+_PAGE_TOP_ROWS = 8
+# Page footer such as "财务报表附注 第54页".
+_FOOTER = re.compile(r"第\s*\d+\s*页")
 
 
 @dataclass(slots=True)
@@ -114,6 +122,9 @@ class PdfTable:
     header: list[str]  # one flattened label per column ("" when unknown)
     rows: list[list[str]]
     header_rows: int  # source rows folded into ``header``
+    # Per row: title of the group row above it ("二. 累计折旧" -> "累计折旧"),
+    # "" when none.  Empty list when the table has no group rows.
+    row_groups: list[str] = field(default_factory=list)
 
     @property
     def n_cols(self) -> int:
@@ -332,12 +343,58 @@ def _escape(text: str) -> str:
     return text.replace("|", r"\|")
 
 
+def trailing_group(words, *, y_tol: float = 3.0, cell_gap: float | None = None) -> str:
+    """Last group title left dangling at the bottom of this page (e.g. "一. 账面原值").
+
+    Returned only when the last few rows (skipping footer rows) are a multi-cell
+    header row followed by a numbered group title with <= 2 short continuation
+    rows, no data rows beneath it.  Otherwise "".
+    """
+    if not words:
+        return ""
+    if cell_gap is None:
+        heights = sorted(w[3] - w[1] for w in words)
+        cell_gap = max(heights[len(heights) // 2], 1.0)
+    rows = merge_wrapped(cluster_rows(words, y_tol=y_tol), max_gap=cell_gap)
+    for row in rows:
+        split_cells(row, cell_gap)
+    # Scan upward from the bottom, skipping footer rows.
+    i = len(rows) - 1
+    while i >= 0 and any(_FOOTER.search(c.text) for c in rows[i].cells):
+        i -= 1
+    if i < 1:  # Need at least one header row + one group row
+        return ""
+    # Last row(s) must be single-cell label(s) without values, the first one
+    # matching the group prefix, the rest continuation rows (short, CJK).
+    label_rows = []
+    while i >= 0 and len(rows[i].cells) == 1 and not is_amount(rows[i].cells[0].text):
+        label_rows.insert(0, rows[i])
+        i -= 1
+    if not label_rows or not _GROUP_PREFIX.match(label_rows[0].cells[0].text):
+        return ""
+    # Continuation rows: short (≤4 chars), CJK, no prefix, aligned x0.
+    first = label_rows[0]
+    x0 = first.cells[0].x0
+    for row in label_rows[1:]:
+        text = row.cells[0].text
+        if (len(text) > 4 or abs(row.cells[0].x0 - x0) > cell_gap
+                or not text or ord(text[0]) < 0x2E80 or _GROUP_PREFIX.match(text)):
+            return ""  # Not a continuation
+    # Row above the label is a multi-cell header row (e.g. "项目 房屋及建筑物 ...").
+    if i < 0 or len(rows[i].cells) < 2:
+        return ""
+    title = _GROUP_PREFIX.sub("", "".join(r.cells[0].text for r in label_rows))
+    return _escape(title)
+
+
 def extract_tables(words, *, y_tol: float = 3.0, cell_gap: float | None = None,
-                   max_cols: int = 30) -> list[PdfTable]:
+                   max_cols: int = 30, carry_group: str = "") -> list[PdfTable]:
     """Rebuild tables from ``page.get_text("words")`` tuples.
 
     ``cell_gap`` defaults to one median word height: a normal space is well
-    below it, a column gutter well above.
+    below it, a column gutter well above.  ``carry_group`` is a group title
+    left dangling at the bottom of the previous page (see
+    :func:`trailing_group`); it applies to a table starting near the page top.
     """
     if not words:
         return []
@@ -348,12 +405,84 @@ def extract_tables(words, *, y_tol: float = 3.0, cell_gap: float | None = None,
     for row in rows:
         split_cells(row, cell_gap)
     tables: list[PdfTable] = []
-    for start, header_end, end in find_regions(rows):
+    regions = find_regions(rows)
+    for n, (start, header_end, end) in enumerate(regions):
         data = rows[header_end:end]
         bounds = column_bounds(data)
         if not bounds or len(bounds) + 1 > max_cols:
             continue
         header = [_escape(t) for t in _header_labels(rows[start:header_end], bounds)]
         body = [[_escape(t) for t in _assign(r, bounds)] for r in data]
-        tables.append(PdfTable(header=header, rows=body, header_rows=header_end - start))
+        # A group title right above the region (left of the label column, so
+        # find_regions did not take it as a header row).
+        floor = regions[n - 1][2] if n else 0
+        above = rows[start - 1] if start > floor else None
+        lead = _lead_group(above, rows[start], bounds, body)
+        if not lead and n == 0 and start <= _PAGE_TOP_ROWS:
+            lead = carry_group
+        tables.append(PdfTable(header=header, rows=body, header_rows=header_end - start,
+                               row_groups=row_groups(body, lead)))
     return tables
+
+
+def _group_title(row: list[str], label_only_col0: bool) -> str | None:
+    """Group title of a value-less row, or None when it is an ordinary row.
+
+    A group row is a single label in column 0 that either carries Chinese
+    section numbering ("二. 累计") or sits in a table whose data rows keep
+    column 0 empty (labels one column right, the group column on the left).
+    """
+    filled = [i for i, v in enumerate(row) if v]
+    if filled != [0] or is_amount(row[0]):
+        return None
+    if _GROUP_PREFIX.match(row[0]):
+        return _GROUP_PREFIX.sub("", row[0])
+    return row[0] if label_only_col0 else None
+
+
+def _group_column_layout(body: list[list[str]]) -> bool:
+    """Data rows keep column 0 empty and their label in column 1."""
+    data = [r for r in body if any(is_amount(v) for v in r)]
+    return bool(data) and all(len(r) > 1 and not r[0] and r[1] and not is_amount(r[1])
+                              for r in data)
+
+
+def _lead_group(above: WordRow | None, first: WordRow, bounds: list[float],
+                body: list[list[str]]) -> str:
+    """Group title on the row right above the table (e.g. "应收账款").
+
+    Only in the group-column layout, only a single cell that lands in column 0,
+    and only within two row pitches of the first table row.
+    """
+    if above is None or len(above.cells) != 1 or not _group_column_layout(body):
+        return ""
+    cell = above.cells[0]
+    if _column_of((cell.x0 + cell.x1) / 2, bounds) != 0 or is_amount(cell.text):
+        return ""
+    gap = first.y_center - above.y_center
+    # Assume normal row pitch ~= gap itself as a fallback (only two rows).
+    return _escape(cell.text) if gap <= 30 else ""
+
+
+def row_groups(body: list[list[str]], lead: str = "") -> list[str]:
+    """Group title in effect for each row ("" outside any group).
+
+    Value-less continuation rows right after a numbered title ("二. 累计" then
+    "折旧") are part of the title.  Returns [] when the table has no groups.
+    """
+    col0_groups = _group_column_layout(body)
+    groups: list[str] = []
+    current = lead
+    extending = False
+    for row in body:
+        title = _group_title(row, col0_groups)
+        if title is not None:
+            current = title
+            extending = bool(_GROUP_PREFIX.match(row[0]))
+        elif (extending and [i for i, v in enumerate(row) if v] == [0]
+              and not any(is_amount(v) for v in row)):
+            current += row[0]
+        else:
+            extending = False
+        groups.append(current)
+    return groups if any(groups) else []

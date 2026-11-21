@@ -162,6 +162,7 @@ class DocumentParser(Parser):
 
         blocks: list[TextBlock] = []
         seen_images: set[int] = set()
+        carry_group = ""
         with pymupdf.open(path) as document:
             if progress is not None:
                 progress(0, document.page_count)
@@ -194,10 +195,14 @@ class DocumentParser(Parser):
                 text = annotate_durations(text)
                 # Extract structured tables from native PDF text layer (word coords)
                 page_tables: list = []
+                # Group title from the previous page's bottom applies here only.
+                prev_group, carry_group = carry_group, ""
                 if text and not used_ocr and not garbled_layer and looks_like_table(text):
                     try:
-                        from .pdf_table_words import extract_tables
-                        page_tables = extract_tables(page.get_text("words"))
+                        from .pdf_table_words import extract_tables, trailing_group
+                        words = page.get_text("words")
+                        page_tables = extract_tables(words, carry_group=prev_group)
+                        carry_group = trailing_group(words)
                     except Exception as exc:  # noqa: BLE001
                         logger.debug(
                             "Words-based table extraction failed for page %d: %s",
@@ -232,6 +237,8 @@ class DocumentParser(Parser):
                         # Units/currency stated elsewhere on the page still apply.
                         if context is not None:
                             table_meta["table_context"] = metadata["table_context"]
+                        if table.row_groups:
+                            table_meta["row_groups"] = table.row_groups
                         blocks.append(TextBlock(text=table.to_markdown(), metadata=table_meta))
                 # Embedded figures only when the page is not text-rich (its text
                 # is already in the layer) and was not OCR'd as a whole (a scanned
