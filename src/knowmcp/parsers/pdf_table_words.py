@@ -152,6 +152,38 @@ def table_cells(header: list[str], rows: list[list[str]]):
             yield (row_idx, col_idx, row_label, col_label, value)
 
 
+_UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+
+
+def split_markdown_row(line: str) -> list[str]:
+    """Cells of one ``| a | b |`` Markdown row (``\\|`` stays a literal pipe)."""
+    parts = _UNESCAPED_PIPE.split(line.strip())
+    return [p.strip().replace(r"\|", "|") for p in parts[1:-1]]
+
+
+def parse_markdown_table(text: str) -> tuple[list[str], list[list[str]]] | None:
+    """``(header, rows)`` of a Markdown table; non-``|`` lines (context) are skipped."""
+    lines = [ln for ln in text.split("\n") if ln.strip().startswith("|")]
+    if len(lines) < 3:  # header + separator + at least one row
+        return None
+    return split_markdown_row(lines[0]), [split_markdown_row(ln) for ln in lines[2:]]
+
+
+def markdown_table_labels(text: str) -> tuple[list[str], list[str]]:
+    """Distinct row and column labels of the value cells, in table order."""
+    parsed = parse_markdown_table(text)
+    if parsed is None:
+        return [], []
+    rows: dict[str, None] = {}
+    cols: dict[str, None] = {}
+    for _, _, row_label, col_label, _ in table_cells(*parsed):
+        if row_label:
+            rows[row_label] = None
+        if col_label:
+            cols[col_label] = None
+    return list(rows), list(cols)
+
+
 def find_regions(rows: list[WordRow], *, max_header_rows: int = 3, min_rows: int = 3,
                  max_row_gap: float = 3.0) -> list[tuple[int, int, int]]:
     """Return ``(start, header_end, end)`` for runs of table rows.

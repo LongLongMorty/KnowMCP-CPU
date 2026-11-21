@@ -95,3 +95,17 @@ def test_index_stage_times_do_not_depend_on_progress(app, corpus):
     assert all(value >= 0 for value in stats.phase_seconds.values())
     assert sum(stats.phase_seconds.values()) <= stats.elapsed_seconds + 0.003
     assert {args[2] for args in reports} == {"parse", "embed"}
+
+
+def test_citation_location_exposes_table_fields():
+    from knowmcp.models import ContentType, SearchResult
+
+    result = SearchResult(
+        id="c1", text="t", score=1.0, collection="c", source_path="a.pdf",
+        relative_path="a.pdf", content_type=ContentType.DOCUMENT, chunk_index=0,
+        metadata={"kind": "pdf_table", "page": 2, "table_index": 1,
+                  "row_labels": ["合计"], "col_labels": ["期末"], "table_header": "x"},
+    )
+    assert result.citation["location"] == {
+        "page": 2, "table_index": 1, "row_labels": ["合计"], "col_labels": ["期末"],
+    }

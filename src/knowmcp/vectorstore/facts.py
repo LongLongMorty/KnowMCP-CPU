@@ -8,12 +8,9 @@ within the whole table, not just the chunk.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
-from ..parsers.pdf_table_words import is_amount, table_cells
-
-_UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+from ..parsers.pdf_table_words import is_amount, parse_markdown_table, table_cells
 
 
 @dataclass(slots=True)
@@ -28,11 +25,6 @@ class Fact:
     value_text: str
     value_num: float | None
     unit: str | None
-
-
-def _split_row(line: str) -> list[str]:
-    parts = _UNESCAPED_PIPE.split(line.strip())
-    return [p.strip().replace(r"\|", "|") for p in parts[1:-1]]
 
 
 def parse_number(text: str) -> float | None:
@@ -53,11 +45,10 @@ def parse_number(text: str) -> float | None:
 def facts_from_chunk(chunk_id: str, text: str, metadata: dict) -> list[Fact]:
     if metadata.get("kind") != "pdf_table":
         return []
-    lines = [ln for ln in text.split("\n") if ln.strip().startswith("|")]
-    if len(lines) < 3:  # header + separator + at least one row
+    parsed = parse_markdown_table(text)
+    if parsed is None:
         return []
-    header = _split_row(lines[0])
-    rows = [_split_row(ln) for ln in lines[2:]]
+    header, rows = parsed
     table_rows = metadata.get("table_rows") or [0, len(rows)]
     first_row = int(table_rows[0])
     unit = (metadata.get("table_context") or {}).get("unit")

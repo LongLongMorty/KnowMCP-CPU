@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..parsers.base import TextBlock
+from ..parsers.pdf_table_words import markdown_table_labels
 from ..parsers.table_context import render_context_header
 
 
@@ -48,6 +49,17 @@ class ChunkSplitter:
         return chunks
 
     def split_block(self, block: TextBlock) -> list[SplitChunk]:
+        chunks = self._split_block(block)
+        if block.metadata.get("kind") == "pdf_table":
+            # Labels of the rows/columns this chunk holds (a split table's
+            # chunks each list only their own rows), surfaced in citations.
+            for chunk in chunks:
+                row_labels, col_labels = markdown_table_labels(chunk.text)
+                chunk.metadata["row_labels"] = row_labels
+                chunk.metadata["col_labels"] = col_labels
+        return chunks
+
+    def _split_block(self, block: TextBlock) -> list[SplitChunk]:
         text = block.text
         header = ""
         if self._table_context_header:

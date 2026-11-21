@@ -100,20 +100,16 @@ def main():
                     stats["has_page"] += 1
                     if evidence.get("page") == loc.get("page"):
                         stats["page_match"] += 1
-
-            # Check metadata for table_index, row_labels, col_labels
-            meta = top.metadata or {}
-            if "table_index" in meta:
-                stats["has_table_index"] += 1
-            if "row_labels" in meta:
-                stats["has_row_labels"] += 1
-            if "col_labels" in meta:
-                stats["has_col_labels"] += 1
+                if loc.get("table_index") is not None:
+                    stats["has_table_index"] += 1
+                if loc.get("row_labels"):
+                    stats["has_row_labels"] += 1
+                if loc.get("col_labels"):
+                    stats["has_col_labels"] += 1
 
             # Col match (only 1 question has col in evidence)
-            if evidence.get("col") and "col_labels" in meta:
-                col_labels = meta["col_labels"]
-                if evidence["col"] in col_labels:
+            if evidence.get("col") and loc.get("col_labels"):
+                if evidence["col"] in loc["col_labels"]:
                     stats["col_match"] += 1
 
         print("\n=== Retrieval Performance ===")
@@ -122,9 +118,9 @@ def main():
 
         print("\n=== Citation Field Coverage ===")
         print(f"citation.location.page: {stats['has_page']}/{stats['total']} ({stats['has_page']*100/stats['total']:.1f}%)")
-        print(f"metadata.table_index: {stats['has_table_index']}/{stats['total']} ({stats['has_table_index']*100/stats['total']:.1f}%)")
-        print(f"metadata.row_labels: {stats['has_row_labels']}/{stats['total']} ({stats['has_row_labels']*100/stats['total']:.1f}%)")
-        print(f"metadata.col_labels: {stats['has_col_labels']}/{stats['total']} ({stats['has_col_labels']*100/stats['total']:.1f}%)")
+        print(f"citation.location.table_index: {stats['has_table_index']}/{stats['total']} ({stats['has_table_index']*100/stats['total']:.1f}%)")
+        print(f"citation.location.row_labels: {stats['has_row_labels']}/{stats['total']} ({stats['has_row_labels']*100/stats['total']:.1f}%)")
+        print(f"citation.location.col_labels: {stats['has_col_labels']}/{stats['total']} ({stats['has_col_labels']*100/stats['total']:.1f}%)")
 
         print("\n=== Match with Evidence ===")
         print(f"Page match (top-1): {stats['page_match']}/{stats['total']} ({stats['page_match']*100/stats['total']:.1f}%)")
