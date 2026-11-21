@@ -417,7 +417,7 @@ def extract_tables(words, *, y_tol: float = 3.0, cell_gap: float | None = None,
         # find_regions did not take it as a header row).
         floor = regions[n - 1][2] if n else 0
         above = rows[start - 1] if start > floor else None
-        lead = _lead_group(above, rows[start], bounds, body)
+        lead = _lead_group(above, rows[start], bounds, body, _median_pitch(data))
         if not lead and n == 0 and start <= _PAGE_TOP_ROWS:
             lead = carry_group
         tables.append(PdfTable(header=header, rows=body, header_rows=header_end - start,
@@ -447,21 +447,27 @@ def _group_column_layout(body: list[list[str]]) -> bool:
                               for r in data)
 
 
+def _median_pitch(rows: list[WordRow]) -> float:
+    pitches = sorted(b.y_center - a.y_center for a, b in zip(rows, rows[1:], strict=False))
+    return pitches[len(pitches) // 2] if pitches else 0.0
+
+
 def _lead_group(above: WordRow | None, first: WordRow, bounds: list[float],
-                body: list[list[str]]) -> str:
+                body: list[list[str]], pitch: float, max_row_gap: float = 3.0) -> str:
     """Group title on the row right above the table (e.g. "应收账款").
 
     Only in the group-column layout, only a single cell that lands in column 0,
-    and only within two row pitches of the first table row.
+    and no farther above the first table row than ``max_row_gap`` times the
+    data rows' median pitch (the same tolerance as :func:`find_regions`).
     """
     if above is None or len(above.cells) != 1 or not _group_column_layout(body):
         return ""
     cell = above.cells[0]
     if _column_of((cell.x0 + cell.x1) / 2, bounds) != 0 or is_amount(cell.text):
         return ""
-    gap = first.y_center - above.y_center
-    # Assume normal row pitch ~= gap itself as a fallback (only two rows).
-    return _escape(cell.text) if gap <= 30 else ""
+    if pitch <= 0 or first.y_center - above.y_center > max_row_gap * pitch:
+        return ""
+    return _escape(cell.text)
 
 
 def row_groups(body: list[list[str]], lead: str = "") -> list[str]:

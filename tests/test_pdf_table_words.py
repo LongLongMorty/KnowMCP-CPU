@@ -127,3 +127,117 @@ def test_table_cells_skips_label_and_empty():
         (0, 2, "1年以内", "期初余额", "180,032,578.58"),
         (1, 2, "合计", "期初余额", "14,971,288.67"),
     ]
+
+
+def test_row_groups_chinese_numbering():
+    """Section rows with Chinese numbering ('二.') group subsequent rows."""
+    from knowmcp.parsers.pdf_table_words import row_groups
+    body = [
+        ["二. 累计折旧", ""],
+        ["本期计提", "120.00"],
+        ["本期减少", "10.00"],
+    ]
+    groups = row_groups(body)
+    assert groups == ["累计折旧", "累计折旧", "累计折旧"]
+
+
+def test_row_groups_continuation_row():
+    """Short CJK row after numbered section joins the group name."""
+    from knowmcp.parsers.pdf_table_words import row_groups
+    body = [
+        ["二. 累计", ""],
+        ["折旧", ""],
+        ["本期计提", "120.00"],
+    ]
+    groups = row_groups(body)
+    assert groups == ["累计", "累计折旧", "累计折旧"]
+
+
+def test_row_groups_col0_layout():
+    """Group-column layout: col0 empty, labels in col1, groups in col0."""
+    from knowmcp.parsers.pdf_table_words import row_groups
+    body = [
+        ["应收账款", ""],
+        ["", "公司A", "100.00"],
+        ["", "公司B", "200.00"],
+        ["其他应收款", ""],
+        ["", "公司C", "50.00"],
+    ]
+    groups = row_groups(body, lead="")
+    assert groups == ["应收账款", "应收账款", "应收账款", "其他应收款", "其他应收款"]
+
+
+def test_row_groups_with_lead():
+    """Lead group from cross-page carry applies until first numbered group."""
+    from knowmcp.parsers.pdf_table_words import row_groups
+    body = [
+        ["1．期初余额", "100.00"],
+        ["2．本期增加", "20.00"],
+        ["二. 累计折旧", ""],
+        ["本期计提", "30.00"],
+    ]
+    groups = row_groups(body, lead="账面原值")
+    assert groups == ["账面原值", "账面原值", "累计折旧", "累计折旧"]
+
+
+def test_trailing_group_detects_dangling_section():
+    """Page ending with header + numbered group row returns the group title."""
+    from knowmcp.parsers.pdf_table_words import trailing_group
+    # Simulate words: header row + "一. 账面" + "原值" (continuation)
+    words = [
+        # Row pitch 20 > cell_gap 8, so rows are not merged as wrapped text;
+        # "一." and "账面" are 3 apart, so they form one cell.
+        (50, 100, 70, 108, "项目"),
+        (150, 100, 200, 108, "房屋建筑物"),
+        (250, 100, 270, 108, "合计"),
+        (50, 120, 60, 128, "一."),
+        (63, 120, 80, 128, "账面"),
+        (50, 140, 67, 148, "原值"),
+    ]
+    title = trailing_group(words, y_tol=3.0, cell_gap=8.0)
+    assert title == "账面原值"
+
+
+def test_trailing_group_rejects_data_rows():
+    """No group returned when data rows (with values) follow the label."""
+    from knowmcp.parsers.pdf_table_words import trailing_group
+    words = [
+        (50, 100, 70, 108, "项目"),
+        (150, 100, 170, 108, "金额"),
+        (50, 120, 60, 128, "二."),
+        (63, 120, 80, 128, "累计"),
+        (50, 140, 84, 148, "本期计提"),
+        (150, 140, 180, 148, "120.00"),
+    ]
+    title = trailing_group(words, y_tol=3.0, cell_gap=8.0)
+    assert title == ""
+
+
+def _group_column_words(title_y: float):
+    """008.pdf layout: group titles in col 0, data labels in col 1, pitch 20.
+
+    "应收账款" sits at ``title_y`` above the table; "其他应收款" is a second
+    group row inside the body.
+    """
+    words = [(50, title_y, 90, title_y + 8, "应收账款")]
+    body = (("公司A", "100.00"), ("公司B", "200.00"), None, ("公司C", "300.00"))
+    for k, item in enumerate(body):
+        y = 100 + 20 * k
+        if item is None:
+            words.append((50, y, 95, y + 8, "其他应收款"))
+        else:
+            words += [(120, y, 150, y + 8, item[0]), (250, y, 280, y + 8, item[1])]
+    return words
+
+
+def test_lead_group_above_group_column_table():
+    from knowmcp.parsers.pdf_table_words import extract_tables
+    [table] = extract_tables(_group_column_words(80), cell_gap=8.0)
+    assert table.row_groups == ["应收账款", "应收账款", "其他应收款", "其他应收款"]
+
+
+def test_lead_group_too_far_above_is_ignored():
+    from knowmcp.parsers.pdf_table_words import extract_tables
+    # 100 above the first row = 5x the pitch, beyond the 3x tolerance.
+    [table] = extract_tables(_group_column_words(0), cell_gap=8.0)
+    assert table.row_groups == ["", "", "其他应收款", "其他应收款"]
