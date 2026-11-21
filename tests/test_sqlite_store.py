@@ -435,3 +435,31 @@ def test_lookup_facts_normalizes_whitespace(store):
     # Query with ASCII hyphen matches "1－2 年" (fullwidth hyphen normalized to ASCII)
     hits = store.lookup_facts("c", "1-2年", "期末余额")
     assert [h["value"] for h in hits] == ["50"]
+
+
+def test_lookup_facts_multi_part_terms(store):
+    """"/"-separated parts must each appear in the label (any order)."""
+    text = ("| 类别 | 期末余额 坏账准备 金额 | 期初余额 坏账准备 金额 |\n|---|---|---|\n"
+            "| 合计 | 32,239,502.30 | 30,650,191.70 |\n| 单项计提 | 7,586,126.44 | 4,881,245.42 |")
+    store.upsert([_chunk(0, source="a.pdf", text=text,
+                         meta={"kind": "pdf_table", "page": 1, "table_index": 0,
+                               "table_rows": [0, 2]})], [_vec(1)])
+    hits = store.lookup_facts("c", "合计", "期末/坏账准备")
+    assert [h["value"] for h in hits] == ["32,239,502.30"]
+    # Short (LIKE) and long (trigram) parts combine; order does not matter
+    assert [h["value"] for h in store.lookup_facts("c", "合计", "坏账准备/期初")] == ["30,650,191.70"]
+    # Every part must match: no column has both 期末 and 期初
+    assert store.lookup_facts("c", "合计", "期末/期初") == []
+    # Empty parts (leading/trailing/double "/") are ignored
+    assert len(store.lookup_facts("c", "/合计/", "期末//坏账")) == 1
+
+
+def test_lookup_facts_group_path_row(store):
+    """A grouped row label "累计折旧/本期计提" matches both its parts."""
+    text = "| 项目 | 合计 |\n|---|---|\n| 本期计提 | 120.00 |"
+    store.upsert([_chunk(0, source="a.pdf", text=text,
+                         meta={"kind": "pdf_table", "page": 1, "table_index": 0,
+                               "table_rows": [0, 1], "row_groups": ["累计折旧"]})], [_vec(1)])
+    assert [h["value"] for h in store.lookup_facts("c", "累计折旧/本期计提", "")] == ["120.00"]
+    assert [h["value"] for h in store.lookup_facts("c", "本期计提", "合计")] == ["120.00"]
+    assert store.lookup_facts("c", "账面原值/本期计提", "") == []

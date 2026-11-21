@@ -13,6 +13,39 @@ test, so it applies to any native PDF, not to a particular report layout:
 4. ``column_bounds``: vertical whitespace channels of a region's cell spans.
 5. ``header_row_count``: leading region rows without amount-like cells.
 6. ``render_markdown``: cells mapped to columns -> Markdown table.
+
+Group rows (``row_groups`` / ``trailing_group``) are the exception: they are
+heuristics tuned on Chinese financial statements (pilot files 006-008.pdf).
+
+Known limitations
+-----------------
+Group rows:
+
+- Only Chinese section numbering ("一." / "二、" / "（一）") marks a group row
+  inside the body.  Arabic numbering ("1．期初余额") is treated as an ordinary
+  row, because in these reports such rows carry values.
+- Un-numbered group rows are recognised only in the group-column layout
+  (data rows keep column 0 empty, labels in column 1), e.g. "应收账款" over
+  per-company rows.  An un-numbered title above an ordinary table is ignored.
+- One group level only: a nested "（一）" under "一." replaces it, it does not
+  build "一/（一）".
+- Cross-page carry: only a title the previous page ends with (after a
+  multi-cell header row, before any data row, footer "第 N 页" skipped), and
+  only into the first table within ``_PAGE_TOP_ROWS`` rows of the next page.
+  Footers in other languages are not recognised.
+
+Tables:
+
+- Multi-row column headers are flattened per column (``_header_labels``); when
+  spanning cells do not line up with the data columns their words can land in
+  the wrong columns (e.g. 008.pdf "关联租赁情况").
+- Text-only tables are not detected: ``find_regions`` needs a numeric cell
+  in each data row.  E.g. 001.pdf "表1 国内外智能体开发工具与平台"
+  (公司名称 | 工具名称 | 国别 | 功能, all text) yields no table and no facts;
+  questions such as "属于美国的产品有多少个" also need counting rows, which
+  facts lookup does not do.
+- Section titles and table names ("固定资产情况表") are not part of any table.
+- Scanned / OCR'd pages and garbled text layers are skipped by the caller.
 """
 
 from __future__ import annotations

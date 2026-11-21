@@ -20,7 +20,6 @@ from knowmcp.indexing import IndexPipeline, IndexState
 from knowmcp.rerank import build_reranker
 from knowmcp.services import FactsService, RetrievalService
 from knowmcp.vectorstore import SearchMode, SqliteVectorStore
-from knowmcp.vectorstore.sqlite_store import _label_key
 
 DS = ROOT / "data/multimodal_table_recognition"
 
@@ -42,7 +41,7 @@ def main():
     pilot = [json.loads(x) for x in (DS / "answers.pilot.jsonl").open(encoding="utf-8")]
     cases = [q for q in pilot if q["source_type"] == "native_pdf"]
     cases_with_row = [q for q in cases if q.get("evidence", {}).get("row")]
-    print(f"=== B.4 Facts Table Evaluation ===\n")
+    print("=== B.4 Facts Table Evaluation ===\n")
     print(f"Pilot native_pdf questions: {len(cases)}")
     print(f"Questions with row labels: {len(cases_with_row)}\n")
 
@@ -100,27 +99,22 @@ def main():
             facts_has_row = len(facts_results) > 0
 
             # Method 3: Facts strict (decomposed + file match)
+            # A cell matches when every part appears in its row or column label.
+            # The gold path does not say where the row/column boundary falls
+            # ("合计/期末/坏账准备" vs "累计折旧/本期计提/合计"), so try each
+            # split: parts[:k] against row_label, parts[k:] against col_label.
+            # source= keeps other files' "合计" rows from filling the limit.
             parts = decompose_label(target_row)
-            facts_strict = False
-            if parts:
-                # Query with first part, check all parts and file
-                candidates = facts_service.lookup(
+            facts_strict = any(
+                facts_service.lookup(
                     collection="pilot",
-                    row=parts[0],
-                    col="",
-                    limit=20,
+                    row="/".join(parts[:k]),
+                    col="/".join(parts[k:]),
+                    source=target_file,
+                    limit=1,
                 )
-                # Match: all parts appear in row/col labels (normalized), correct file
-                for fact in candidates:
-                    cite = fact["citation"]
-                    if target_file not in cite["source_path"]:
-                        continue
-                    row_key = _label_key(cite["row_label"] or "")
-                    col_key = _label_key(cite["col_label"] or "")
-                    combined = row_key + col_key
-                    if all(_label_key(p) in combined for p in parts):
-                        facts_strict = True
-                        break
+                for k in range(len(parts), -1, -1)
+            ) if parts else False
 
             if vector_has_row:
                 vector_row_hits += 1
@@ -150,18 +144,18 @@ def main():
         print("SUMMARY")
         print(f"{'='*60}")
         print(f"Total questions with row labels: {total}\n")
-        print(f"Baseline (vector search top-5):")
+        print("Baseline (vector search top-5):")
         print(f"  Row text coverage: {vector_row_hits}/{total} ({vector_row_hits/total*100:.1f}%)")
-        print(f"\nWith facts lookup (original):")
+        print("\nWith facts lookup (original):")
         print(f"  Row label coverage: {facts_row_hits}/{total} ({facts_row_hits/total*100:.1f}%)")
         print(f"  Improvement: {facts_row_hits - vector_row_hits:+d} ({(facts_row_hits-vector_row_hits)/total*100:+.1f}pp)")
-        print(f"\nWith facts lookup (strict: decomposed + file match):")
+        print("\nWith facts lookup (strict: decomposed + file match):")
         print(f"  Row label coverage: {facts_strict_hits}/{total} ({facts_strict_hits/total*100:.1f}%)")
         print(f"  Improvement: {facts_strict_hits - vector_row_hits:+d} ({(facts_strict_hits-vector_row_hits)/total*100:+.1f}pp)\n")
 
         # Baseline expectation check
         if abs(vector_row_hits / total - 0.257) < 0.05:
-            print(f"✅ Vector baseline matches B.0 (25.7%)")
+            print("✅ Vector baseline matches B.0 (25.7%)")
         else:
             print(f"⚠️  Vector baseline differs from B.0 ({vector_row_hits}/{total} vs 9/35)")
 

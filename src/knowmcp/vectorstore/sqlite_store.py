@@ -805,20 +805,26 @@ class SqliteVectorStore(VectorStore):
         Labels and terms are compared after NFKC + whitespace removal
         (``_label_key``), so "1年以内" matches "1 年以内" and "1-2年" matches
         "1－2 年" (fullwidth hyphen normalized to ASCII).
+
+        ``row`` / ``col`` may hold several "/"-separated parts, each of which
+        must appear in that label: col="期末/坏账准备" matches the column
+        "期末余额 坏账准备 金额".  A group path such as "累计折旧/本期计提"
+        still matches the row label it came from.
         """
         limit = max(1, min(int(limit), 50))
         where = ["f.collection = ?"]
         params: list = [collection]
         match_terms = []
         for column, raw in (("row_label", row), ("col_label", col)):
-            term = _label_key(raw)
-            if not term:
-                continue
-            if self._facts_fts and len(term) >= 3:
-                match_terms.append(f'{column}:"{term.replace(chr(34), chr(34) * 2)}"')
-            else:
-                where.append(f"label_key(f.{column}) LIKE ? ESCAPE '\\'")
-                params.append(f"%{_like_escape(term)}%")
+            for part in (raw or "").split("/"):
+                term = _label_key(part)
+                if not term:
+                    continue
+                if self._facts_fts and len(term) >= 3:
+                    match_terms.append(f'{column}:"{term.replace(chr(34), chr(34) * 2)}"')
+                else:
+                    where.append(f"label_key(f.{column}) LIKE ? ESCAPE '\\'")
+                    params.append(f"%{_like_escape(term)}%")
         if match_terms:
             where.append("f.id IN (SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?)")
             params.append(" AND ".join(match_terms))
