@@ -28,7 +28,7 @@ from ..services.web import WebFetcher
 from ..vectorstore.base import VectorStore
 from .cpu_priority import indexing_priority
 from .memory_guard import check_memory
-from .precedence import extract_precedence_cues
+from .precedence import accounting_scope, extract_precedence_cues
 from .state import IndexState
 
 logger = get_logger(__name__)
@@ -776,10 +776,15 @@ class IndexPipeline:
             candidate.file_hash,
         )
 
-        # Attach precedence metadata to every chunk
-        if precedence_dict:
-            for chunk in chunks:
+        # Attach precedence metadata to every chunk. Accounting scope is
+        # tagged per chunk: one annual report carries both 合并 and 母公司
+        # statements, so a document-level label would be wrong for half of it.
+        for chunk in chunks:
+            if precedence_dict:
                 chunk.metadata["precedence"] = precedence_dict
+            scope = accounting_scope(chunk.text)
+            if scope:
+                chunk.metadata["accounting_scope"] = scope
 
         quality = assess_text("\n".join(block.text for block in blocks))
         cap = self._settings.indexing.max_chunks_per_file

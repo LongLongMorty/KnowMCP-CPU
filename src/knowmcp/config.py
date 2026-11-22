@@ -175,6 +175,15 @@ class RetrievalSettings(BaseModel):
     # past the budget are dropped; a partially-fitting chunk is clipped and flagged
     # `truncated=True`.
     max_response_chars: int = 12_000
+    # Clue Diversity Slots: how many of the returned chunks must carry a
+    # document-override cue (priority_clause, deprecates, time_window, or
+    # a restatement cue such as 追溯重述/更正公告). When fewer than this many
+    # cue-bearing chunks land in top-K naturally, the best-ranked cue-bearing
+    # candidate outside top-K is promoted into the last slot, one per distinct
+    # source, without displacing position 1. Default 0 = feature off.
+    # Enable for financial document collections to prevent 旧版大文件 from
+    # crowding out 更正公告/调整公告 at the retrieval stage.
+    clue_slots: int = 0
 
 
 class WebSettings(BaseModel):

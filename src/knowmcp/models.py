@@ -130,6 +130,8 @@ class SearchResult(BaseModel):
         }
         if "precedence" in self.metadata:
             cit["precedence"] = self.metadata["precedence"]
+        if "accounting_scope" in self.metadata:
+            cit["accounting_scope"] = self.metadata["accounting_scope"]
         return cit
 
 

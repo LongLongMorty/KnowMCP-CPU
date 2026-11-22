@@ -31,6 +31,11 @@ class PrecedenceCues:
     disclaimer_clause: str | None = None  # "仅供参考..." (truncated to 200 chars)
     time_window: tuple[str, str] | None = None  # (start, end) ISO datetime strings
     scope_keywords: list[str] = field(default_factory=list)  # e.g. ["技术部", "驻场"]
+    # Finance, non-hierarchical: audit / restatement status phrases found in
+    # the text, in _AUDIT_CUES order (e.g. ["未经审计"], ["会计差错更正"]).
+    # Several may co-occur (an annual report can mention both); the agent
+    # weighs them, the extractor does not pick one.
+    audit_cues: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -58,7 +63,34 @@ _TYPE_KEYWORDS = [
     "正式规章", "红头文件", "补充协议", "主合同", "劳动合同", "司法解释",
     "官方年报", "审计报告", "券商研报", "媒体榜单", "应急预案", "技术规范",
     "员工手册", "FAQ", "飞书", "Wiki", "备忘", "聊天记录", "非正式",
+    # Finance: statutory disclosure vs marketing material, report kinds.
+    "基金合同", "招募说明书", "产品资料概要", "托管协议",
+    "宣传推介材料", "推介材料", "产品一页纸", "路演材料",
+    "业绩快报", "业绩预告", "年度报告", "半年度报告", "季度报告", "更正公告",
 ]
+
+# Audit / restatement status. Restatement phrases come first: a correction
+# notice published later can overturn figures in an earlier audited report.
+RESTATEMENT_CUES = ("会计差错更正", "前期差错更正", "追溯重述", "更正公告", "更正后")
+_AUDIT_CUES = (*RESTATEMENT_CUES, "未经审计", "标准无保留意见", "经审计")
+
+# Accounting scope is per chunk, not per document: one annual report holds
+# both the consolidated and the parent-company statements.
+_STATEMENTS = r"(?:资产负债表|利润表|现金流量表|所有者权益变动表|股东权益变动表|财务报表|报表|口径)"
+_SCOPE_PATTERNS = (
+    ("合并", re.compile(rf"合并{_STATEMENTS}")),
+    ("母公司", re.compile(rf"母公司{_STATEMENTS}")),
+    ("扣非", re.compile(r"扣除非经常性损益|扣非")),
+)
+
+
+def accounting_scope(text: str) -> list[str]:
+    """Accounting scope labels named in one chunk: 合并 / 母公司 / 扣非.
+
+    Only statement-level phrases count ("合并利润表", "母公司口径"), so
+    "合并范围" or "企业合并" do not tag a chunk as consolidated.
+    """
+    return [label for label, pattern in _SCOPE_PATTERNS if pattern.search(text)]
 
 
 def extract_precedence_cues(blocks: list[TextBlock]) -> PrecedenceCues:
@@ -121,6 +153,9 @@ def extract_precedence_cues(blocks: list[TextBlock]) -> PrecedenceCues:
     # Disclaimer clause
     disclaimer_patterns = [
         r"仅供[^，。]{0,20}参考",
+        # Fund marketing material: "不构成投资建议…以基金合同、招募说明书为准"
+        r"不构成[^，。]{0,10}建议",
+        r"具体以[^，。]{1,30}为准",
         r"请以[^，。]{1,30}为准",
         r"不承担[^，。]{0,20}责任",
         r"本[^，]{1,20}不作为[^，。]{0,30}依据",
@@ -158,6 +193,24 @@ def extract_precedence_cues(blocks: list[TextBlock]) -> PrecedenceCues:
             if len(part) >= 2:
                 cues.scope_keywords.append(part)
 
+    cues.audit_cues = [cue for cue in _AUDIT_CUES if cue in stripped]
+    # "未经审计" contains "经审计"; do not also report the latter for it.
+    if "未经审计" in cues.audit_cues and "经审计" in cues.audit_cues \
+            and stripped.count("经审计") == stripped.count("未经审计"):
+        cues.audit_cues.remove("经审计")
     return cues
+
+
+def has_override_cue(metadata: dict) -> bool:
+    """True when a chunk's document claims to override others: an explicit
+    priority clause, a deprecation, a time window, or a restatement notice.
+
+    Used by retrieval to keep at least one such chunk in the returned set.
+    """
+    cues = metadata.get("precedence") or {}
+    return bool(
+        cues.get("priority_clause") or cues.get("deprecates") or cues.get("time_window")
+        or any(cue in RESTATEMENT_CUES for cue in cues.get("audit_cues") or ())
+    )
 
 

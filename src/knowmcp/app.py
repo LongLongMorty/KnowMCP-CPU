@@ -50,6 +50,7 @@ class App:
             near_dedup=settings.retrieval.near_dedup,
             max_limit=settings.retrieval.max_limit,
             max_response_chars=settings.retrieval.max_response_chars,
+            clue_slots=settings.retrieval.clue_slots,
         )
         self.watcher = FileWatcher(
             settings.watch, self.pipeline, tasks=get_task_manager()

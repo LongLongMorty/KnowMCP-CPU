@@ -7,6 +7,7 @@ from difflib import SequenceMatcher
 
 from ..embeddings.base import EmbeddingProvider
 from ..filters import merge_filters, parse_filter_expr
+from ..indexing.precedence import has_override_cue
 from ..models import ContentType, SearchFilter, SearchResult
 from ..rerank import NoopReranker, Reranker
 from ..vectorstore.base import SearchMode, VectorStore
@@ -48,6 +49,7 @@ class RetrievalService:
         max_limit: int = 20,
         max_response_chars: int = 12_000,
         near_dedup: bool = False,
+        clue_slots: int = 0,
     ) -> None:
         self._embedding = embedding
         self._store = store
@@ -58,6 +60,7 @@ class RetrievalService:
         self._max_limit = max(0, max_limit)
         self._max_response_chars = max(0, max_response_chars)
         self._near_dedup = near_dedup
+        self._clue_slots = max(0, clue_slots)
 
     @property
     def store(self) -> VectorStore:
@@ -154,6 +157,7 @@ class RetrievalService:
         else:
             ranked = sorted(results, key=lambda r: r.score, reverse=True)
         ranked = self._limit_per_source(self._dedup(ranked))
+        ranked = self._reserve_clue_slots(ranked, limit)
         return self._apply_budget(ranked[:limit])
 
     def search_many(
@@ -214,6 +218,38 @@ class RetrievalService:
                 group.append((normalized, numbers, negation))
             unique.append(result)
         return unique
+
+    def _reserve_clue_slots(
+        self, ranked: list[SearchResult], limit: int
+    ) -> list[SearchResult]:
+        """Guarantee at least ``clue_slots`` cue-bearing chunks in top-``limit``.
+
+        When fewer than ``clue_slots`` override-cue chunks land in the head
+        naturally, the best-ranked cue-bearing candidate from the tail is
+        swapped into the last slot (never position 0), one per distinct source.
+        Chunks promoted this way get ``matched_by="clue_promoted"`` so callers
+        can see they were inserted for precedence coverage, not raw relevance.
+        """
+        if self._clue_slots <= 0 or len(ranked) < 2:
+            return ranked
+        head, tail = list(ranked[:limit]), list(ranked[limit:])
+        filled = sum(1 for r in head if has_override_cue(r.metadata))
+        need = self._clue_slots - filled
+        if need <= 0:
+            return ranked
+        seen_sources = {r.source_path or r.relative_path for r in head}
+        for candidate in tail:
+            if need <= 0:
+                break
+            source = candidate.source_path or candidate.relative_path
+            if source in seen_sources or not has_override_cue(candidate.metadata):
+                continue
+            # Replace the last slot (never the top-ranked result).
+            candidate.matched_by = "clue_promoted"
+            head[-1] = candidate
+            seen_sources.add(source)
+            need -= 1
+        return head + tail[len(head) - limit:] if len(head) < limit else head
 
     def _limit_per_source(self, results: list[SearchResult]) -> list[SearchResult]:
         """Keep at most N chunks per source document (diversity)."""
