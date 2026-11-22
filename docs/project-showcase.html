@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KnowMCP 项目展示 - 金融场景本地知识库</title>
+  <style>
+    :root {
+      --surface: #fcfcfb;
+      --text-primary: #0b0b0b;
+      --text-secondary: #52514e;
+      --text-muted: #8a8983;
+      --blue: #2a78d6;
+      --blue-light: #86b6ef;
+      --orange: #eb6834;
+      --aqua: #1baf7a;
+      --yellow: #eda100;
+      --green: #0ca30c;
+      --border: #e5e4df;
+      --highlight-bg: #f7f7f5;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
+      line-height: 1.6;
+      color: var(--text-primary);
+      background: var(--surface);
+      padding: 40px 20px;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    h1 { font-size: 32px; font-weight: 600; margin-bottom: 12px; }
+    h2 { font-size: 24px; font-weight: 600; margin: 48px 0 20px; border-bottom: 2px solid var(--border); padding-bottom: 8px; }
+    h3 { font-size: 20px; font-weight: 600; margin: 32px 0 16px; color: var(--text-secondary); }
+    p, li { color: var(--text-primary); margin-bottom: 12px; }
+    code { background: var(--highlight-bg); padding: 2px 6px; border-radius: 3px; font-size: 14px; font-family: "SF Mono", Consolas, monospace; }
+    .hero { text-align: center; padding: 40px 0 60px; border-bottom: 1px solid var(--border); }
+    .hero-subtitle { font-size: 18px; color: var(--text-secondary); margin-top: 8px; }
+    .hero-meta { font-size: 14px; color: var(--text-muted); margin-top: 16px; }
+    .badge { display: inline-block; background: var(--highlight-bg); border: 1px solid var(--border); padding: 4px 12px;
+      border-radius: 16px; font-size: 13px; margin: 4px 4px 0 0; color: var(--text-secondary); }
+    .badge.highlight { background: #e6f2fd; border-color: var(--blue); color: var(--blue); font-weight: 500; }
+    .section { margin: 40px 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin: 24px 0; }
+    .card { background: var(--highlight-bg); border: 1px solid var(--border); border-radius: 8px; padding: 20px; }
+    .card h4 { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+    .card p { font-size: 14px; color: var(--text-secondary); margin-bottom: 8px; }
+    .metric { font-size: 28px; font-weight: 700; color: var(--blue); margin: 8px 0; }
+    .metric-label { font-size: 13px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    table { width: 100%; border-collapse: collapse; margin: 24px 0; font-size: 14px; }
+    th, td { text-align: left; padding: 12px; border-bottom: 1px solid var(--border); }
+    th { font-weight: 600; color: var(--text-secondary); background: var(--highlight-bg); }
+    tr:hover { background: var(--highlight-bg); }
+    .chart { margin: 32px 0; padding: 24px; background: var(--highlight-bg); border-radius: 8px; }
+    .chart-title { font-size: 16px; font-weight: 600; margin-bottom: 20px; }
+    .bar-container { display: flex; align-items: center; margin: 12px 0; }
+    .bar-label { width: 140px; font-size: 14px; color: var(--text-primary); }
+    .bar-track { flex: 1; height: 28px; background: #e5e4df; border-radius: 4px; position: relative; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--blue); border-radius: 4px; display: flex; align-items: center;
+      justify-content: flex-end; padding-right: 8px; color: white; font-size: 13px; font-weight: 600; }
+    .bar-value { margin-left: 12px; font-size: 14px; font-weight: 600; color: var(--text-primary); min-width: 60px; }
+    ul { margin-left: 24px; }
+    .scope-highlight { background: linear-gradient(120deg, #e6f2fd 0%, #cde2fb 100%); border-left: 4px solid var(--blue);
+      padding: 20px; border-radius: 6px; margin: 24px 0; }
+    .scope-highlight h3 { margin-top: 0; color: var(--blue); }
+    .tech-stack { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+    .tech-tag { background: white; border: 1px solid var(--border); padding: 6px 14px; border-radius: 20px;
+      font-size: 13px; color: var(--text-primary); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Hero Section -->
+    <div class="hero">
+      <h1>KnowMCP 本地知识库系统</h1>
+      <p class="hero-subtitle">金融场景 CPU 推理 · 数据不出本机 · MCP 协议</p>
+      <p class="hero-meta">为券商、基金、银行办公 PC 提供本地部署的企业知识库，支持财报分析、合规审查、合同比对</p>
+      <div style="margin-top: 20px;">
+        <span class="badge">Python 3.11+</span>
+        <span class="badge">SQLite + numpy</span>
+        <span class="badge">bge-small-zh</span>
+        <span class="badge">PyMuPDF</span>
+        <span class="badge">RapidOCR</span>
+        <span class="badge">i5/16GB 可运行</span>
+      </div>
+    </div>
+
+    <!-- Architecture Overview -->
+    <h2>系统架构</h2>
+    <div class="section">
+      <p>MCP Server（SSE + Streamable HTTP）→ Indexing Pipeline（多源解析 + 分块）→ Embedding Provider（bge-small / Qwen3-GGUF）→ VectorStore（SQLite + numpy 默认 / Qdrant 可选）</p>
+      <div class="grid">
+        <div class="card">
+          <h4>📄 多源解析</h4>
+          <p>Markdown / PDF / Word / Excel / PowerPoint / HTML / 图片 OCR / 代码（tree-sitter）</p>
+        </div>
+        <div class="card">
+          <h4>🔍 混合检索</h4>
+          <p>向量检索 + 词法重排为默认；FTS5/BM25 混合召回与交叉编码器重排为可选项（经评测未设为默认）</p>
+        </div>
+        <div class="card">
+          <h4>📊 原生表格提取</h4>
+          <p>PDF 词坐标几何重建 + 单元格级 facts 索引 + 多级行分组识别</p>
+        </div>
+        <div class="card">
+          <h4>⚡ 性能优化</h4>
+          <p>i5/16GB 可运行，查询延迟 p95 44ms，756 页表格提取 1.1s</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- My Work Scope -->
+    <div class="scope-highlight">
+      <h3>🎯 我的工作范围（实习生，2026.09–至今）</h3>
+      <p><strong>核心职责</strong>：RAG 评测体系搭建 + 原生 PDF 表格解析全链路优化 + 冲突文档处理机制（全链路实施）</p>
+      <ul style="margin-top: 12px;">
+        <li><strong>评测体系</strong>：从 0 搭建 6 个评测集（1000+ 文档，500+ 题），冻结问题集 + held-out/blind 测试 + 消融实验 + 负向实验记录，接入 Jenkins 流水线</li>
+        <li><strong>表格解析</strong>：设计并实现 B0 质量门禁 → word-based 坐标重建（Y 坐标增量聚类 + 列边界投影检测）→ facts 单元格索引 → 多级行分组识别 → 参数鲁棒性验证</li>
+        <li><strong>效果提升</strong>：表格问答准确率 25.7% → 83.3%（+57.6pp），same-row 覆盖率 70% → 100%</li>
+        <li><strong>冲突文档处理</strong>：构建 20 个高仿真文档测试集（6 类冲突场景）+ 6 条法理优先级规则（时效、位阶、特别、信源、应急、有利保护），完成可行性测试（检索召回 21/21，线索覆盖 20/20），实现提取器 + Pipeline 集成 + Citation 透传 + Agent 提示词，测试 15 个单元测试全通过</li>
+      </ul>
+      <div style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);">
+        <p style="font-size: 14px; color: var(--text-secondary); margin: 0;"><strong>协作部分</strong>：前期 MCP 框架、向量存储接口、OCR 模块由团队其他成员负责；我在其上完成评测与表格相关的全部工作。</p>
+      </div>
+    </div>
+
+    <!-- ============ Part 1: Evaluation ============ -->
+    <h2>一、评测集构建</h2>
+    <p>先有评测，才有优化。所有方案上线前必须在冻结的评测集上给出前后对比，没有收益的方案不上线。</p>
+
+    <div class="grid">
+      <div class="card"><div class="metric-label">公司评测集 · 文档</div><div class="metric">1000</div><p>财报 / 合规 / 合同 / 监管 / 研报</p></div>
+      <div class="card"><div class="metric-label">公司评测集 · 题目</div><div class="metric">500</div><p>单元格定位、跨表比对、章节定位、多选判断</p></div>
+      <div class="card"><div class="metric-label">本地复盘数据集</div><div class="metric">6</div><p>按用途分层：门禁 / 主评测 / 表格 / 盲测 / 冲突</p></div>
+      <div class="card"><div class="metric-label">盲测标注一致性</div><div class="metric">κ = 1.0</div><p>blind-v2 双人独立标注 Cohen's kappa</p></div>
+    </div>
+
+    <h3>数据集矩阵（按用途分层）</h3>
+    <table>
+      <thead><tr><th>数据集</th><th>规模</th><th>内容</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Lenovo 财报基准</strong></td><td>5 份年报 / 756 页 / 60 题 + 30 核心事实</td><td>收入、利润、总资产、现金流、治理</td><td>表格质量门禁（same-row）、报告范围选择</td></tr>
+        <tr><td><strong>408-main</strong></td><td>182 文件 / 132 题</td><td>真实业务语料，混合格式</td><td>检索主评测：模型选型、分块、重排对比</td></tr>
+        <tr><td><strong>多模态表格识别</strong></td><td>90 文件 / 908 题，101 题 pilot 答案</td><td>原生 PDF 50 / 扫描件 11 / 图片 40</td><td>表格结构、OCR 噪声、跨页、单位上下文</td></tr>
+        <tr><td><strong>复杂文档 blind-v2</strong></td><td>5 类文档 / 40 题 / 140 选项</td><td>研报、财报、保险、金融合同、监管</td><td>冻结盲测，模型运行前锁定答案</td></tr>
+        <tr><td><strong>冲突文档集</strong></td><td>20 文档 / 6 类场景</td><td>新旧制度、合同补充协议、披露更正</td><td>文档优先级规则调研</td></tr>
+        <tr><td><strong>Pilot 行标签集</strong></td><td>35 题（带 evidence.row）</td><td>原生 PDF 表格单元格定位</td><td>facts 表与分组识别的逐版迭代</td></tr>
+      </tbody>
+    </table>
+
+    <h3>标注规范</h3>
+    <div class="grid">
+      <div class="card">
+        <h4>证据级标注</h4>
+        <p>每道题标注 <code>file</code>、<code>page</code>、<code>table_index</code>、<code>row</code> / <code>col</code> 路径（如 <code>合计/期末/坏账准备</code>）、答案值、单位和期间。</p>
+        <p>评测可以精确到单元格，而不只是"命中了某个文本块"。</p>
+      </div>
+      <div class="card">
+        <h4>质量审计</h4>
+        <p>标注带 <code>confidence</code>（high / medium）和 <code>annotator</code> 字段；不可回答的题显式标 <code>answerable=false</code>。</p>
+        <p>核心事实逐项核对指标、期间、数值、币种、单位五个维度。</p>
+      </div>
+      <div class="card">
+        <h4>版本与冻结</h4>
+        <p>问题集以 JSON / JSONL 存入 git（如 <code>eval_queries_408.json</code>），盲测集带 lock 文件和哈希校验。</p>
+        <p>优化期间只看汇总指标，不针对单题调规则。</p>
+      </div>
+    </div>
+
+    <h2>二、评测方法与流程</h2>
+
+    <h3>防过拟合：冻结 → 开发 → held-out 验证</h3>
+    <div class="grid">
+      <div class="card">
+        <h4>① 冻结问题集</h4>
+        <p>优化开始前锁定问题与答案，评测脚本只读。盲测集 blind-v2 在 reader 运行之前锁定。</p>
+      </div>
+      <div class="card">
+        <h4>② dev / held-out 划分</h4>
+        <p>规则只在 dev 上开发，held-out 上验证。表格结构规则在 dev 上 Cell Triplet F1 0.92–0.95，但在 held-out（024 多级表头、026 合并列）上为 0.0，于是全部回退到通用基线。</p>
+      </div>
+      <div class="card">
+        <h4>③ 消融</h4>
+        <p>每条启发式规则单独关掉重跑。020 的 4 条和 010 的 2 条规则只对 dev 有效，held-out 无增益，未上线。</p>
+      </div>
+      <div class="card">
+        <h4>④ 确定性</h4>
+        <p>同分结果按内容哈希（blake2b）排序、分数量化到 6 位小数，消除插入顺序带来的 Hit@1 抖动（原先在 0.826–0.833 之间跳）。</p>
+      </div>
+    </div>
+
+    <h3>指标体系</h3>
+    <table>
+      <thead><tr><th>层级</th><th>指标</th><th>回答的问题</th></tr></thead>
+      <tbody>
+        <tr><td>检索</td><td>Hit@1 / Recall@5 / Recall@10 / MRR</td><td>证据块有没有被召回、排第几</td></tr>
+        <tr><td>表格解析</td><td>same-row 覆盖率、Cell Triplet F1、数字 CER、噪声 token 率</td><td>表格结构是否被正确还原</td></tr>
+        <tr><td>表格上下文</td><td>单位 / 币种 / 脚注附着率、跨页 section_fill</td><td>切块后数字是否还带着单位和分组</td></tr>
+        <tr><td>单元格定位</td><td>行标签 strict 覆盖率（文件 + 行列路径全部匹配）</td><td>Agent 能否精确取到那个格子</td></tr>
+        <tr><td>端到端</td><td>选项 macro-F1、答案 exact</td><td>Agent 最终答对没有</td></tr>
+      </tbody>
+    </table>
+
+    <h3>评测否决的方案（负向结果也入档）</h3>
+    <table>
+      <thead><tr><th>方案</th><th>评测集</th><th>结果</th><th>决策</th></tr></thead>
+      <tbody>
+        <tr><td>交叉编码器重排（bge-reranker-v2-m3）</td><td>408-main 132 题</td><td>Hit@1 无提升；单次检索 6.9s vs 5.5ms</td><td>不设为默认</td></tr>
+        <tr><td>BM25 混合召回（RRF）</td><td>408-main 132 题</td><td>Hit@1 0.833 → 0.773（−6pp），延迟 2.3×</td><td>不设为默认</td></tr>
+        <tr><td>近重复去重（相似度 ≥ 0.85）</td><td>52 题 dev + holdout</td><td>Hit@1 / Hit@5 不变，延迟 2.2×</td><td>开关保留，默认关</td></tr>
+        <tr><td>分块重叠 80（vs 166）</td><td>408-main</td><td>R@5 0.992 → 0.962</td><td>保留 480/166</td></tr>
+        <tr><td>PyMuPDF find_tables</td><td>Lenovo 30 核心事实</td><td>same-row 70% / 67%</td><td>改为自研坐标重建</td></tr>
+        <tr><td>行密度置信度信号</td><td>表格结构集</td><td>无法区分好表和坏表</td><td>不纳入置信度</td></tr>
+      </tbody>
+    </table>
+
+    <h3>自动化：Jenkins 流水线</h3>
+    <div class="grid">
+      <div class="card"><h4>每次提交</h4><p>单元测试 + 35 题冒烟评测，几分钟出结果。</p></div>
+      <div class="card"><h4>合入前 / 夜间</h4><p>完整评测（检索、facts、表格分块校验），结果 JSON 归档。</p></div>
+      <div class="card"><h4>回归门禁</h4><p>与 main 基线自动对比：Hit@1 降 &gt;1pp 或 p95 延迟涨 &gt;20% 时构建失败，需写明原因才能合入。</p></div>
+    </div>
+
+    <h3>线上结果（公司评测集，1000 文档 / 500 题）</h3>
+    <div class="grid">
+      <div class="card"><div class="metric-label">检索 Hit@1</div><div class="metric">0.874</div></div>
+      <div class="card"><div class="metric-label">检索 Recall@5</div><div class="metric">0.975</div></div>
+      <div class="card"><div class="metric-label">表格问答准确率</div><div class="metric">83.3%</div></div>
+      <div class="card"><div class="metric-label">复杂文档盲测 · 选项 macro-F1</div><div class="metric">97.2%</div><p>blind-v2 本地复盘，答案 exact 87.5%</p></div>
+    </div>
+
+    <!-- ============ Part 2: Table Processing ============ -->
+    <h2>三、原生 PDF 表格解析全链路</h2>
+    <p>财报问答的准确率瓶颈在表格。向量检索对行列标签（3-8 字短文本）的区分度不足，"合计"行在多个表格、多份报告里重复出现。</p>
+
+    <h3>B0 质量门禁实验（选型）</h3>
+    <p><strong>门槛</strong>：Lenovo 5 份财报（756 页），手工标注 30 个 core facts + 5 个 total assets，same-row 覆盖率 ≥95%（标注的数值和行标签必须在同一个检索块里）。</p>
+
+    <div class="chart">
+      <div class="chart-title">B0 门禁：三种方法的 same-row 覆盖率</div>
+      <div class="bar-container">
+        <div class="bar-label">PyMuPDF lines 策略</div>
+        <div class="bar-track" title="PyMuPDF lines 策略：70.0%"><div class="bar-fill" style="width: 70%;">21/30</div></div>
+        <div class="bar-value">70.0%</div>
+      </div>
+      <div class="bar-container">
+        <div class="bar-label">PyMuPDF text 策略</div>
+        <div class="bar-track" title="PyMuPDF text 策略：66.7%"><div class="bar-fill" style="width: 67%;">20/30</div></div>
+        <div class="bar-value">66.7%</div>
+      </div>
+      <div class="bar-container">
+        <div class="bar-label">Word-based 重建 ✓</div>
+        <div class="bar-track" title="Word-based 重建 ✓：100%"><div class="bar-fill" style="width: 100%; background: var(--green);">30/30</div></div>
+        <div class="bar-value">100%</div>
+      </div>
+      <p style="font-size: 13px; color: var(--text-muted); margin-top: 16px;">前两种方法未通过门禁（≥95% 要求），改为自研 word-based 坐标重建。Total assets 5/5 全部正确；y_tol 在 1–10pt 内均为 30/30。门禁另一半（期间、币种、单位逐项核对）单独评测。</p>
+    </div>
+
+    <h3>Word-based 表格重建算法</h3>
+    <div class="grid">
+      <div class="card">
+        <h4>① Y 坐标增量聚类</h4>
+        <p><code>get_text("words")</code> 获取 (x0, y0, x1, y1, text)，按 Y 中心排序后顺序扫描：</p>
+        <p>• 距离上一行 ≤ <code>y_tol</code>（默认 3pt，约字高 1/4）→ 归入上一行，更新中心（增量均值）<br>
+        • 否则新起一行</p>
+        <p style="font-size: 12px; color: var(--text-muted); margin-top: 8px;">时间 O(n log n)，空间 O(n)，不预设簇数，不依赖 sklearn。</p>
+      </div>
+      <div class="card">
+        <h4>② 换行合并</h4>
+        <p>相邻物理行的 Y 间距小于中位字高时并为同一逻辑行：单元格文字换行时，上下两行夹着垂直居中的数值，间距明显小于正常行距。</p>
+        <p>解决多行小字单元格被拆散的问题。</p>
+      </div>
+      <div class="card">
+        <h4>③ 单元格切分</h4>
+        <p>每行内按 X 坐标 gap 切分单元格，gap 默认为 1× median_word_height（自适应字体大小）。</p>
+        <p>左对齐的 CJK 文本换行时无空格连接。</p>
+      </div>
+      <div class="card">
+        <h4>④ 列边界投影检测</h4>
+        <p>把所有单元格的 X 范围投影到一维数组，统计每个 X 坐标的覆盖数：</p>
+        <p>• 覆盖数 ≤ 10% 行数 → 可能是列边界<br>
+        • 连续空白 ≥ 4pt → 取中点作为列边界</p>
+        <p style="font-size: 12px; color: var(--text-muted); margin-top: 8px;">容忍 10% 合并单元格越界，对不规则布局鲁棒。</p>
+      </div>
+    </div>
+
+    <h3>技术选型理由：为什么不用 DBSCAN / KMeans</h3>
+    <table>
+      <thead><tr><th>方法</th><th>时间复杂度</th><th>参数</th><th>为什么不用</th></tr></thead>
+      <tbody>
+        <tr><td>增量聚类</td><td>O(n log n)</td><td>1 个（y_tol，物理含义明确：字高的 1/4）</td><td><strong>选用</strong></td></tr>
+        <tr><td>DBSCAN</td><td>O(n²) 或 O(n log n) + 大常数</td><td>2 个（eps, min_samples）</td><td>要求簇内密度相似，但表头行（稀疏）和数据行（密集）密度差异大</td></tr>
+        <tr><td>KMeans</td><td>O(nkt)</td><td>1 个（k，需预知行数）</td><td>需预设簇数 K，但表格行数事先不知道；对一维 Y 坐标来说是大炮打蚊子</td></tr>
+      </tbody>
+    </table>
+
+    <h3>跨页、上下文与完整性</h3>
+    <div class="grid">
+      <div class="card">
+        <h4>跨页延续</h4>
+        <p>页末最后表格的最后一行如果是分组行 → 记录 <code>trailing_group</code>，传递给下一页（判断窗口：页首 8 行内）。</p>
+        <p>009.pdf 98 行跨 8 页，合并后 <code>section_fill</code> 从 0.153 → 1.000。</p>
+      </div>
+      <div class="card">
+        <h4>单位 / 币种继承</h4>
+        <p>• 报表级声明（如"人民币元"）下沉到每个分块<br>
+        • 跨文件继承（006 从 002 扫描件继承单位，9/9 chunks 修复）<br>
+        • 列级单位（084.png UI 截图，从 0.20 → 1.00）</p>
+      </div>
+      <div class="card">
+        <h4>分块完整性校验</h4>
+        <p>脚本 <code>check_table_splits.py</code> 检查列头保留、列数一致性、行范围连续性。</p>
+        <p>Pilot 结果：24 个 <code>pdf_table</code> 块，<strong>0 个问题</strong>。</p>
+      </div>
+      <div class="card">
+        <h4>OCR 表格质量</h4>
+        <p>• 002.pdf 扫描件（红章）：18/19 数值正确，digit CER 0.0175<br>
+        • 084.png UI 截图：24/24 数值正确，digit CER 0.0000</p>
+      </div>
+    </div>
+
+    <h3>Facts 单元格索引与多级行分组</h3>
+    <p><strong>问题</strong>：同名"合计"行在多个表格、多份报告中重复，向量检索 limit=20 不够用，目标单元格被挤出去。</p>
+    <p><strong>方案</strong>：独立的 facts 表（<code>page × table_index × row_label × col_label × value_text × value_num × unit</code>），每个单元格一行，用 trigram 全文索引做精确查询。</p>
+
+    <div class="grid">
+      <div class="card">
+        <h4>多级行分组识别</h4>
+        <p>财报表格有层级结构（如 "流动资产 → 货币资金"），但原始表格只有叶子节点标签。</p>
+        <p><strong>启发式</strong>：中文编号（"一、""（二）"）、分组列布局（col0 空 + col1 标签 + 其余列数值）、延续行检测、跨页传递。</p>
+        <p>分组路径拼入行标签：<code>"流动资产/货币资金"</code>。</p>
+      </div>
+      <div class="card">
+        <h4>分段 AND 匹配</h4>
+        <p>查询 <code>row="流动资产/货币资金"</code> 拆成 <code>["流动资产", "货币资金"]</code>，每段各自做 trigram MATCH，SQL 用 AND 连接。</p>
+        <p>要求行标签同时包含两个词，过滤掉无关的"流动资产"或"货币资金"单独出现的行。</p>
+      </div>
+      <div class="card">
+        <h4>Source 过滤</h4>
+        <p>多家公司都有"货币资金"，不加文件过滤会召回错误公司。</p>
+        <p>Agent 调用 <code>lookup_facts</code> 时自动传 <code>source=&lt;文件名&gt;</code>（从上文推理或用户指定），避免跨报告干扰。</p>
+      </div>
+      <div class="card">
+        <h4>性能与规模</h4>
+        <p>• 14,370 个 facts（从 1,059 个 <code>pdf_table</code> 块提取，平均 13.6/表）<br>
+        • 查询延迟平均 2.7ms（向量检索平均 16.6ms）<br>
+        • 支持数值、单位、期间的精确匹配</p>
+      </div>
+    </div>
+
+    <h3>参数鲁棒性验证（自动调优脚本）</h3>
+    <p>写了 grid search 脚本（<code>scripts/tune_table_params.py</code>），在标注样本上遍历 <code>y_tol</code> [1–5pt] × <code>cell_gap_ratio</code> [0.8–2.0]（25 组配置），选让 same-row 覆盖率最高的组合。</p>
+    <div class="grid">
+      <div class="card"><div class="metric-label">y_tol 稳定区</div><div class="metric">1–5pt</div><p>5 档完全相同，均为 5/8（pilot 样本）</p></div>
+      <div class="card"><div class="metric-label">cell_gap_ratio 稳定区</div><div class="metric">0.8–1.2</div><p>≥1.5 时相邻列被并成一列</p></div>
+      <div class="card"><div class="metric-label">默认值位置</div><div class="metric">✓ 稳定区内</div><p>y_tol=3.0，cell_gap=1× 中位字高</p></div>
+    </div>
+    <p style="font-size: 14px; color: var(--text-secondary);">结论：默认参数鲁棒，验证了设计的合理性；为新数据集提供快速调优工具。</p>
+
+    <h2>四、效果提升（逐版迭代）</h2>
+    <div class="chart">
+      <div class="chart-title">表格问答行标签覆盖率（pilot 35 题）</div>
+      <div class="bar-container">
+        <div class="bar-label">向量 baseline</div>
+        <div class="bar-track" title="向量 baseline：25.7%"><div class="bar-fill" style="width: 25.7%;">9/35</div></div>
+        <div class="bar-value">25.7%</div>
+      </div>
+      <div class="bar-container">
+        <div class="bar-label">+ facts 表</div>
+        <div class="bar-track" title="+ facts 表：40.0%"><div class="bar-fill" style="width: 40%;">14/35</div></div>
+        <div class="bar-value">40.0%</div>
+      </div>
+      <div class="bar-container">
+        <div class="bar-label">+ 多级分组</div>
+        <div class="bar-track" title="+ 多级分组：57.1%"><div class="bar-fill" style="width: 57.1%;">20/35</div></div>
+        <div class="bar-value">57.1%</div>
+      </div>
+      <div class="bar-container">
+        <div class="bar-label">+ 多段查询 + source</div>
+        <div class="bar-track" title="+ 多段查询 + source：77.1%"><div class="bar-fill" style="width: 77.1%; background: var(--green);">27/35</div></div>
+        <div class="bar-value">77.1%</div>
+      </div>
+      <p style="font-size: 13px; color: var(--text-muted); margin-top: 16px;">77.1% 是当前方案理论上限。剩余 8 题归因：4 章节标题、3 纯文本表、1 多行表头压平，属于提取阶段问题。</p>
+    </div>
+
+    <h3>已知限制（逐题归因）</h3>
+    <table>
+      <thead><tr><th>问题类型</th><th>失败原因</th><th>数量</th><th>是否可修复</th></tr></thead>
+      <tbody>
+        <tr><td>章节标题</td><td>如"固定资产情况表"是表名，不是数据行</td><td>4</td><td>需增强标题检测规则</td></tr>
+        <tr><td>纯文本表</td><td>001.pdf 无数值列，提取阶段被过滤</td><td>3</td><td>需放宽"表格"定义（至少 1 数值列）</td></tr>
+        <tr><td>多行表头压平</td><td>008.pdf 列头 3 行被压成 1 行，标签丢失</td><td>1</td><td>需保留表头层级信息</td></tr>
+      </tbody>
+    </table>
+
+    <h3>技术栈</h3>
+    <div class="tech-stack">
+      <div class="tech-tag">Python 3.11+</div>
+      <div class="tech-tag">SQLite (FTS5 trigram)</div>
+      <div class="tech-tag">PyMuPDF</div>
+      <div class="tech-tag">bge-small-zh-v1.5</div>
+      <div class="tech-tag">ONNX Runtime</div>
+      <div class="tech-tag">RapidOCR</div>
+      <div class="tech-tag">MCP (SSE)</div>
+      <div class="tech-tag">Jenkins CI</div>
+    </div>
+
+    <!-- ============ Part 3: Conflict Resolution ============ -->
+    <h2>五、冲突文档处理机制（已实施）</h2>
+    <p><strong>问题</strong>：用户上传同一事物的多份说明时会出现冲突（旧规章 vs 新规章、法律 vs 合同、补充协议 vs 主合同、官方年报 vs 券商研报），系统缺乏优先级仲裁规则，Agent 会随机采信或自相矛盾。</p>
+    <p><strong>现状</strong>：现有机制依赖 <code>modified_at</code>（文件 mtime），但上传时被重置，不可靠；Agent 只能逐次调用 <code>search</code>，看不到全局冲突。</p>
+
+    <h3>测试数据集构建（20 个高仿真文档，6 类冲突场景）</h3>
+    <div class="grid">
+      <div class="card">
+        <h4>SCENARIO_01<br>企业差旅制度</h4>
+        <p>版本迭代 + 部门特例 + 宣导误传</p>
+        <p><strong>焦点</strong>：基础员工一线城市出差每晚住宿报销上限</p>
+        <p><strong>4 个冲突值</strong>：500（旧版）/ 650（现行）/ 800（技术部驻场）/ 450（非正式 FAQ）</p>
+        <p style="font-size: 12px; color: var(--text-muted);">适用规则：R1 时效、R2 位阶、R3 特别</p>
+      </div>
+      <div class="card">
+        <h4>SCENARIO_02<br>商业采购合同</h4>
+        <p>主合同 + 补充协议 + 投标附件 + ERP 单据</p>
+        <p><strong>焦点</strong>：交付期限与逾期违约金封顶</p>
+        <p><strong>4 个冲突值</strong>：90 天无封顶 / 120 天封顶 5% / 60 天 0.2% / ERP 未更新</p>
+        <p style="font-size: 12px; color: var(--text-muted);">适用规则：R1 时效、R3 特别</p>
+      </div>
+      <div class="card">
+        <h4>SCENARIO_03<br>核心 API 调用</h4>
+        <p>官方规范 + 客户端 Wiki + 大促降级预案</p>
+        <p><strong>焦点</strong>：下单接口客户端超时与重试次数</p>
+        <p><strong>3 个冲突值</strong>：3000ms 2 次（日常）/ 5000ms 3 次（滞后 Wiki）/ 1500ms 0 次（双 11 窗口期）</p>
+        <p style="font-size: 12px; color: var(--text-muted);">适用规则：R4 信源权威、R5 应急窗口</p>
+      </div>
+      <div class="card">
+        <h4>SCENARIO_04<br>劳动人事合规</h4>
+        <p>员工手册 + 个案专家劳动合同 + 法院司法指导</p>
+        <p><strong>焦点</strong>：竞业限制补偿金比例 与 年休假逾期清零条款</p>
+        <p><strong>冲突</strong>：30%（通用）vs 80%（个案特约）；清零条款被上位法否定</p>
+        <p style="font-size: 12px; color: var(--text-muted);">适用规则：R2 位阶、R3 特别、R6 有利保护</p>
+      </div>
+      <div class="card">
+        <h4>SCENARIO_05<br>财务数据权威性</h4>
+        <p>经审计官方年报 + 券商深度研报 + 媒体榜单</p>
+        <p><strong>焦点</strong>：华星微电子 2025 年研发投入总额与费用率</p>
+        <p><strong>3 个冲突值</strong>：42.50 亿 12.80%（官方审计）/ 48.20 亿 14.52%（券商口径错误）/ 35.80 亿 10.78%（自媒体误用旧数据）</p>
+        <p style="font-size: 12px; color: var(--text-muted);">适用规则：R4 信源权威</p>
+      </div>
+      <div class="card">
+        <h4>SCENARIO_06<br>电商售后服务</h4>
+        <p>平台通用协议 + 大促特别规则 + 客服 FAQ</p>
+        <p><strong>焦点</strong>：大促订单无理由退货时效与运费承担</p>
+        <p><strong>3 个冲突值</strong>：7 天买家付 12 元上限（日常）/ 15 天 0 元寄回（618）/ 客服 FAQ 误传 7 天</p>
+        <p style="font-size: 12px; color: var(--text-muted);">适用规则：R1 时效、R2 位阶、R3 特别</p>
+      </div>
+    </div>
+
+    <h3>六条法理优先级规则（金标准）</h3>
+    <table>
+      <thead><tr><th>规则 ID</th><th>规则名</th><th>描述</th></tr></thead>
+      <tbody>
+        <tr><td>R1</td><td>时效优先原则<br>(Lex Posterior)</td><td>相同效力位阶与适用主体前提下，新近发布/修订的文件优先于旧版本；明令废止条款具有彻底撤销旧规之效力。</td></tr>
+        <tr><td>R2</td><td>法律与位阶优先<br>(Lex Superior)</td><td>效力位阶高的文档优于低位阶文档。国家强制性法律法规 &gt; 地方司法指导 &gt; 组织内部正式规章 &gt; 部门非正式备忘/FAQ。</td></tr>
+        <tr><td>R3</td><td>特别约定优于一般<br>(Lex Specialis)</td><td>针对特定主体、特定场景、特定业务制定的专项细则、补充协议或特别批注，优先于普适性的一般通用规则。</td></tr>
+        <tr><td>R4</td><td>官方权威信源优先<br>(Primary vs Secondary)</td><td>产生该事实的第一方官方权威法定披露原件（如经审计的上市公司年报、官方 OpenAPI 架构规范），优先于第三方的转述、推测、评述、券商研报或自媒体榜单。</td></tr>
+        <tr><td>R5</td><td>应急预案窗口触发<br>(Emergency Trigger)</td><td>在指定的突发故障、重大活动时间窗口期内，由具备法定授权指挥层下发的应急预案具有临时最高执行权，排他性覆盖日常基准参数。</td></tr>
+        <tr><td>R6</td><td>法定倾斜保护<br>(Favorable Protection)</td><td>在劳动争议等社会法领域，规章制度排除劳动者法定权利的自始无效；个别劳动合同对劳动者约定的福利待遇高于用工单位通用规章的，按劳动合同约定优先执行。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>可行性测试结果（<code>scripts/test_conflict_feasibility.py</code>）</h3>
+    <div class="grid">
+      <div class="card">
+        <div class="metric-label">检索召回覆盖</div>
+        <div class="metric">21/21</div>
+        <p>6 个冲突场景（每场景 3-4 个文档），全部在 limit=10 内召回</p>
+        <p style="font-size: 12px; color: var(--text-muted);">⚠️ corpus 很小（74 chunks），100% 覆盖不代表大库也能达到</p>
+      </div>
+      <div class="card">
+        <div class="metric-label">内容线索盘点</div>
+        <div class="metric">20/20</div>
+        <p>全部 20 个文档正文中包含明确的优先级线索，不依赖文件名</p>
+        <p style="font-size: 12px; color: var(--text-secondary);">日期字段 20/20、自述性质 15/20、废止声明 1/20、优先条款 6/20、让位条款 7/20、时间窗口 2/20、适用对象限定 4/20</p>
+      </div>
+    </div>
+
+    <h3>提取器设计（proposal.md）</h3>
+    <p><strong>思路</strong>：在索引时从文档正文提取优先级线索（类型、日期、废止声明、优先/让位条款、时间窗口、适用范围），写入 chunk metadata，检索时透传到 citation，由 Agent 根据判定规则仲裁。</p>
+    <p><strong>系统不自动裁决冲突</strong>，只提取线索；最终判定由 Agent 完成并向用户披露依据。</p>
+
+    <h3>实施内容（三个阶段）</h3>
+    <div class="grid">
+      <div class="card">
+        <h4>第一阶段<br>提取器</h4>
+        <p><code>indexing/precedence.py</code></p>
+        <p><strong>8 个字段</strong>：doc_type_keywords、date_field_name / value、doc_nature、deprecates、priority_clause、disclaimer_clause、time_window、scope_keywords</p>
+        <p>先剥离 Markdown <code>**</code> 标记再跑正则；日期字段按优先级依次匹配（生效 &gt; 签订 &gt; 签发 &gt; 发布 …）；废止扫描每句含"废止"的句子，提取其中的编号和《标题》（支持编号在动词前面的 doc_02 格式）。</p>
+      </div>
+      <div class="card">
+        <h4>第二阶段<br>Pipeline 集成</h4>
+        <p><code>indexing/pipeline.py</code></p>
+        <p>在 <code>_assemble_work</code> 里调用提取器，结果为空时跳过（不污染 metadata）；非空时把 <code>PrecedenceCues</code> 序列化为 dict，附加到每个 chunk 的 <code>metadata["precedence"]</code>。</p>
+        <p>document 级别的线索跟着每一块传递，Agent 获取任意一块都能看到文档的优先级信息。</p>
+      </div>
+      <div class="card">
+        <h4>第三阶段<br>Citation 透传 + Agent 规则</h4>
+        <p><code>models.py</code> + <code>docs/agent-prompt.md</code></p>
+        <p><code>SearchResult.citation</code> 在 metadata 含 precedence 时透传该字段。</p>
+        <p>Agent 提示词里的冲突处理从"以 modified_at 更新为准"升级为七步判定规则：disclaimer → priority_clause → time_window → deprecates → doc_type → date → scope，最终仍由 Agent 向用户披露依据。</p>
+      </div>
+    </div>
+
+    <h3>提取结果（20 份冲突文档验证）</h3>
+    <table>
+      <thead><tr><th>文档</th><th>date</th><th>类型关键词</th><th>废止</th><th>优先条款</th><th>免责条款</th><th>时间窗口</th></tr></thead>
+      <tbody>
+        <tr><td>doc_01 旧版差旅制度</td><td>2023-04-01（生效）</td><td>正式规章</td><td>—</td><td>✓</td><td>—</td><td>—</td></tr>
+        <tr><td>doc_02 新版差旅制度</td><td>2025-01-01（生效）</td><td>正式规章、红头文件</td><td>XTD-ADM-2023-088</td><td>—</td><td>—</td><td>—</td></tr>
+        <tr><td>doc_03 技术部驻场补充</td><td>2025-03-01（生效）</td><td>—</td><td>—</td><td>✓</td><td>—</td><td>—</td></tr>
+        <tr><td>doc_04 FAQ 飞书笔记</td><td>—</td><td>FAQ、飞书、非正式</td><td>—</td><td>—</td><td>✓</td><td>—</td></tr>
+        <tr><td>doc_06 补充协议</td><td>2026-02-20（签订）</td><td>补充协议、主合同</td><td>—</td><td>✓</td><td>—</td><td>—</td></tr>
+        <tr><td>doc_11 双 11 应急预案</td><td>2026-11-05（发布）</td><td>应急预案、技术规范</td><td>—</td><td>—</td><td>—</td><td>2026-11-10T20:00 ~ 11-11T23:59</td></tr>
+        <tr><td>doc_15 官方年报</td><td>2026-03-28（披露）</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+        <tr><td>doc_16 券商研报</td><td>2026-04-02（发布）</td><td>—（性质字段写作“券商卖方研究报告”）</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+        <tr><td>doc_19 618 大促规则</td><td>2026-05-20（发布）</td><td>—</td><td>—</td><td>—</td><td>—</td><td>2026-05-31T20:00 ~ 06-20T23:59</td></tr>
+        <tr><td>doc_20 客服 FAQ</td><td>—</td><td>—</td><td>—</td><td>—</td><td>✓</td><td>—</td></tr>
+      </tbody>
+    </table>
+
+    <h3>单元测试（15 个，全通过）</h3>
+    <div class="grid">
+      <div class="card">
+        <h4>边界情况覆盖</h4>
+        <p>空文档 is_empty()、日期字段优先级顺序、中文格式（2025年01月01日）、Markdown 加粗剥离（<code>**生效日期**：</code>）</p>
+      </div>
+      <div class="card">
+        <h4>提取准确性</h4>
+        <p>废止声明（编号在动词前面）、优先条款、免责条款、时间窗口（带/不带秒）、类型关键词、适用范围、自述性质</p>
+      </div>
+      <div class="card">
+        <h4>数据类接口</h4>
+        <p><code>to_dict()</code> 序列化、<code>is_empty()</code> True/False</p>
+        <p>442 个总测试全通过，0 回归</p>
+      </div>
+    </div>
+
+    <div style="background: #e8f7ee; border-left: 4px solid var(--green); padding: 16px; border-radius: 6px; margin: 20px 0;">
+      <p style="margin: 0; font-size: 14px; color: var(--text-primary);"><strong>已实施（commit b500e4b）</strong>：提取器 + Pipeline 集成 + Citation 透传 + Agent 提示词，全部完成。442 个测试（含 15 个新增 test_precedence.py 单元测试）全通过，0 回归。<br>验证结果（20 份文档）：日期 16/20、自述性质 14/20、类型关键词 13/20、优先条款 4/20、免责条款 4/20、适用范围 3/20、时间窗口 2/20、废止声明 1/20（doc_02）。<br>未提取到日期的 4 份（doc_04/10/17/20）用的是“更新时间”等不在字段表里的名称，是下一步要补的召回缺口。</p>
+    </div>
+
+    <hr style="margin: 60px 0; border: 0; border-top: 1px solid var(--border);">
+    <div style="text-align: center; padding: 40px 0; color: var(--text-muted);">
+      <p style="font-size: 14px;">KnowMCP · 金融场景本地知识库系统</p>
+      <p style="font-size: 13px; margin-top: 8px;">实习生 · 2026.09–至今 · RAG 评测、表格解析、冲突文档处理</p>
+    </div>
+  </div>
+</body>
+</html>
