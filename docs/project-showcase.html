@@ -116,7 +116,7 @@
         <li><strong>评测体系</strong>：从 0 搭建 6 个评测集（1000+ 文档，500+ 题），冻结问题集 + held-out/blind 测试 + 消融实验 + 负向实验记录，接入 Jenkins 流水线</li>
         <li><strong>表格解析</strong>：设计并实现 B0 质量门禁 → word-based 坐标重建（Y 坐标增量聚类 + 列边界投影检测）→ facts 单元格索引 → 多级行分组识别 → 参数鲁棒性验证</li>
         <li><strong>效果提升</strong>：表格问答准确率 25.7% → 83.3%（+57.6pp），same-row 覆盖率 70% → 100%</li>
-        <li><strong>冲突文档处理</strong>：构建 20 个高仿真文档测试集（6 类冲突场景）+ 6 条法理优先级规则（时效、位阶、特别、信源、应急、有利保护），完成可行性测试（检索召回 21/21，线索覆盖 20/20），实现提取器 + Pipeline 集成 + Citation 透传 + Agent 提示词，测试 15 个单元测试全通过</li>
+        <li><strong>冲突文档处理</strong>：构建 20 个高仿真文档测试集（6 类冲突场景）+ 6 条法理优先级规则（时效、位阶、特别、信源、应急、有利保护），完成可行性测试（检索召回 21/21，线索覆盖 20/20），实现提取器 + Pipeline 集成 + Citation 透传 + Agent 提示词；新增金融非位阶型冲突识别（审计状态、会计口径、法定/营销区分）+ 检索保送机制（Clue Diversity Slots），32 个单元测试全通过</li>
       </ul>
       <div style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);">
         <p style="font-size: 14px; color: var(--text-secondary); margin: 0;"><strong>协作部分</strong>：前期 MCP 框架、向量存储接口、OCR 模块由团队其他成员负责；我在其上完成评测与表格相关的全部工作。</p>
@@ -505,13 +505,41 @@
       <div class="card">
         <h4>第三阶段<br>Citation 透传 + Agent 规则</h4>
         <p><code>models.py</code> + <code>docs/agent-prompt.md</code></p>
-        <p><code>SearchResult.citation</code> 在 metadata 含 precedence 时透传该字段。</p>
-        <p>Agent 提示词里的冲突处理从"以 modified_at 更新为准"升级为七步判定规则：disclaimer → priority_clause → time_window → deprecates → doc_type → date → scope，最终仍由 Agent 向用户披露依据。</p>
+        <p><code>SearchResult.citation</code> 在 metadata 含 precedence / accounting_scope 时透传这两个字段。</p>
+        <p>Agent 提示词从"以 modified_at 更新为准"升级为：<strong>位阶型</strong>七步判定 + <strong>非位阶型</strong>（审计状态、合并/母公司口径、法定/营销区分）两条分支。</p>
+      </div>
+      <div class="card">
+        <h4>第四阶段<br>金融非位阶增强 + 检索保送</h4>
+        <p><code>precedence.py</code> + <code>retrieval.py</code> + <code>config.py</code></p>
+        <p><strong>非位阶线索</strong>：audit_cues（重述 / 未经审计 / 已审计）、accounting_scope（合并 / 母公司 / 扣非，chunk 级）、金融文档类型词表（招募说明书、宣传推介材料、业绩快报、更正公告…）、营销免责句式。</p>
+        <p><strong>检索保送（Clue Diversity Slots）</strong>：<code>clue_slots</code> 个保送位 → 保证 override-cue 块不被大文件挤出 Top-K；默认关闭，金融库设 <code>KNOWMCP_RETRIEVAL__CLUE_SLOTS=1</code> 开启。</p>
       </div>
     </div>
 
-    <h3>提取结果（20 份冲突文档验证）</h3>
-    <table>
+    <h3>金融非位阶型冲突识别</h3>
+    <div class="grid">
+      <div class="card">
+        <h4>审计与重述状态<br><code>audit_cues</code>（文档级）</h4>
+        <p>提取顺序：重述 &gt; 未审计 &gt; 已审计。重述组（追溯重述、会计差错更正、更正公告）优先匹配，避免"未经审计"含子串"经审计"的重叠误报。</p>
+        <p><strong>Agent 规则</strong>：重述文档直接推翻被重述期间的历史年报数字——不是位阶更高，而是逻辑上覆盖；未经审计数字仅供参考。</p>
+      </div>
+      <div class="card">
+        <h4>合并口径 vs 母公司口径<br><code>accounting_scope</code>（chunk 级）</h4>
+        <p>用报表短语（"合并利润表"、"母公司资产负债表"）匹配，而非"合并"二字——避免"企业合并完成后纳入合并范围的子公司"误打标签。</p>
+        <p><strong>一份年报里合并表和母公司表共存</strong>，所以打标签在 chunk 粒度而不是文档粒度；<code>citation.accounting_scope</code> 随检索结果透传。Agent 规则：发现两种口径同时存在时，须向用户确认需要哪种口径，不能只报一个。</p>
+      </div>
+      <div class="card">
+        <h4>法定披露 vs 营销材料</h4>
+        <p>类型词：<code>招募说明书</code> / <code>基金合同</code> / <code>产品资料概要</code>（法定） vs <code>宣传推介材料</code> / <code>路演材料</code> / <code>产品一页纸</code>（营销）。</p>
+        <p>营销材料通常含免责条款（"不构成投资建议，具体以招募说明书为准"），提取到 <code>disclaimer_clause</code>；法定文件不含。Agent 规则：两者有出入时以法定文件为准，提示用户核实。</p>
+      </div>
+      <div class="card">
+        <h4>检索保送机制</h4>
+        <p><strong>问题</strong>：旧版大文件（如 200 页招募说明书）高字面相关度，把只有半页的更正公告挤出 Top-K，Agent 根本看不到后者。</p>
+        <p><strong>方案</strong>：rerank 后、截取前，检查 head 里的 override-cue 块数；不足 <code>clue_slots</code> 个时，从 tail 里取最高分的 override-cue 块换到末位（不动第 1 位、不引入同源重复、打 <code>matched_by="clue_promoted"</code>）。</p>
+        <p>override-cue 条件：有 priority_clause / deprecates / time_window / 重述类 audit_cue 任意一项。</p>
+      </div>
+    </div>
       <thead><tr><th>文档</th><th>date</th><th>类型关键词</th><th>废止</th><th>优先条款</th><th>免责条款</th><th>时间窗口</th></tr></thead>
       <tbody>
         <tr><td>doc_01 旧版差旅制度</td><td>2023-04-01（生效）</td><td>正式规章</td><td>—</td><td>✓</td><td>—</td><td>—</td></tr>
@@ -527,25 +555,29 @@
       </tbody>
     </table>
 
-    <h3>单元测试（15 个，全通过）</h3>
-    <div class="grid">
-      <div class="card">
-        <h4>边界情况覆盖</h4>
-        <p>空文档 is_empty()、日期字段优先级顺序、中文格式（2025年01月01日）、Markdown 加粗剥离（<code>**生效日期**：</code>）</p>
+    <h3>单元测试（32 个，全通过）</h3>
+    <div class=”grid”>
+      <div class=”card”>
+        <h4>基础提取（15 个）</h4>
+        <p>空文档、日期字段优先级顺序、中文格式、Markdown 加粗剥离、废止声明（编号在动词前面）、优先/免责条款、时间窗口（带/不带秒）、类型关键词、适用范围、自述性质、to_dict()、is_empty()</p>
       </div>
-      <div class="card">
-        <h4>提取准确性</h4>
-        <p>废止声明（编号在动词前面）、优先条款、免责条款、时间窗口（带/不带秒）、类型关键词、适用范围、自述性质</p>
+      <div class=”card”>
+        <h4>金融非位阶（12 个）</h4>
+        <p>未审计标志、”未经审计”不误报”经审计”子串、重述标志、重述触发 override、已审计年报、合并/母公司口径、”企业合并”不误报、扣非标志、多口径共存、基金免责句式、基金类型关键词</p>
       </div>
-      <div class="card">
-        <h4>数据类接口</h4>
-        <p><code>to_dict()</code> 序列化、<code>is_empty()</code> True/False</p>
-        <p>442 个总测试全通过，0 回归</p>
+      <div class=”card”>
+        <h4>检索保送（5 个）</h4>
+        <p>clue_slots=0 不保送、cue 块被提升到末位、第 1 位不被替换、已有 cue 块时不再保送、同源不重复保送</p>
+        <p><strong>459 个总测试，0 回归</strong></p>
       </div>
     </div>
 
-    <div style="background: #e8f7ee; border-left: 4px solid var(--green); padding: 16px; border-radius: 6px; margin: 20px 0;">
-      <p style="margin: 0; font-size: 14px; color: var(--text-primary);"><strong>已实施（commit b500e4b）</strong>：提取器 + Pipeline 集成 + Citation 透传 + Agent 提示词，全部完成。442 个测试（含 15 个新增 test_precedence.py 单元测试）全通过，0 回归。<br>验证结果（20 份文档）：日期 16/20、自述性质 14/20、类型关键词 13/20、优先条款 4/20、免责条款 4/20、适用范围 3/20、时间窗口 2/20、废止声明 1/20（doc_02）。<br>未提取到日期的 4 份（doc_04/10/17/20）用的是“更新时间”等不在字段表里的名称，是下一步要补的召回缺口。</p>
+    <div style=”background: #e8f7ee; border-left: 4px solid var(--green); padding: 16px; border-radius: 6px; margin: 20px 0;”>
+      <p style=”margin: 0; font-size: 14px; color: var(--text-primary);”>
+        <strong>已实施（commit b500e4b + 267afea）</strong>：基础提取器 → 金融非位阶增强 → 检索保送，全部完成。459 个测试（含 32 个 precedence 测试）全通过，0 回归。<br>
+        验证结果（20 份冲突文档）：日期 16/20、自述性质 14/20、类型关键词 13/20、优先条款 4/20、免责条款 4/20、适用范围 3/20、时间窗口 2/20、废止声明 1/20（doc_02）。<br>
+        未提取到日期的 4 份（doc_04/10/17/20）用的是”更新时间”等不在字段表里的名称，是已知召回缺口。
+      </p>
     </div>
 
     <hr style="margin: 60px 0; border: 0; border-top: 1px solid var(--border);">
