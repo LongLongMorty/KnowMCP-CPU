@@ -119,7 +119,7 @@ class SearchResult(BaseModel):
     @property
     def citation(self) -> dict[str, Any]:
         """Structured location for citations, independent of retrieval score."""
-        return {
+        cit = {
             "chunk_id": self.id, "collection": self.collection,
             "source_path": self.source_path, "relative_path": self.relative_path,
             "location": {key: self.metadata[key] for key in
@@ -128,6 +128,9 @@ class SearchResult(BaseModel):
                          if key in self.metadata},
             "indexed_at": self.indexed_at, "modified_at": self.modified_at,
         }
+        if "precedence" in self.metadata:
+            cit["precedence"] = self.metadata["precedence"]
+        return cit
 
 
 def iso_time(timestamp: float | None) -> str | None:

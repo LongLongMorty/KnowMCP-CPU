@@ -28,6 +28,7 @@ from ..services.web import WebFetcher
 from ..vectorstore.base import VectorStore
 from .cpu_priority import indexing_priority
 from .memory_guard import check_memory
+from .precedence import extract_precedence_cues
 from .state import IndexState
 
 logger = get_logger(__name__)
@@ -760,6 +761,12 @@ class IndexPipeline:
     ) -> _FileWork:
         """Chunk + quality-check already-parsed blocks into a ``_FileWork``."""
         relative_path = self._relative(candidate.file_path, root)
+
+        # Document-level precedence cues (see indexing/precedence.py), copied
+        # onto every chunk so any retrieved passage carries them to the agent.
+        cues = extract_precedence_cues(blocks)
+        precedence_dict = None if cues.is_empty() else cues.to_dict()
+
         chunks = self._build_chunks(
             collection,
             str(candidate.file_path),
@@ -768,6 +775,12 @@ class IndexPipeline:
             blocks,
             candidate.file_hash,
         )
+
+        # Attach precedence metadata to every chunk
+        if precedence_dict:
+            for chunk in chunks:
+                chunk.metadata["precedence"] = precedence_dict
+
         quality = assess_text("\n".join(block.text for block in blocks))
         cap = self._settings.indexing.max_chunks_per_file
         truncated = bool(cap) and len(chunks) > cap
