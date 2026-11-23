@@ -195,34 +195,48 @@ class DocumentParser(Parser):
                 text = annotate_durations(text)
                 # Extract structured tables from native PDF text layer (word coords)
                 page_tables: list = []
+                # Page text with table regions removed (indexed); None = keep
+                # the full text.  Tables are indexed as their own blocks.
+                prose: str | None = None
                 # Group title from the previous page's bottom applies here only.
                 prev_group, carry_group = carry_group, ""
                 if text and not used_ocr and not garbled_layer and looks_like_table(text):
                     try:
-                        from .pdf_table_words import extract_tables, trailing_group
+                        from .pdf_table_words import extract_tables, text_outside, trailing_group
                         words = page.get_text("words")
                         page_tables = extract_tables(words, carry_group=prev_group)
                         carry_group = trailing_group(words)
+                        boxes = [t.bbox for t in page_tables if t.bbox is not None]
+                        if boxes:
+                            prose = annotate_durations(text_outside(words, boxes)).strip()
                     except Exception as exc:  # noqa: BLE001
                         logger.debug(
                             "Words-based table extraction failed for page %d: %s",
                             page_index, exc
                         )
                 if text:
-                    metadata: dict = {
-                        "kind": "page",
-                        "page": page_index,
-                        "start_line": page_index,
-                        "end_line": page_index,
-                    }
-                    if used_ocr:
-                        metadata["ocr"] = True
-                    if garbled_layer:
-                        metadata["text_layer_garbled"] = True
+                    # Units/currency/footnotes are detected on the full page text.
                     context = self._table_context_for_page(text)
-                    if context is not None:
-                        metadata["table_context"] = context.to_dict()
-                    blocks.append(TextBlock(text=text, metadata=metadata))
+                    context_dict = context.to_dict() if context is not None else None
+                    page_text_indexed = prose if prose is not None else text
+                    # A pure-table page has no prose left after subtraction: no
+                    # page block; its table chunks still carry the page number.
+                    if page_text_indexed:
+                        metadata: dict = {
+                            "kind": "page",
+                            "page": page_index,
+                            "start_line": page_index,
+                            "end_line": page_index,
+                        }
+                        if used_ocr:
+                            metadata["ocr"] = True
+                        if garbled_layer:
+                            metadata["text_layer_garbled"] = True
+                        if prose is not None:
+                            metadata["tables_subtracted"] = len(page_tables)
+                        if context_dict is not None:
+                            metadata["table_context"] = context_dict
+                        blocks.append(TextBlock(text=page_text_indexed, metadata=metadata))
                     for table_index, table in enumerate(page_tables):
                         table_meta: dict = {
                             "kind": "pdf_table",
@@ -235,8 +249,8 @@ class DocumentParser(Parser):
                             "table_columns": table.n_cols,
                         }
                         # Units/currency stated elsewhere on the page still apply.
-                        if context is not None:
-                            table_meta["table_context"] = metadata["table_context"]
+                        if context_dict is not None:
+                            table_meta["table_context"] = context_dict
                         if table.row_groups:
                             table_meta["row_groups"] = table.row_groups
                         blocks.append(TextBlock(text=table.to_markdown(), metadata=table_meta))

@@ -38,6 +38,8 @@ class ServerSettings(BaseModel):
         "For financial reports use list_reports and search_reports; obey scope.action, "
         "ask users to select report IDs for ambiguous years or types, and never silently switch reports. "
         "Use read_context with result.id when evidence is clipped or needs surrounding context. "
+        "When an answer spans several rows, a whole table, page or section, use read_context_by_parent "
+        "with result.id to get that complete unit instead of guessing neighbor counts. "
         "For native-PDF table cells, use lookup_facts(collection, row, col) with partial label match "
         "(e.g. row='坏账' matches '减：坏账准备'); check citation.row_label/col_label before answering. "
         "Cite citation.relative_path and its page/line "

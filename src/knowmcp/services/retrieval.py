@@ -101,6 +101,27 @@ class RetrievalService:
                 "count": len(kept), "truncated": clipped,
                 "results": [r.model_dump(mode="json") for r in kept]}
 
+    def read_context_by_parent(
+        self, collection: str, chunk_id: str, *, max_chars: int = 6000,
+    ) -> dict:
+        """Return the complete parent structural unit of a chunk.
+
+        Pages include their tables. Sections include child sections and stop at
+        a same-level or higher heading. Tables return all table rows.
+        Defaults to fixed-window mode for content indexed before this feature.
+        """
+        if not 1 <= max_chars <= 12000:
+            raise ValueError("max_chars must be between 1 and 12000")
+        budget = min(max_chars, self._max_response_chars) if self._max_response_chars else max_chars
+        results = self._store.read_context_by_parent(collection, chunk_id, budget)
+        if not results:
+            return {"status": "not_found", "collection": collection,
+                    "chunk_id": chunk_id, "count": 0, "results": [],
+                    "hint": "Chunk may have been replaced or deleted; search again."}
+        return {"status": "ok", "collection": collection, "chunk_id": chunk_id,
+                "count": len(results), "parent_expansion": True,
+                "results": [r.model_dump(mode="json") for r in results]}
+
     @property
     def reranker(self) -> Reranker:
         return self._reranker

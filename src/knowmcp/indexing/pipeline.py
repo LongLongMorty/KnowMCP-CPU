@@ -56,6 +56,45 @@ def _stamp(chunks: list[Chunk], *, modified_at: float) -> None:
         chunk.modified_at = modified_at
         chunk.indexed_at = indexed_at
 
+def _inject_parent_key(metadata: dict) -> None:
+    """Tag a chunk with the structural unit it belongs to.
+
+    ``parent_kind`` is table / page / slide / sheet / section; ``parent_key``
+    identifies the unit within one file version (the store scopes lookups by
+    source path and file hash, so the key holds only the structural part).
+    Chunks with no recognisable structure get no key and fall back to the
+    fixed neighbour window.
+    """
+    kind = metadata.get("kind")
+    page = metadata.get("page")
+    if kind == "pdf_table" and page is not None:
+        metadata["parent_kind"] = "table"
+        metadata["parent_key"] = f"page:{page}:table:{metadata.get('table_index', 0)}"
+        return
+    if kind == "page" and page is not None:
+        metadata["parent_kind"] = "page"
+        metadata["parent_key"] = f"page:{page}"
+        return
+    if kind == "slide" and metadata.get("slide") is not None:
+        metadata["parent_kind"] = "slide"
+        metadata["parent_key"] = f"slide:{metadata['slide']}"
+        return
+    if kind == "sheet" and metadata.get("sheet") is not None:
+        metadata["parent_kind"] = "sheet"
+        metadata["parent_key"] = f"sheet:{metadata['sheet']}"
+        return
+    breadcrumb = metadata.get("breadcrumb")
+    if breadcrumb:
+        path = " > ".join(str(part) for part in breadcrumb)
+    elif metadata.get("heading"):
+        path = str(metadata["heading"])
+    else:
+        return
+    metadata["section_path"] = path
+    metadata["parent_kind"] = "section"
+    metadata["parent_key"] = f"section:{path}"
+
+
 # Progress reporter: (processed, total, phase) — phase is "parse" or "embed".
 ProgressReporter = Callable[[int, int, str], None]
 
@@ -1150,6 +1189,7 @@ class IndexPipeline:
         for index, (text, piece_metadata) in enumerate(safe_pieces):
             metadata = piece_metadata
             metadata["relative_path"] = relative_path
+            _inject_parent_key(metadata)
             chunks.append(
                 Chunk(
                     id=Chunk.make_id(collection, source_path, file_hash, index),

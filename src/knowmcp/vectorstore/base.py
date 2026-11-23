@@ -89,6 +89,16 @@ class VectorStore(ABC):
         """Read an indexed chunk and same-document, same-version neighbors."""
         raise NotImplementedError("Context reading is not supported by this backend")
 
+    def read_context_by_parent(
+        self, collection: str, chunk_id: str, max_chars: int = 6000,
+    ) -> list[SearchResult]:
+        """Return all chunks from the same parent structural unit.
+
+        Falls back to a fixed one-chunk window if the backend does not
+        support parent-based expansion.
+        """
+        return self.read_context(collection, chunk_id, 1, 1)
+
     def close(self) -> None:
         """Release backend resources (connections, file handles). Optional."""
         return None

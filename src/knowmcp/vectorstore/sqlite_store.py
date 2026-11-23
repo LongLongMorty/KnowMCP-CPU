@@ -69,6 +69,25 @@ def _label_key(text: str) -> str:
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
+def _contiguous(rows: list, anchor_index: int) -> list:
+    """The run of ``rows`` (sorted by chunk_index) with no gap around the anchor.
+
+    A section heading that recurs later in the document ("附注" twice) yields
+    the same section path; only the occurrence holding the anchor is kept.
+    """
+    indexes = [r["chunk_index"] for r in rows]
+    if anchor_index not in indexes:
+        return rows
+    pos = indexes.index(anchor_index)
+    lo = pos
+    while lo > 0 and indexes[lo - 1] == indexes[lo] - 1:
+        lo -= 1
+    hi = pos
+    while hi + 1 < len(indexes) and indexes[hi + 1] == indexes[hi] + 1:
+        hi += 1
+    return rows[lo : hi + 1]
+
+
 def _like_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -862,6 +881,97 @@ class SqliteVectorStore(VectorStore):
             }
             for r in rows
         ]
+
+    def read_context_by_parent(
+        self,
+        collection: str,
+        chunk_id: str,
+        max_chars: int = 6000,
+    ) -> list[SearchResult]:
+        """Return all chunks from the same parent structural unit.
+
+        The parent kind is encoded in ``metadata.parent_kind`` (table / page /
+        slide / sheet / section); the parent is identified by ``parent_key``.
+        A page includes its tables. A section includes its child sections and
+        stops at the next heading of the same or a higher level (so
+        '第3章 > 3.1' expands into '3.1 > 3.1.1' but not into '3.2').
+
+        When no ``parent_key`` is present (old indexed content) the method
+        falls back to a one-chunk-each-side fixed window.  When the parent
+        content exceeds ``max_chars`` the anchor is returned first (never
+        truncated) and the nearest siblings fill the remaining budget.
+        """
+        with self._lock:
+            anchor_row = self._conn.execute(
+                "SELECT rowid, source_path, file_hash, chunk_index, metadata, text "
+                "FROM chunks WHERE collection = ? AND id = ?",
+                (collection, chunk_id),
+            ).fetchone()
+            if anchor_row is None:
+                return []
+            meta = json.loads(anchor_row["metadata"])
+            parent_key = meta.get("parent_key")
+            if not parent_key:
+                return self.read_context(collection, chunk_id, 1, 1)
+            kind = meta.get("parent_kind")
+            # A page parent also shows the page's tables (indexed separately
+            # after bbox subtraction); a section parent includes its child
+            # sections ("A > A.1" under "A") but never a sibling or a higher one.
+            if kind == "page":
+                child = f"{_like_escape(parent_key)}:table:%"
+            elif kind == "section":
+                child = f"{_like_escape(parent_key)} > %"
+            else:
+                child = None
+            sql = (
+                "SELECT rowid, chunk_index, metadata, text FROM chunks "
+                "WHERE collection = ? AND source_path = ? AND file_hash = ? AND "
+            )
+            params: list = [collection, anchor_row["source_path"], anchor_row["file_hash"]]
+            if child is None:
+                sql += "json_extract(metadata, '$.parent_key') = ?"
+                params.append(parent_key)
+            else:
+                sql += ("(json_extract(metadata, '$.parent_key') = ? "
+                        "OR json_extract(metadata, '$.parent_key') LIKE ? ESCAPE '\\')")
+                params += [parent_key, child]
+            sibling_rows = self._conn.execute(sql + " ORDER BY chunk_index", params).fetchall()
+            if kind == "section":
+                sibling_rows = _contiguous(sibling_rows, anchor_row["chunk_index"])
+            if not sibling_rows:
+                return self.read_context(collection, chunk_id, 1, 1)
+            total_chars = sum(len(r["text"]) for r in sibling_rows)
+            if total_chars <= max_chars:
+                return self._to_results(
+                    collection,
+                    [(r["rowid"], 0.0) for r in sibling_rows],
+                    {r["rowid"]: "parent" for r in sibling_rows},
+                )
+            # Exceeds budget: anchor first, then nearest siblings.
+            anchor_ridx = anchor_row["chunk_index"]
+            ordered = sorted(
+                sibling_rows,
+                key=lambda r: (abs(r["chunk_index"] - anchor_ridx), r["chunk_index"]),
+            )
+            kept_rowids: list[int] = []
+            budget = max_chars
+            for r in ordered:
+                tlen = len(r["text"])
+                if r["rowid"] == anchor_row["rowid"]:
+                    kept_rowids.append(r["rowid"])
+                    budget = max(0, budget - tlen)
+                elif tlen <= budget:
+                    kept_rowids.append(r["rowid"])
+                    budget -= tlen
+                if budget == 0:
+                    break
+            kept_set = set(kept_rowids)
+            final = [r for r in sibling_rows if r["rowid"] in kept_set]
+            return self._to_results(
+                collection,
+                [(r["rowid"], 0.0) for r in final],
+                {r["rowid"]: "parent" for r in final},
+            )
 
     def read_context(self, collection, chunk_id, before, after) -> list[SearchResult]:
         with self._lock:

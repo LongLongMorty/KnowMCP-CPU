@@ -165,6 +165,25 @@ async def read_context(
 
 
 @mcp.tool()
+async def read_context_by_parent(
+    collection: str, chunk_id: str, max_chars: int = 6000,
+) -> dict[str, Any]:
+    """Read the complete parent structural unit of a search result.
+
+    Returns the whole structural unit holding the chunk instead of a fixed
+    neighbor window: a table chunk returns all rows of that table; a PDF page
+    chunk returns that page's text plus its tables; a section chunk returns the
+    section and its subsections, stopping at the next same-level or higher
+    heading; slide/sheet chunks return the slide/sheet. The anchor is always
+    kept; if the unit exceeds max_chars (1..12000) the nearest chunks fill the
+    rest. Content indexed before this feature falls back to one neighbor each
+    side. Use result.id or citation.chunk_id.
+    """
+    return await _run(get_app().retrieval.read_context_by_parent,
+                      collection, chunk_id, max_chars=max_chars)
+
+
+@mcp.tool()
 async def lookup_facts(
     collection: str, row: str, col: str, source: str | None = None,
     page: int | None = None, limit: int = 20,

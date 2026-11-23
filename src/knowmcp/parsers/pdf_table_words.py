@@ -158,6 +158,9 @@ class PdfTable:
     # Per row: title of the group row above it ("二. 累计折旧" -> "累计折旧"),
     # "" when none.  Empty list when the table has no group rows.
     row_groups: list[str] = field(default_factory=list)
+    # Bounding box (x0, y0, x1, y1) of the table region in page coordinates.
+    # Set by extract_tables when word-level coordinates are available.
+    bbox: tuple[float, float, float, float] | None = None
 
     @property
     def n_cols(self) -> int:
@@ -453,8 +456,19 @@ def extract_tables(words, *, y_tol: float = 3.0, cell_gap: float | None = None,
         lead = _lead_group(above, rows[start], bounds, body, _median_pitch(data))
         if not lead and n == 0 and start <= _PAGE_TOP_ROWS:
             lead = carry_group
+        region_rows = rows[start:end]
+        # Bbox from cells' x-span + rows' y_center range ± cell_gap margin.
+        all_cells = [c for r in region_rows for c in r.cells]
+        if all_cells:
+            rx0 = min(c.x0 for c in all_cells)
+            rx1 = max(c.x1 for c in all_cells)
+            ry0 = region_rows[0].y_center - cell_gap
+            ry1 = region_rows[-1].y_center + cell_gap
+            table_bbox: tuple[float, float, float, float] | None = (rx0, ry0, rx1, ry1)
+        else:
+            table_bbox = None
         tables.append(PdfTable(header=header, rows=body, header_rows=header_end - start,
-                               row_groups=row_groups(body, lead)))
+                               row_groups=row_groups(body, lead), bbox=table_bbox))
     return tables
 
 
@@ -525,3 +539,20 @@ def row_groups(body: list[list[str]], lead: str = "") -> list[str]:
             extending = False
         groups.append(current)
     return groups if any(groups) else []
+
+
+def text_outside(words, bboxes) -> str:
+    """Page text from ``get_text("words")`` with words inside any bbox removed.
+
+    A word is inside a bbox when its centre is.  Lines and blocks keep the
+    PyMuPDF reading order; words of one line are joined by a space (the
+    words API splits on whitespace, so a space stood there).
+    """
+    boxes = [b for b in bboxes if b is not None]
+    lines: dict[tuple[int, int], list[str]] = {}
+    for x0, y0, x1, y1, text, block_no, line_no, *_ in words:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        if any(bx0 <= cx <= bx1 and by0 <= cy <= by1 for bx0, by0, bx1, by1 in boxes):
+            continue
+        lines.setdefault((block_no, line_no), []).append(text)
+    return "\n".join(" ".join(parts) for _, parts in sorted(lines.items()))

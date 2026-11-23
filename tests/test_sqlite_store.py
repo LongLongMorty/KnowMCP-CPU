@@ -463,3 +463,104 @@ def test_lookup_facts_group_path_row(store):
     assert [h["value"] for h in store.lookup_facts("c", "累计折旧/本期计提", "")] == ["120.00"]
     assert [h["value"] for h in store.lookup_facts("c", "本期计提", "合计")] == ["120.00"]
     assert store.lookup_facts("c", "账面原值/本期计提", "") == []
+
+
+def _pchunk(i, text, kind, key, source="p.pdf", **extra):
+    meta = {"kind": kind, "parent_kind": kind if kind != "pdf_table" else "table",
+            "parent_key": key, **extra}
+    return _chunk(i, source=source, text=text, meta=meta)
+
+
+def test_read_context_by_parent_table_returns_whole_table(store):
+    chunks = [
+        _pchunk(0, "页面正文", "page", "page:1", page=1),
+        _pchunk(1, "表第1行", "pdf_table", "page:1:table:0", page=1, table_index=0),
+        _pchunk(2, "表第2行", "pdf_table", "page:1:table:0", page=1, table_index=0),
+        _pchunk(3, "另一表", "pdf_table", "page:1:table:1", page=1, table_index=1),
+        _pchunk(4, "第2页", "page", "page:2", page=2),
+    ]
+    store.upsert(chunks, [_vec(i) for i in range(5)])
+    got = store.read_context_by_parent("c", chunks[1].id)
+    assert [r.text for r in got] == ["表第1行", "表第2行"]
+
+
+def test_read_context_by_parent_page_includes_its_tables_only(store):
+    chunks = [
+        _pchunk(0, "页面正文", "page", "page:1", page=1),
+        _pchunk(1, "表第1行", "pdf_table", "page:1:table:0", page=1, table_index=0),
+        _pchunk(2, "第10页表", "pdf_table", "page:10:table:0", page=10, table_index=0),
+        _pchunk(3, "第2页", "page", "page:2", page=2),
+    ]
+    store.upsert(chunks, [_vec(i) for i in range(4)])
+    got = store.read_context_by_parent("c", chunks[0].id)
+    # page:1 must not match page:10 tables
+    assert [r.text for r in got] == ["页面正文", "表第1行"]
+
+
+def test_read_context_by_parent_section_stops_at_sibling_heading(store):
+    def sec(i, text, path):
+        return _chunk(i, source="d.md", text=text, meta={
+            "section_path": path, "parent_kind": "section", "parent_key": f"section:{path}"})
+    chunks = [
+        sec(0, "3 intro", "第3章"),
+        sec(1, "3.1 a", "第3章 > 3.1"),
+        sec(2, "3.1 b", "第3章 > 3.1"),
+        sec(3, "3.1.1", "第3章 > 3.1 > 3.1.1"),
+        sec(4, "3.2", "第3章 > 3.2"),
+        sec(5, "4", "第4章"),
+    ]
+    store.upsert(chunks, [_vec(i) for i in range(6)])
+    got = store.read_context_by_parent("c", chunks[1].id)
+    assert [r.text for r in got] == ["3.1 a", "3.1 b", "3.1.1"]
+    # From the chapter level, children are included but the next chapter is not
+    got = store.read_context_by_parent("c", chunks[0].id)
+    assert [r.text for r in got] == ["3 intro", "3.1 a", "3.1 b", "3.1.1", "3.2"]
+
+
+def test_read_context_by_parent_repeated_heading_keeps_anchor_run(store):
+    def sec(i, text, path):
+        return _chunk(i, source="d.md", text=text, meta={
+            "section_path": path, "parent_kind": "section", "parent_key": f"section:{path}"})
+    chunks = [sec(0, "附注 A", "附注"), sec(1, "正文", "其他"), sec(2, "附注 B", "附注")]
+    store.upsert(chunks, [_vec(i) for i in range(3)])
+    assert [r.text for r in store.read_context_by_parent("c", chunks[2].id)] == ["附注 B"]
+
+
+def test_read_context_by_parent_budget_keeps_anchor_and_nearest(store):
+    rows = [_pchunk(i, f"r{i}" + "x" * 98, "pdf_table", "page:1:table:0", page=1, table_index=0)
+            for i in range(6)]
+    store.upsert(rows, [_vec(i) for i in range(6)])
+    got = store.read_context_by_parent("c", rows[3].id, max_chars=300)
+    assert [r.chunk_index for r in got] == [2, 3, 4]
+
+
+def test_read_context_by_parent_without_key_falls_back(store):
+    chunks = [_chunk(i, text=f"t{i}") for i in range(4)]
+    store.upsert(chunks, [_vec(i) for i in range(4)])
+    got = store.read_context_by_parent("c", chunks[2].id)
+    assert [r.text for r in got] == ["t1", "t2", "t3"]
+
+
+def test_inject_parent_key_pipeline():
+    from knowmcp.indexing.pipeline import _inject_parent_key
+    # pdf_table
+    m = {"kind": "pdf_table", "page": 2, "table_index": 1}
+    _inject_parent_key(m)
+    assert m["parent_key"] == "page:2:table:1" and m["parent_kind"] == "table"
+    # page
+    m = {"kind": "page", "page": 3}
+    _inject_parent_key(m)
+    assert m["parent_key"] == "page:3" and m["parent_kind"] == "page"
+    # section via breadcrumb
+    m = {"breadcrumb": ["第3章 风险管理", "3.1 流动性"]}
+    _inject_parent_key(m)
+    assert m["parent_key"] == "section:第3章 风险管理 > 3.1 流动性"
+    assert m["section_path"] == "第3章 风险管理 > 3.1 流动性"
+    # section via heading fallback
+    m = {"heading": "3.2 信用风险"}
+    _inject_parent_key(m)
+    assert m["parent_key"] == "section:3.2 信用风险"
+    # no matching kind
+    m = {"kind": "image"}
+    _inject_parent_key(m)
+    assert "parent_key" not in m
