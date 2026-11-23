@@ -144,6 +144,56 @@ def test_docx_parser(tmp_path):
     assert any(block.metadata.get("kind") == "table" for block in blocks)
 
 
+def test_docx_multilevel_sections(tmp_path):
+    docx = pytest.importorskip("docx")
+    path = tmp_path / "multilevel.docx"
+    document = docx.Document()
+    document.add_heading("Chapter 1", level=1)
+    document.add_paragraph("Chapter 1 intro.")
+    document.add_heading("1.1 Details", level=2)
+    document.add_paragraph("Details text.")
+    document.add_heading("Chapter 2", level=1)
+    # Bold short line (fallback heading)
+    p = document.add_paragraph("Bold subsection")
+    for r in p.runs:
+        r.bold = True
+    document.add_paragraph("Bold subsection content.")
+    document.save(str(path))
+
+    blocks = DocumentParser().parse(path)
+    # First paragraph should have section_path "Chapter 1"
+    p1 = [b for b in blocks if "Chapter 1 intro" in b.text][0]
+    assert p1.metadata.get("section_path") == "Chapter 1"
+    # Second paragraph should have "Chapter 1 > 1.1 Details"
+    p2 = [b for b in blocks if "Details text" in b.text][0]
+    assert p2.metadata.get("section_path") == "Chapter 1 > 1.1 Details"
+    # Bold subsection should inherit Chapter 2 level + 1
+    p3 = [b for b in blocks if "Bold subsection content" in b.text][0]
+    assert p3.metadata.get("section_path") == "Chapter 2 > Bold subsection"
+    # Section path is prefixed to the indexed text; headings are not body text
+    assert p2.text.startswith("Chapter 1 > 1.1 Details\n")
+    assert p2.text.count("1.1 Details") == 1
+
+
+def test_docx_table_keeps_body_order_section(tmp_path):
+    docx = pytest.importorskip("docx")
+    path = tmp_path / "order.docx"
+    document = docx.Document()
+    document.add_heading("Section A", level=1)
+    table = document.add_table(rows=1, cols=2)
+    table.rows[0].cells[0].text = "metric"
+    table.rows[0].cells[1].text = "42"
+    document.add_heading("Section B", level=1)
+    document.add_paragraph("Section B text.")
+    document.save(str(path))
+
+    blocks = DocumentParser().parse(path)
+    kinds = [b.metadata["kind"] for b in blocks]
+    assert kinds == ["table", "paragraph"]
+    assert blocks[0].metadata["section_path"] == "Section A"
+    assert blocks[1].metadata["section_path"] == "Section B"
+
+
 def test_pdf_parser(tmp_path):
     pymupdf = pytest.importorskip("pymupdf")
     path = tmp_path / "doc.pdf"

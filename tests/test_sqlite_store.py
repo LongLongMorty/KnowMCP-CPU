@@ -551,11 +551,15 @@ def test_inject_parent_key_pipeline():
     m = {"kind": "page", "page": 3}
     _inject_parent_key(m)
     assert m["parent_key"] == "page:3" and m["parent_kind"] == "page"
-    # section via breadcrumb
+    # section via breadcrumb (Markdown)
     m = {"breadcrumb": ["第3章 风险管理", "3.1 流动性"]}
     _inject_parent_key(m)
     assert m["parent_key"] == "section:第3章 风险管理 > 3.1 流动性"
     assert m["section_path"] == "第3章 风险管理 > 3.1 流动性"
+    # section via section_path (DOCX multi-level)
+    m = {"section_path": "Chapter 1 > 1.1 Details"}
+    _inject_parent_key(m)
+    assert m["parent_key"] == "section:Chapter 1 > 1.1 Details"
     # section via heading fallback
     m = {"heading": "3.2 信用风险"}
     _inject_parent_key(m)

@@ -84,7 +84,10 @@ def _inject_parent_key(metadata: dict) -> None:
         metadata["parent_key"] = f"sheet:{metadata['sheet']}"
         return
     breadcrumb = metadata.get("breadcrumb")
-    if breadcrumb:
+    section_path = metadata.get("section_path")
+    if section_path:
+        path = section_path
+    elif breadcrumb:
         path = " > ".join(str(part) for part in breadcrumb)
     elif metadata.get("heading"):
         path = str(metadata["heading"])

@@ -235,7 +235,7 @@ def test_docx_section_path():
 
 - [x] C.1.1 PDF 解析扩展完成：bbox 扣除（`text_outside`）+ parent_key；pilot 4 文件解析验证
 - [x] C.1.2 Markdown：沿用已有 `breadcrumb`，pipeline 注入 `section_path`/`parent_key`；单测 `test_inject_parent_key_pipeline`
-- [ ] C.1.3 DOCX：**未做**。现状只有单层 `heading`（会生成单层 section），多级 Heading 1~4 路径、加粗短行兜底、段落/表格按 body 顺序交替都留待后续
+- [x] C.1.3 DOCX：按 `document.element.body` 顺序遍历 `w:p`/`w:tbl`；Heading 1-4 多级路径，无标题样式时全加粗或全 ≥14pt 的短行（≤50 字）兜底为当前层级+1；`section_path` 写入 metadata 并前置到块文本，标题行不重复进正文；pipeline `_inject_parent_key` 优先用 `section_path`。单测 `test_docx_multilevel_sections`、`test_docx_table_keeps_body_order_section`、`test_inject_parent_key_pipeline`
 - [x] ruff 通过
 
 注：本节完成标准在写计划时被误预勾选，已按实际情况修正。

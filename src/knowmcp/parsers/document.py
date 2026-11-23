@@ -26,6 +26,37 @@ DOCX_EXTENSIONS = frozenset({".docx"})
 PPTX_EXTENSIONS = frozenset({".pptx"})
 
 
+_DOCX_HEADING_MAX_CHARS = 50
+_DOCX_HEADING_MIN_PT = 14
+
+
+def _docx_heading_level(paragraph, breadcrumb: list[tuple[int, str]]) -> int | None:
+    """Outline level of a heading paragraph, or None for body text.
+
+    "Heading N" styles give N.  Without a heading style, a short line whose
+    text runs are all bold, or all >= 14 pt, is a heading one level below the
+    innermost open heading (level 1 when none is open).
+    """
+    style = paragraph.style.name if paragraph.style is not None else ""
+    if style and style.startswith("Heading"):
+        try:
+            return max(int(style[len("Heading"):].strip()), 1)
+        except ValueError:
+            pass
+    if len(paragraph.text.strip()) > _DOCX_HEADING_MAX_CHARS:
+        return None
+    runs = [r for r in paragraph.runs if r.text.strip()]
+    if not runs:
+        return None
+    all_bold = all(r.bold for r in runs)
+    large = all(
+        r.font.size is not None and r.font.size.pt >= _DOCX_HEADING_MIN_PT for r in runs
+    )
+    if all_bold or large:
+        return breadcrumb[-1][0] + 1 if breadcrumb else 1
+    return None
+
+
 class DocumentParser(Parser):
     """PDF / Word (.docx) / PowerPoint (.pptx) parser.
 
@@ -387,47 +418,62 @@ class DocumentParser(Parser):
                 "Word support requires 'python-docx'. Install with: pip install python-docx"
             ) from exc
 
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
+
         document = docx.Document(str(path))
         blocks: list[TextBlock] = []
         buffer: list[str] = []
-        heading: str | None = None
+        # Open headings, outermost first: [(level, title), ...]
+        breadcrumb: list[tuple[int, str]] = []
+
+        def add_block(text: str, metadata: dict) -> None:
+            # The section path is stored and also prefixed to the indexed text,
+            # so a chunk keeps its chapter context.
+            if breadcrumb:
+                path_text = " > ".join(t for _, t in breadcrumb)
+                metadata["heading"] = breadcrumb[-1][1]
+                metadata["section_path"] = path_text
+                text = f"{path_text}\n{text}"
+            blocks.append(TextBlock(text=text, metadata=metadata))
 
         def flush() -> None:
             nonlocal buffer
             text = "\n".join(buffer).strip()
             if text:
-                blocks.append(
-                    TextBlock(
-                        text=text,
-                        metadata={"kind": "paragraph", "heading": heading},
-                    )
-                )
+                add_block(text, {"kind": "paragraph"})
             buffer = []
 
-        for paragraph in document.paragraphs:
+        # Paragraphs and tables in document order (w:p / w:tbl under body).
+        table_index = 0
+        for child in document.element.body.iterchildren():
+            tag = child.tag.rsplit("}", 1)[-1]
+            if tag == "tbl":
+                flush()
+                table_index += 1
+                table = Table(child, document)
+                rows = [
+                    " | ".join(cell.text.strip() for cell in row.cells)
+                    for row in table.rows
+                ]
+                text = "\n".join(row for row in rows if row.strip())
+                if text:
+                    add_block(text, {"kind": "table", "table": table_index})
+                continue
+            if tag != "p":
+                continue
+            paragraph = Paragraph(child, document)
             content = paragraph.text.strip()
             if not content:
                 continue
-            style = (paragraph.style.name or "") if paragraph.style else ""
-            if style.startswith("Heading"):
-                flush()
-                heading = content
-            buffer.append(content)
+            level = _docx_heading_level(paragraph, breadcrumb)
+            if level is None:
+                buffer.append(content)
+                continue
+            flush()
+            breadcrumb = [(lv, t) for lv, t in breadcrumb if lv < level]
+            breadcrumb.append((level, content))
         flush()
-
-        for table_index, table in enumerate(document.tables, start=1):
-            rows = [
-                " | ".join(cell.text.strip() for cell in row.cells)
-                for row in table.rows
-            ]
-            text = "\n".join(row for row in rows if row.strip())
-            if text:
-                blocks.append(
-                    TextBlock(
-                        text=text,
-                        metadata={"kind": "table", "table": table_index},
-                    )
-                )
 
         if self._embedded_images:
             for image_index, blob in enumerate(self._docx_images(document), start=1):
