@@ -6,6 +6,7 @@ from typing import Any
 from ..parsers.base import TextBlock
 from ..parsers.pdf_table_words import markdown_table_labels
 from ..parsers.table_context import render_context_header
+from ..parsers.table_contract import is_table_metadata
 
 
 @dataclass(slots=True)
@@ -50,7 +51,7 @@ class ChunkSplitter:
 
     def split_block(self, block: TextBlock) -> list[SplitChunk]:
         chunks = self._split_block(block)
-        if block.metadata.get("kind") == "pdf_table":
+        if is_table_metadata(block.metadata):
             # Labels of the rows/columns this chunk holds (a split table's
             # chunks each list only their own rows), surfaced in citations.
             for chunk in chunks:
@@ -130,12 +131,16 @@ class ChunkSplitter:
                 groups.append([row])
                 size = len(row) + 1
         chunks: list[SplitChunk] = []
+        base_row = int((block.metadata.get("table_rows") or [0])[0])
         first_row = 0
         row_groups = block.metadata.get("row_groups", [])
         for part, group in enumerate(groups):
             metadata = dict(block.metadata)
             metadata["part"] = part
-            metadata["table_rows"] = [first_row, first_row + len(group)]
+            metadata["table_rows"] = [
+                base_row + first_row,
+                base_row + first_row + len(group),
+            ]
             if row_groups:
                 metadata["row_groups"] = row_groups[first_row : first_row + len(group)]
             first_row += len(group)

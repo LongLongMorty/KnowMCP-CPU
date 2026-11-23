@@ -14,7 +14,7 @@ def test_parse_number():
     assert parse_number("总资产") is None
 
 
-def test_facts_from_chunk_pdf_table():
+def test_facts_from_chunk_table():
     text = (
         "| 账龄 | 期末余额 | 期初余额 |\n"
         "|---|---|---|\n"
@@ -22,7 +22,9 @@ def test_facts_from_chunk_pdf_table():
         "| 1-2年 | 14,971,288.67 | 13,088,572.81 |\n"
     )
     metadata = {
-        "kind": "pdf_table",
+        "kind": "table",
+        "table_source": "pdf",
+        "table_id": "page:2:table:0",
         "page": 2,
         "table_index": 0,
         "table_rows": [5, 7],
@@ -35,6 +37,9 @@ def test_facts_from_chunk_pdf_table():
     assert f0.chunk_id == "ch_123"
     assert f0.page == 2
     assert f0.table_index == 0
+    assert f0.table_id == "page:2:table:0"
+    assert f0.table_source == "pdf"
+    assert f0.sheet is None
     assert f0.row_index == 5
     assert f0.row_label == "1年以内"
     assert f0.col_label == "期末余额"
@@ -56,7 +61,8 @@ def test_facts_from_chunk_handles_escaped_pipes():
         "|---|---|\n"
         r"| A \| B | 123 |"
     )
-    metadata = {"kind": "pdf_table", "table_rows": [0, 1]}
+    metadata = {"kind": "table", "table_source": "pdf",
+                "table_id": "page:1:table:0", "table_rows": [0, 1]}
     facts = facts_from_chunk("ch_789", text, metadata)
     assert len(facts) == 1
     assert facts[0].row_label == "A | B"
@@ -70,7 +76,8 @@ def test_facts_with_row_groups():
         "| 二. 累计折旧 | |\n"
         "| 本期计提 | 120.00 |\n"
     )
-    meta = {"kind": "pdf_table", "row_groups": ["累计折旧", "累计折旧"]}
+    meta = {"kind": "table", "table_source": "pdf", "table_id": "page:1:table:0",
+            "row_groups": ["累计折旧", "累计折旧"]}
     facts = facts_from_chunk("c1", text, meta)
     assert len(facts) == 1
     assert facts[0].row_label == "累计折旧/本期计提"
@@ -80,7 +87,42 @@ def test_facts_with_row_groups():
 def test_facts_with_empty_row_groups():
     """No groups -> row labels unchanged."""
     text = "| 项目 | 金额 |\n|---|---|\n| 本期计提 | 120.00 |\n"
-    meta = {"kind": "pdf_table"}
+    meta = {"kind": "table", "table_source": "pdf", "table_id": "page:1:table:0"}
     facts = facts_from_chunk("c1", text, meta)
     assert len(facts) == 1
     assert facts[0].row_label == "本期计提"
+
+
+def test_facts_from_non_pdf_table():
+    text = "| 项目 | 说明 |\n|---|---|\n| 收入 | 增长 |\n"
+    metadata = {
+        "kind": "table",
+        "table_source": "docx",
+        "table_id": "docx:table:0",
+        "table_rows": [0, 1],
+    }
+    facts = facts_from_chunk("ch_docx", text, metadata)
+    assert len(facts) == 1
+    fact = facts[0]
+    assert fact.table_id == "docx:table:0"
+    assert fact.table_source == "docx"
+    assert fact.page is None
+    assert fact.table_index is None
+    assert fact.row_label == "收入"
+    assert fact.col_label == "说明"
+    assert fact.value_text == "增长"
+    assert fact.value_num is None
+
+
+def test_facts_use_block_row_offset():
+    text = "| 项目 | 金额 |\n|---|---|\n| 行一 | 1 |\n| 行二 | 2 |\n"
+    metadata = {
+        "kind": "table",
+        "table_source": "xlsx",
+        "table_id": "sheet:库存",
+        "sheet": "库存",
+        "table_rows": [40, 42],
+    }
+    facts = facts_from_chunk("ch_xlsx", text, metadata)
+    assert [fact.row_index for fact in facts] == [40, 41]
+    assert facts[0].sheet == "库存"

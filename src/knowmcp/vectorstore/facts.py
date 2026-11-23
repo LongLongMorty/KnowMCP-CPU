@@ -1,9 +1,10 @@
-"""Cell-level facts derived from pdf_table chunks.
+"""Cell-level facts derived from table chunks.
 
-A pdf_table chunk is a Markdown table (optionally preceded by a context
-header line): column header, separator, data rows.  ``metadata["table_rows"]``
-gives the rows' position in the source table, so a fact keeps its row index
-within the whole table, not just the chunk.
+A table chunk is a Markdown table (optionally preceded by a context header
+line): column header, separator, data rows.  ``metadata["table_rows"]`` gives
+the rows' position in the source table, so a fact keeps its row index within
+the whole table, not just the chunk.  Legacy ``pdf_table`` chunks are accepted
+through :func:`is_table_metadata`.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..parsers.pdf_table_words import is_amount, parse_markdown_table, table_cells
+from ..parsers.table_contract import is_table_metadata
 
 
 @dataclass(slots=True)
@@ -18,6 +20,9 @@ class Fact:
     chunk_id: str
     page: int | None
     table_index: int | None
+    table_id: str | None
+    table_source: str | None
+    sheet: str | None
     row_index: int
     row_label: str
     col_index: int
@@ -43,7 +48,7 @@ def parse_number(text: str) -> float | None:
 
 
 def facts_from_chunk(chunk_id: str, text: str, metadata: dict) -> list[Fact]:
-    if metadata.get("kind") != "pdf_table":
+    if not is_table_metadata(metadata):
         return []
     parsed = parse_markdown_table(text)
     if parsed is None:
@@ -58,6 +63,9 @@ def facts_from_chunk(chunk_id: str, text: str, metadata: dict) -> list[Fact]:
             chunk_id=chunk_id,
             page=metadata.get("page"),
             table_index=metadata.get("table_index"),
+            table_id=metadata.get("table_id"),
+            table_source=metadata.get("table_source"),
+            sheet=metadata.get("sheet"),
             row_index=first_row + row_idx,
             row_label=_with_group(row_label, row_idx, row_groups),
             col_index=col_idx,

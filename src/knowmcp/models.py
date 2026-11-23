@@ -124,7 +124,8 @@ class SearchResult(BaseModel):
             "source_path": self.source_path, "relative_path": self.relative_path,
             "location": {key: self.metadata[key] for key in
                          ("page", "slide", "sheet", "heading", "start_line", "end_line",
-                          "table_index", "row_labels", "col_labels")
+                          "table_id", "table_source", "table_index", "row_labels",
+                          "col_labels")
                          if key in self.metadata},
             "indexed_at": self.indexed_at, "modified_at": self.modified_at,
         }

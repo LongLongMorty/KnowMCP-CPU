@@ -383,12 +383,14 @@ class SqliteVectorStore(VectorStore):
         for fact in facts:
             fact_id = self._conn.execute(
                 "INSERT INTO facts (collection, source_path, file_hash, chunk_id, page, "
-                "table_index, row_index, row_label, col_index, col_label, value_text, "
-                "value_num, unit, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "table_index, table_id, table_source, sheet, row_index, row_label, "
+                "col_index, col_label, value_text, value_num, unit, indexed_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     collection, chunk.source_path, chunk.file_hash, fact.chunk_id, fact.page,
-                    fact.table_index, fact.row_index, fact.row_label, fact.col_index,
-                    fact.col_label, fact.value_text, fact.value_num, fact.unit,
+                    fact.table_index, fact.table_id, fact.table_source, fact.sheet,
+                    fact.row_index, fact.row_label, fact.col_index, fact.col_label,
+                    fact.value_text, fact.value_num, fact.unit,
                     chunk.indexed_at or time.time(),
                 ),
             ).lastrowid
@@ -855,7 +857,8 @@ class SqliteVectorStore(VectorStore):
             params.append(int(page))
         sql = (
             "SELECT f.value_text, f.value_num, f.unit, f.source_path, f.page, f.table_index, "
-            "f.row_index, f.row_label, f.col_label, f.chunk_id FROM facts f WHERE "
+            "f.table_id, f.table_source, f.sheet, f.row_index, f.row_label, f.col_label, "
+            "f.chunk_id FROM facts f WHERE "
             + " AND ".join(where)
             # Shorter labels first: a closer match to the query terms.
             + " ORDER BY length(f.row_label) + length(f.col_label), f.source_path, f.page,"
@@ -873,6 +876,9 @@ class SqliteVectorStore(VectorStore):
                     "source_path": r["source_path"],
                     "page": r["page"],
                     "table_index": r["table_index"],
+                    "table_id": r["table_id"],
+                    "table_source": r["table_source"],
+                    "sheet": r["sheet"],
                     "row_index": r["row_index"],
                     "row_label": r["row_label"],
                     "col_label": r["col_label"],

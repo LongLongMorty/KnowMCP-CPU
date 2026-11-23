@@ -94,6 +94,34 @@ def test_legacy_vector_rows_survive():
     connection.close()
 
 
+def test_facts_contract_columns_are_added_to_legacy_table():
+    connection = sqlite3.connect(":memory:")
+    try:
+        VECTOR_MIGRATIONS[0](connection)
+        VECTOR_MIGRATIONS[2](connection)  # facts table before the contract columns
+        connection.execute(
+            "INSERT INTO facts (collection, source_path, file_hash, chunk_id, page, "
+            "table_index, row_index, row_label, col_index, col_label, value_text, "
+            "value_num, unit, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("c", "a.pdf", "h", "chunk", 1, 0, 0, "行", 0, "列", "123", 123.0, None, 0.0),
+        )
+        connection.commit()
+
+        migrate(connection, "vectors", VECTOR_MIGRATIONS)
+
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(facts)")}
+        assert {"table_id", "table_source", "sheet"} <= columns
+        row = connection.execute(
+            "SELECT value_text, table_id, table_source, sheet FROM facts"
+        ).fetchone()
+        assert row == ("123", None, None, None)
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'ix_facts_table'"
+        ).fetchone() is not None
+    finally:
+        connection.close()
+
+
 def test_backup_created_before_migration(tmp_path):
     path = tmp_path / "manifest.db"
     connection = sqlite3.connect(path)

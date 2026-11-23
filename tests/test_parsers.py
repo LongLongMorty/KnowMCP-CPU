@@ -7,6 +7,7 @@ from knowmcp.parsers.code import CodeParser
 from knowmcp.parsers.document import DocumentParser
 from knowmcp.parsers.html import HtmlParser
 from knowmcp.parsers.markdown import MarkdownParser
+from knowmcp.parsers.spreadsheet import SpreadsheetParser
 from knowmcp.parsers.text import TextParser
 
 PY_SAMPLE = (
@@ -43,6 +44,46 @@ def test_markdown_front_matter_stripped(tmp_path):
     path.write_text("---\ntitle: x\n---\n# Heading\n\nbody\n", encoding="utf-8")
     blocks = MarkdownParser().parse(path)
     assert all("title: x" not in block.text for block in blocks)
+
+
+def test_markdown_table_becomes_table_block(tmp_path):
+    path = tmp_path / "table.md"
+    path.write_text(
+        "# Stock\n\n"
+        "| name | qty |\n"
+        "|---|---|\n"
+        "| apple | 3 |\n"
+        "| pear | 4 |\n"
+        "\nAfter table.\n",
+        encoding="utf-8",
+    )
+    blocks = MarkdownParser().parse(path)
+    table = next(block for block in blocks if block.metadata.get("kind") == "table")
+    assert table.metadata["table_source"] == "markdown"
+    assert table.metadata["table_id"] == "markdown:table:0"
+    assert table.metadata["table_header"] == "| name | qty |\n|---|---|"
+    assert table.metadata["table_rows"] == [0, 2]
+    assert table.metadata["heading"] == "Stock"
+    assert table.metadata["table_lead"] == "Stock"
+    assert table.text.startswith(table.metadata["table_header"])
+    assert table.text.endswith("| pear | 4 |")
+
+
+def test_markdown_table_ignores_fenced_code(tmp_path):
+    path = tmp_path / "code.md"
+    path.write_text(
+        "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```\n",
+        encoding="utf-8",
+    )
+    blocks = MarkdownParser().parse(path)
+    assert not any(block.metadata.get("kind") == "table" for block in blocks)
+
+
+def test_markdown_table_requires_separator_and_data(tmp_path):
+    path = tmp_path / "not-table.md"
+    path.write_text("| a | b |\n| 1 | 2 |\n", encoding="utf-8")
+    blocks = MarkdownParser().parse(path)
+    assert not any(block.metadata.get("kind") == "table" for block in blocks)
 
 
 def test_code_parser_python_structure(tmp_path):
@@ -102,7 +143,7 @@ def test_html_parser_preserves_table_via_markdown(tmp_path):
     pytest.importorskip("markdownify")
     path = tmp_path / "t.html"
     path.write_text(
-        "<html><body><h1>Stock</h1>"
+        "<html><head><title>Guide</title></head><body><h1>Stock</h1>"
         "<table><tr><th>name</th><th>qty</th></tr>"
         "<tr><td>apple</td><td>3</td></tr></table></body></html>",
         encoding="utf-8",
@@ -111,7 +152,29 @@ def test_html_parser_preserves_table_via_markdown(tmp_path):
     joined = "\n".join(block.text for block in blocks)
     assert "# Stock" in joined
     assert "| name | qty |" in joined  # table structure preserved
-    assert blocks[0].metadata.get("kind") == "web"
+    assert any(block.metadata.get("kind") == "web" for block in blocks)
+    table = next(block for block in blocks if block.metadata.get("kind") == "table")
+    assert table.metadata["table_source"] == "html"
+    assert table.metadata["table_id"] == "html:table:0"
+    assert table.metadata["table_header"].startswith("| name | qty |")
+    assert table.text.startswith(table.metadata["table_header"])
+    assert table.metadata["url"] == str(path)
+    assert table.metadata["title"] == "Guide"
+
+
+def test_html_table_without_th_promotes_first_row(tmp_path):
+    pytest.importorskip("markdownify")
+    path = tmp_path / "plain-table.html"
+    path.write_text(
+        "<html><body><table><tr><td>name</td><td>qty</td></tr>"
+        "<tr><td>apple</td><td>3</td></tr></table></body></html>",
+        encoding="utf-8",
+    )
+    blocks = HtmlParser().parse(path)
+    [table] = [block for block in blocks if block.metadata.get("kind") == "table"]
+    assert table.metadata["table_header"].startswith("| name | qty |")
+    assert table.metadata["table_rows"] == [0, 1]
+    assert table.text.endswith("| apple | 3 |")
 
 
 def test_html_parser_plain_text_fallback(tmp_path):
@@ -141,7 +204,12 @@ def test_docx_parser(tmp_path):
     text = "\n".join(block.text for block in blocks)
     assert "KnowMCP indexes local documents." in text
     assert "key | value" in text
-    assert any(block.metadata.get("kind") == "table" for block in blocks)
+    table_block = next(block for block in blocks if block.metadata.get("kind") == "table")
+    assert table_block.metadata["table_source"] == "docx"
+    assert table_block.metadata["table_id"] == "docx:table:0"
+    assert table_block.metadata["table_header"] == "| key | value |\n|---|---|"
+    assert table_block.metadata["table_rows"] == [0, 0]
+    assert table_block.text.startswith(table_block.metadata["table_header"])
 
 
 def test_docx_multilevel_sections(tmp_path):
@@ -191,6 +259,8 @@ def test_docx_table_keeps_body_order_section(tmp_path):
     kinds = [b.metadata["kind"] for b in blocks]
     assert kinds == ["table", "paragraph"]
     assert blocks[0].metadata["section_path"] == "Section A"
+    assert blocks[0].metadata["table_lead"] == "Section A"
+    assert blocks[0].text.startswith(blocks[0].metadata["table_header"])
     assert blocks[1].metadata["section_path"] == "Section B"
 
 
@@ -216,11 +286,16 @@ def test_text_parser_streams_lines(tmp_path):
     assert [block.text for block in blocks] == ["line one", "line two"]
 
 
-def test_text_parser_handles_gb18030_csv(tmp_path):
+def test_spreadsheet_parser_handles_gb18030_csv(tmp_path):
     path = tmp_path / "gb.csv"
     path.write_bytes("名称,数量\n苹果,3\n".encode("gb18030"))
-    blocks = TextParser().parse(path)
-    assert "苹果,3" in "\n".join(block.text for block in blocks)
+    blocks = SpreadsheetParser().parse(path)
+    assert len(blocks) == 1
+    block = blocks[0]
+    assert block.metadata["kind"] == "table"
+    assert block.metadata["table_source"] == "csv"
+    assert block.metadata["table_header"] == "| 名称 | 数量 |\n|---|---|"
+    assert "苹果 | 3" in block.text
 
 
 def test_registry_routes_extensions(tmp_path):
@@ -231,6 +306,8 @@ def test_registry_routes_extensions(tmp_path):
     assert registry.parser_for(tmp_path / "a.pdf").content_type.value == "document"
     assert registry.parser_for(tmp_path / "a.pptx").content_type.value == "document"
     assert registry.parser_for(tmp_path / "a.png").content_type.value == "image"
+    assert registry.parser_for(tmp_path / "a.csv").content_type.value == "spreadsheet"
+    assert registry.parser_for(tmp_path / "a.tsv").content_type.value == "spreadsheet"
     assert registry.parser_for(tmp_path / "a.unknownext").content_type.value == "text"
     assert registry.is_binary(tmp_path / "clip.mp4")
     assert not registry.is_binary(tmp_path / "report.pdf")

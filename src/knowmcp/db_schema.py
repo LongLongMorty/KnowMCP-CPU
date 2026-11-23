@@ -94,6 +94,17 @@ def _vector_times(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE chunks ADD COLUMN {column} REAL")
 
 
+def _facts_table_contract(connection: sqlite3.Connection) -> None:
+    """Add table-contract columns to an existing facts table (additive)."""
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(facts)")}
+    for column in ("table_id", "table_source", "sheet"):
+        if column not in columns:
+            connection.execute(f"ALTER TABLE facts ADD COLUMN {column} TEXT")
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS ix_facts_table ON facts (collection, table_id)"
+    )
+
+
 INDEX_MIGRATIONS = (
     _sql("""
                 CREATE TABLE IF NOT EXISTS manifest (
@@ -201,6 +212,7 @@ CREATE TABLE IF NOT EXISTS facts (
 CREATE INDEX IF NOT EXISTS ix_facts_source ON facts (collection, source_path, page);
 CREATE INDEX IF NOT EXISTS ix_facts_chunk ON facts (collection, chunk_id);
 """),
+    _facts_table_contract,
 )
 EMBEDDING_MIGRATIONS = (
     _sql(

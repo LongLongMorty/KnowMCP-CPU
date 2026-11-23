@@ -39,9 +39,15 @@ def test_xlsx_parser_repeats_header(tmp_path):
     blocks = parser.parse(path)
     assert len(blocks) == 2  # two data rows, rows_per_block=1
     for block in blocks:
-        assert block.metadata["kind"] == "sheet"
+        assert block.metadata["kind"] == "table"
+        assert block.metadata["table_source"] == "xlsx"
+        assert block.metadata["table_id"] == "sheet:库存"
         assert block.metadata["sheet"] == "库存"
+        assert block.metadata["table_header"] == "| 名称 | 数量 |\n|---|---|"
+        assert block.text.startswith(block.metadata["table_header"])
         assert "名称 | 数量" in block.text  # header repeated in every block
+    assert blocks[0].metadata["table_rows"] == [0, 1]
+    assert blocks[1].metadata["table_rows"] == [1, 2]
     joined = "\n".join(block.text for block in blocks)
     assert "苹果 | 3" in joined
     assert "香蕉 | 5" in joined
@@ -67,10 +73,43 @@ def test_xls_parser(tmp_path):
     assert "苹果 | 3" in text
 
 
+def test_csv_parser_quotes_and_blank_rows(tmp_path):
+    path = tmp_path / "data.csv"
+    path.write_text('名称,备注\n"苹果,红",3\n\n香蕉,5\n', encoding="utf-8")
+    blocks = SpreadsheetParser(rows_per_block=1).parse(path)
+    assert len(blocks) == 2
+    for block in blocks:
+        assert block.metadata["kind"] == "table"
+        assert block.metadata["table_source"] == "csv"
+        assert block.metadata["table_id"] == "csv:table:0"
+        assert block.metadata["table_header"] == "| 名称 | 备注 |\n|---|---|"
+        assert block.text.startswith(block.metadata["table_header"])
+    assert "| 苹果,红 | 3 |" in blocks[0].text
+    assert blocks[0].metadata["table_rows"] == [0, 1]
+    assert blocks[1].metadata["table_rows"] == [1, 2]
+
+
+def test_tsv_parser_uses_tab_delimiter(tmp_path):
+    path = tmp_path / "data.tsv"
+    path.write_text("名称\t数量\n苹果\t3\n", encoding="utf-8")
+    [block] = SpreadsheetParser().parse(path)
+    assert block.metadata["table_source"] == "csv"
+    assert "| 苹果 | 3 |" in block.text
+
+
+def test_csv_max_blocks_stops_early(tmp_path):
+    path = tmp_path / "data.csv"
+    path.write_text("名称,数量\n苹果,3\n香蕉,5\n", encoding="utf-8")
+    blocks = SpreadsheetParser(rows_per_block=1, max_blocks=1).parse(path)
+    assert len(blocks) == 1
+
+
 def test_registry_routes_new_office_formats(tmp_path):
     registry = ParserRegistry()
     assert registry.parser_for(tmp_path / "a.xlsx").content_type is ContentType.SPREADSHEET
     assert registry.parser_for(tmp_path / "a.xls").content_type is ContentType.SPREADSHEET
+    assert registry.parser_for(tmp_path / "a.csv").content_type is ContentType.SPREADSHEET
+    assert registry.parser_for(tmp_path / "a.tsv").content_type is ContentType.SPREADSHEET
     assert registry.parser_for(tmp_path / "a.doc").content_type is ContentType.DOCUMENT
     assert registry.parser_for(tmp_path / "a.ppt").content_type is ContentType.DOCUMENT
     assert not registry.is_binary(tmp_path / "a.xlsx")

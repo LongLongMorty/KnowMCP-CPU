@@ -19,8 +19,8 @@
 
 - **纯 CPU 运行**：默认 `BAAI/bge-small-zh-v1.5`（512 维，sentence-transformers / torch），分块 480 字符、重叠 166 字符，并复用模型 tokenizer 检查最终输入，仅对超限块二次切分。408-main 最新全量评测为 3499 块、Hit@1 0.826、R@5/R@10 0.992；建库 126.6 秒、查询平均 16.6ms（8 推理线程、OCR 缓存预置、嵌入冷缓存，不含模型加载）。完整条件见[重建评测报告](docs/token-guard-benchmark-2026-10-16.md)。质量档可切 `Qwen3-Embedding-0.6B`（GGUF/llama.cpp）；也支持 bge-base、bge-m3、harrier。`hashing` 是需显式选择的无模型调试方案，不是模型缺失时的自动语义检索回退。历史模型对照见「[检索质量实测](#检索质量实测cpu-模型选型)」。
 - **内嵌向量库**：默认 SQLite + 内存 numpy 矩阵，单文件、零依赖，10 万块检索约 9ms；需要共享或超大规模时可一行切到远程 Qdrant。
-- **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel(`.xlsx/.xls`，表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
-- **原生 PDF 表格提取**：从 PDF 文本层的词坐标重建表格（几何聚类 + 列边界 + 表头识别），避免传统表格检测的行边界遗漏；**支持多级表头的分组行检测**（如"二. 累计折旧"→"本期计提"生成层级路径 `累计折旧/本期计提`），**支持跨页表格分组传递**；生成 Markdown 格式并建立**单元格级 facts 索引**（trigram FTS + 行列标签标准化），支持 `lookup_facts` MCP 工具精确定位财务数据。
+- **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel/CSV(`.xlsx/.xls/.csv/.tsv`，Markdown 表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
+- **统一表格契约**：PDF / Word / Excel / CSV/TSV / HTML / Markdown 的表格统一为 `kind=table` + `table_source` + Markdown 表头，分块时表头随块重复；DOCX/Excel/HTML/CSV/Markdown 表格也进入**单元格级 facts 索引**（trigram FTS + 行列标签标准化，`lookup_facts` 可查）。原生 PDF 仍从文本层词坐标重建表格（几何聚类 + 列边界 + 表头识别），**支持多级表头分组行检测**（如"二. 累计折旧"→"本期计提"生成层级路径 `累计折旧/本期计提`）和**跨页表格分组传递**。旧索引的 `pdf_table/table/sheet` 仍可读，新字段需重新索引后生效。
 - **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
   （RapidOCR，ONNX Runtime + 自带模型，纯 CPU 离线）；结果按图片内容 hash 缓存（`data/ocr_cache.db`），
   重复索引不重复识别；不可用时自动跳过，不影响其它类型。
@@ -166,8 +166,8 @@ python test_cpu.py
 
 | Tool | 说明 |
 |---|---|
-| `search` | 检索片段，返回 `{count, effective_mode, truncated, results[]}`（含来源、分数、命中方式、重排分、`citation`，以及 `modified_at`/`indexed_at`）；`effective_mode` 会如实反映（如默认 small 无 sparse 时 hybrid 实为 dense）；支持 `filter` 表达式与 `rerank`；`citation.location` 包含 `page/slide/sheet/heading/start_line/end_line` 及 PDF 表格的 `table_index/row_labels/col_labels` |
-| `lookup_facts` | 按行列标签查询表格单元格（trigram FTS + 标签标准化），返回匹配的单元格值、位置（page/table_index/row_index/row_label/col_label）及 chunk_id；支持模糊匹配（如"1年以内"匹配"1 年以内"），适合财务数据精确定位 |
+| `search` | 检索片段，返回 `{count, effective_mode, truncated, results[]}`（含来源、分数、命中方式、重排分、`citation`，以及 `modified_at`/`indexed_at`）；`effective_mode` 会如实反映（如默认 small 无 sparse 时 hybrid 实为 dense）；支持 `filter` 表达式与 `rerank`；`citation.location` 包含 `page/slide/sheet/heading/start_line/end_line` 及表格的 `table_id/table_source/table_index/row_labels/col_labels` |
+| `lookup_facts` | 按行列标签查询表格单元格（trigram FTS + 标签标准化），覆盖 PDF/DOCX/Excel/CSV/HTML/Markdown 的 `kind=table` chunk；返回匹配的单元格值、位置（page/table_index/table_id/table_source/sheet/row_index/row_label/col_label）及 chunk_id；支持模糊匹配（如"1年以内"匹配"1 年以内"），适合财务数据精确定位 |
 | `search_across` | 跨多个集合检索并合并结果 |
 | `read_context` | 按搜索结果 `id` 读取完整片段及同文档、同版本的相邻块；支持前后块数与字符预算，结果携带结构化 `citation` |
 | `describe_collection` | 更新知识库资料范围描述；list_collections / collection_stats 返回描述、资料类型及同步记录 |
@@ -559,6 +559,10 @@ GGUF 可用官方 `Qwen/Qwen3-Embedding-0.6B-GGUF`（Q8_0）或社区 Q4_K_M。
   生成层级标签 `累计折旧/本期计提`）及**跨页分组传递**；新增 `lookup_facts` MCP 工具，支持 trigram FTS +
   标签标准化模糊匹配（"1年以内"匹配"1 年以内"）；`citation.location` 扩展包含 `table_index/row_labels/col_labels`；
   pilot 评测 row 覆盖率从 25.7% 提升到 57.1%（+31.4pp）。详见 [`docs/reppit/evidence-optimization/`](docs/reppit/evidence-optimization/)。
+- **M14（已完成，2026-11）**：**统一表格契约**——PDF/DOCX/Excel/CSV/HTML/Markdown 统一为
+  `kind=table` + `table_source` + Markdown 表头；分块器按 `table_rows` 偏移重复表头；
+  facts 增加 `table_id/table_source/sheet`，`citation.location` 暴露新字段；旧 `pdf_table/table/sheet`
+  索引通过兼容 helper 继续可读。详见 [`docs/reppit/table-contract/`](docs/reppit/table-contract/)。
 
 ## 参考的开源项目
 

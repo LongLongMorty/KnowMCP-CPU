@@ -8,7 +8,7 @@ from .base import Parser, TextBlock, iter_text_lines
 
 class TextParser(Parser):
     content_type = ContentType.TEXT
-    extensions = frozenset({".txt", ".text", ".rst", ".log", ".csv", ".tsv"})
+    extensions = frozenset({".txt", ".text", ".rst", ".log"})
 
     def parse(self, path: Path) -> list[TextBlock]:
         blocks: list[TextBlock] = []

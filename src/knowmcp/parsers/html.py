@@ -70,7 +70,7 @@ class HtmlParser(Parser):
             return []
         if not markdown or not markdown.strip():
             return []
-        blocks = self._markdown.parse_string(markdown)
+        blocks = self._markdown.parse_string(markdown, table_source="html")
         for block in blocks:
             block.metadata.setdefault("kind", "web")
             if title is not None:

@@ -10,10 +10,13 @@ def test_table_header_repeated_in_every_chunk():
     block = TextBlock(
         text=text,
         metadata={
-            "kind": "pdf_table",
+            "kind": "table",
+            "table_source": "pdf",
+            "table_id": "page:1:table:0",
             "table_header": header,
             "table_header_rows": 1,
             "table_columns": 2,
+            "table_rows": [0, len(rows)],
         },
     )
     splitter = ChunkSplitter(chunk_size=150, chunk_overlap=0)
@@ -28,7 +31,8 @@ def test_table_header_repeated_in_every_chunk():
     # Part metadata and table_rows
     assert chunks[0].metadata["part"] == 0
     assert chunks[1].metadata["part"] == 1
-    assert "table_rows" in chunks[0].metadata
+    assert chunks[0].metadata["table_rows"] == [0, chunks[0].metadata["table_rows"][1]]
+    assert chunks[-1].metadata["table_rows"][1] == len(rows)
 
 
 def test_short_table_not_split():
@@ -65,8 +69,9 @@ def test_split_table_chunks_carry_their_own_labels():
     rows = [f"| 行{i} | {i}00.00 | {i}0.00 |" for i in range(1, 13)]
     block = TextBlock(
         text="\n".join([header, *rows]),
-        metadata={"kind": "pdf_table", "table_header": header,
-                  "table_context": {"unit": "元"}},
+        metadata={"kind": "table", "table_source": "pdf", "table_id": "page:1:table:0",
+                  "table_header": header, "table_context": {"unit": "元"},
+                  "table_rows": [0, len(rows)]},
     )
     chunks = ChunkSplitter(chunk_size=150, chunk_overlap=0).split_block(block)
     assert len(chunks) >= 2
@@ -82,10 +87,42 @@ def test_split_table_chunks_carry_their_own_labels():
 def test_short_pdf_table_gets_labels():
     header = "| 项目 | 金额 |\n|---|---|"
     block = TextBlock(text=f"{header}\n| 合计 | 1,000.00 |",
-                      metadata={"kind": "pdf_table", "table_header": header})
+                      metadata={"kind": "table", "table_source": "pdf",
+                                "table_id": "page:1:table:0", "table_header": header})
     [chunk] = ChunkSplitter(chunk_size=200, chunk_overlap=0).split_block(block)
     assert chunk.metadata["row_labels"] == ["合计"]
     assert chunk.metadata["col_labels"] == ["金额"]
+
+
+def test_table_row_ranges_start_at_block_offset():
+    header = "| 项目 | 金额 |\n|---|---|"
+    rows = [f"| 行{i} | {i}00.00 |" for i in range(1, 13)]
+    block = TextBlock(
+        text="\n".join([header, *rows]),
+        metadata={"kind": "table", "table_source": "xlsx",
+                  "table_id": "sheet:库存", "table_header": header,
+                  "table_rows": [40, 52]},
+    )
+    chunks = ChunkSplitter(chunk_size=150, chunk_overlap=0).split_block(block)
+    assert len(chunks) >= 2
+    assert chunks[0].metadata["table_rows"][0] == 40
+    assert chunks[-1].metadata["table_rows"][1] == 52
+    assert [row for chunk in chunks for row in chunk.metadata["row_labels"]] == [
+        f"行{i}" for i in range(1, 13)
+    ]
+
+
+def test_legacy_pdf_table_still_gets_header_and_labels():
+    header = "| 项目 | 金额 |\n|---|---|"
+    rows = [f"| 行{i} | {i}00.00 |" for i in range(1, 13)]
+    block = TextBlock(
+        text="\n".join([header, *rows]),
+        metadata={"kind": "pdf_table", "table_header": header},
+    )
+    chunks = ChunkSplitter(chunk_size=150, chunk_overlap=0).split_block(block)
+    assert len(chunks) >= 2
+    assert all(chunk.text.startswith(header) for chunk in chunks)
+    assert chunks[0].metadata["row_labels"]
 
 
 def test_non_table_blocks_get_no_labels():

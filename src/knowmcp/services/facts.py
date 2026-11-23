@@ -35,8 +35,8 @@ class FactsService:
                 - value: Cell text (str)
                 - value_num: Parsed numeric value (float | None)
                 - unit: Unit from table context (str | None)
-                - citation: Dict with source_path, page, table_index, row_label,
-                  col_label, chunk_id.
+                - citation: Dict with source_path, page, table_index, table_id,
+                  table_source, sheet, row_label, col_label, chunk_id.
         """
         # Delegate to the store; SqliteVectorStore implements this, others
         # may raise NotImplementedError.

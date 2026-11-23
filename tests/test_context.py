@@ -103,9 +103,28 @@ def test_citation_location_exposes_table_fields():
     result = SearchResult(
         id="c1", text="t", score=1.0, collection="c", source_path="a.pdf",
         relative_path="a.pdf", content_type=ContentType.DOCUMENT, chunk_index=0,
-        metadata={"kind": "pdf_table", "page": 2, "table_index": 1,
-                  "row_labels": ["合计"], "col_labels": ["期末"], "table_header": "x"},
+        metadata={"kind": "table", "table_source": "pdf", "table_id": "page:2:table:1",
+                  "page": 2, "table_index": 1, "row_labels": ["合计"],
+                  "col_labels": ["期末"], "table_header": "x"},
     )
     assert result.citation["location"] == {
-        "page": 2, "table_index": 1, "row_labels": ["合计"], "col_labels": ["期末"],
+        "page": 2, "table_id": "page:2:table:1", "table_source": "pdf",
+        "table_index": 1, "row_labels": ["合计"], "col_labels": ["期末"],
+    }
+
+
+def test_citation_location_exposes_docx_table_fields():
+    from knowmcp.models import ContentType, SearchResult
+
+    result = SearchResult(
+        id="c2", text="t", score=1.0, collection="c", source_path="a.docx",
+        relative_path="a.docx", content_type=ContentType.DOCUMENT, chunk_index=0,
+        metadata={"kind": "table", "table_source": "docx", "table_id": "docx:table:0",
+                  "table_index": 0, "heading": "Overview",
+                  "row_labels": ["收入"], "col_labels": ["本期"]},
+    )
+    assert result.citation["location"] == {
+        "heading": "Overview", "table_id": "docx:table:0",
+        "table_source": "docx", "table_index": 0,
+        "row_labels": ["收入"], "col_labels": ["本期"],
     }

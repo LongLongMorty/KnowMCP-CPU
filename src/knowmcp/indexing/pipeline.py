@@ -62,14 +62,26 @@ def _inject_parent_key(metadata: dict) -> None:
     ``parent_kind`` is table / page / slide / sheet / section; ``parent_key``
     identifies the unit within one file version (the store scopes lookups by
     source path and file hash, so the key holds only the structural part).
+    New table blocks use ``table_id`` directly as the key; PDF table IDs keep
+    the ``page:N:table:M`` shape so page parents still include their tables.
     Chunks with no recognisable structure get no key and fall back to the
     fixed neighbour window.
     """
     kind = metadata.get("kind")
     page = metadata.get("page")
+    if kind == "table":
+        table_id = metadata.get("table_id")
+        if table_id:
+            metadata["parent_kind"] = "table"
+            metadata["parent_key"] = str(table_id)
+            return
     if kind == "pdf_table" and page is not None:
+        table_id = metadata.get("table_id") or (
+            f"page:{page}:table:{metadata.get('table_index', 0)}"
+        )
+        metadata["table_id"] = table_id
         metadata["parent_kind"] = "table"
-        metadata["parent_key"] = f"page:{page}:table:{metadata.get('table_index', 0)}"
+        metadata["parent_key"] = table_id
         return
     if kind == "page" and page is not None:
         metadata["parent_kind"] = "page"

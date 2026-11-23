@@ -1,17 +1,20 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+import csv
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ..logging import get_logger
 from ..models import ContentType
-from .base import Parser, TextBlock
+from .base import Parser, TextBlock, detect_encoding
+from .table_contract import make_table_metadata, render_markdown_table, table_row_range
 
 logger = get_logger(__name__)
 
 XLSX_EXTENSIONS = frozenset({".xlsx", ".xlsm"})
 XLS_EXTENSIONS = frozenset({".xls"})
-SPREADSHEET_EXTENSIONS = XLSX_EXTENSIONS | XLS_EXTENSIONS
+CSV_EXTENSIONS = frozenset({".csv", ".tsv"})
+SPREADSHEET_EXTENSIONS = XLSX_EXTENSIONS | XLS_EXTENSIONS | CSV_EXTENSIONS
 
 
 class SpreadsheetParser(Parser):
@@ -37,6 +40,8 @@ class SpreadsheetParser(Parser):
             return self._parse_xlsx(path)
         if suffix in XLS_EXTENSIONS:
             return self._parse_xls(path)
+        if suffix in CSV_EXTENSIONS:
+            return self._parse_csv(path)
         return []
 
     def _parse_xlsx(self, path: Path) -> list[TextBlock]:
@@ -51,7 +56,14 @@ class SpreadsheetParser(Parser):
             blocks: list[TextBlock] = []
             for sheet in workbook.worksheets:
                 rows = (row for row in sheet.iter_rows(values_only=True))
-                blocks.extend(self._sheet_blocks(sheet.title, rows))
+                blocks.extend(
+                    self._sheet_blocks(
+                        sheet.title,
+                        rows,
+                        table_source="xlsx",
+                        table_id=f"sheet:{sheet.title}",
+                    )
+                )
                 if self._max_blocks and len(blocks) >= self._max_blocks:
                     break
             return blocks
@@ -69,10 +81,36 @@ class SpreadsheetParser(Parser):
         blocks: list[TextBlock] = []
         for sheet in book.sheets():
             rows = (sheet.row_values(r) for r in range(sheet.nrows))
-            blocks.extend(self._sheet_blocks(sheet.name, rows))
+            blocks.extend(
+                self._sheet_blocks(
+                    sheet.name,
+                    rows,
+                    table_source="xls",
+                    table_id=f"sheet:{sheet.name}",
+                )
+            )
             if self._max_blocks and len(blocks) >= self._max_blocks:
                 break
         return blocks
+
+    def _parse_csv(self, path: Path) -> list[TextBlock]:
+        delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
+        encoding = detect_encoding(path)
+        with path.open("r", encoding=encoding, errors="replace", newline="") as handle:
+            reader = csv.reader(handle, delimiter=delimiter)
+            return self._sheet_blocks(
+                None,
+                self._csv_rows(reader),
+                table_source="csv",
+                table_id="csv:table:0",
+            )
+
+    @staticmethod
+    def _csv_rows(reader: Iterable[list[str]]) -> Iterator[list[str]]:
+        for row in reader:
+            if row and row[0].startswith("\ufeff"):
+                row[0] = row[0].lstrip("\ufeff")
+            yield row
 
     @staticmethod
     def _cell(value) -> str:
@@ -82,7 +120,14 @@ class SpreadsheetParser(Parser):
             return str(int(value))
         return str(value).strip()
 
-    def _sheet_blocks(self, name: str, rows: Iterable) -> list[TextBlock]:
+    def _sheet_blocks(
+        self,
+        name: str | None,
+        rows: Iterable,
+        *,
+        table_source: str,
+        table_id: str,
+    ) -> list[TextBlock]:
         blocks: list[TextBlock] = []
         header: list[str] | None = None
         buffer: list[list[str]] = []
@@ -100,36 +145,58 @@ class SpreadsheetParser(Parser):
             buffer.append(row)
             data_rows += 1
             if len(buffer) >= self._rows_per_block:
-                blocks.append(self._make_block(name, header, buffer, start_row))
+                blocks.append(
+                    self._make_block(
+                        name, header, buffer, start_row,
+                        table_source=table_source, table_id=table_id,
+                    )
+                )
                 buffer = []
                 if self._max_blocks and len(blocks) >= self._max_blocks:
                     return blocks
         if header is None:
             return blocks
         if buffer:
-            blocks.append(self._make_block(name, header, buffer, start_row))
-        elif data_rows == 0:
-            header_line = " | ".join(header)
             blocks.append(
-                TextBlock(
-                    text=f"[Sheet: {name}]\n{header_line}\n---\n{header_line}",
-                    metadata={"kind": "sheet", "sheet": name},
+                self._make_block(
+                    name, header, buffer, start_row,
+                    table_source=table_source, table_id=table_id,
+                )
+            )
+        elif data_rows == 0:
+            blocks.append(
+                self._make_block(
+                    name, header, [], start_row,
+                    table_source=table_source, table_id=table_id,
                 )
             )
         return blocks
 
     @staticmethod
     def _make_block(
-        name: str, header: list[str], rows: list[list[str]], start_row: int
+        name: str | None,
+        header: list[str],
+        rows: list[list[str]],
+        start_row: int,
+        *,
+        table_source: str,
+        table_id: str,
     ) -> TextBlock:
-        header_line = " | ".join(header)
-        body = "\n".join(" | ".join(row) for row in rows)
-        return TextBlock(
-            text=f"[Sheet: {name}]\n{header_line}\n---\n{body}",
-            metadata={
-                "kind": "sheet",
-                "sheet": name,
-                "start_row": start_row,
-                "end_row": start_row + len(rows) - 1,
-            },
+        text, table_header = render_markdown_table(header, rows)
+        columns = len(header)
+        for row in rows:
+            columns = max(columns, len(row))
+        metadata = make_table_metadata(
+            table_source=table_source,
+            table_id=table_id,
+            table_index=0,
+            table_header=table_header,
+            table_columns=columns,
+            table_rows=table_row_range(start=start_row - 1, count=len(rows)),
+            start_row=start_row,
+            end_row=start_row + len(rows) - 1,
         )
+        if name is not None:
+            metadata["sheet"] = name
+            metadata["table_lead"] = f"[Sheet: {name}]"
+        return TextBlock(text=text, metadata=metadata)

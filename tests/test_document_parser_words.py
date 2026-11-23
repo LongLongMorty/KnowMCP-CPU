@@ -42,9 +42,12 @@ def test_pdf_tables_extracted_as_separate_blocks(tmp_path, monkeypatch):
     assert page_block.metadata["kind"] == "page"
     assert "Revenue" in page_block.text
 
-    assert table_block.metadata["kind"] == "pdf_table"
+    assert table_block.metadata["kind"] == "table"
+    assert table_block.metadata["table_source"] == "pdf"
+    assert table_block.metadata["table_id"] == "page:1:table:0"
     assert table_block.metadata["table_columns"] == 3
     assert table_block.metadata["table_header_rows"] == 1
+    assert table_block.metadata["table_rows"] == [0, 3]
     assert "|" in table_block.text
     assert "Revenue" in table_block.text
     assert "100" in table_block.text

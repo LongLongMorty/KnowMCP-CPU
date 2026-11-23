@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 ### Added
+- **统一表格契约**：PDF / DOCX / Excel / CSV/TSV / HTML / Markdown 的表格统一为 `kind=table` +
+  `table_source` + Markdown 表头；分块器按 `table_rows` 偏移重复表头；facts 增加
+  `table_id/table_source/sheet`，`citation.location` 暴露新字段。旧 `pdf_table/table/sheet`
+  索引仍可读，新字段需重新索引后生效。
 - B0 全量 PDF 表格质量 gate：`scripts/bench_pdf_tables.py`、30 个核心事实的坐标复核及交互核对页。Lenovo 756 页两种策略均完成；默认策略核心业务行映射 19/30，gate 未通过，C 暂缓；见 [实测报告](docs/report-table-b0-2026-10-16.md)。
 - 报告检索 A 阶段：持久报告目录、`list_reports` / `update_report` / `refresh_reports` / `search_reports` MCP 工具及 REST，控制台人工选择报告；唯一明确范围才自动检索，歧义与冲突停止检索。Lenovo 60 题回归保持已知来源 R@10=0.850；见 [使用与行为策略](docs/report-retrieval-stage-a.md)。
 - 公司报告测试集 `scripts/eval_queries_lenovo.json`（5 份 Lenovo 年报/中期报告，60 问及原文证据页）、独立冷/热建库与检索资源基准 `scripts/bench_corpus.py`、SVG/交互式资源曲线脚本 `scripts/plot_benchmark_resources.py`；首次全量实测见 [Lenovo 报告](docs/lenovo-benchmark-2026-10-16.md)。
@@ -30,6 +34,8 @@
 - 被判定乱码的 PDF **自动整页 OCR 重抽**（`KNOWMCP_OCR__REOCR_LOW_QUALITY`，默认开）；`HealthStatus.retrieval_ready`。早期按字符数与 token 上限比较的分块告警，已由 dense sentence-transformers 的实际 tokenizer 检查替代。
 
 ### Changed
+- **CSV/TSV 改为 `ContentType.SPREADSHEET`**，由 `SpreadsheetParser` 按表头 + 行流式解析；旧的
+  `type=text` 过滤结果会变化，需要重新索引 CSV 文档后生效。
 - 默认分块从 1000/166 改为 **480/166 字符**。408-main 的 3499 块全部未超限，132 问 Hit@1 0.826、R@5/R@10 0.992、MRR 0.897（确定性并列排序下的规范值；旧行序记录为 0.833/0.901）；检查额外累计 0.95 秒。曾试用的 480/80 因 R@5 降至 0.962 未采用。升级现有 `.env` 后需重启并强制重建旧索引；普通增量不会重新处理内容未变的文件。
 - **SQLite 检索改为确定性并列排序**：`vectorstore/sqlite_store.py` 按内容键（chunk id 哈希）并列、对排名分数量化（6 位小数）以消除矩阵乘法 ~1 ULP 的行序噪声，使 top-k 与插入/行序无关、可复现。
 - **项目默认 embedding = `bge-small-zh-v1.5`（sentence-transformers，512 维）**：历史 1000 字符 / OCR 关闭实测，2301 块建库约 45 秒、平均查询 7.7ms；不代表新默认 480/166 的耗时。

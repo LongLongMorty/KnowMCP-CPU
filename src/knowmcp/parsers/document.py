@@ -18,6 +18,7 @@ from .table_context import (
     extract_table_context,
     looks_like_table,
 )
+from .table_contract import make_table_metadata, render_markdown_table
 
 logger = get_logger(__name__)
 
@@ -239,8 +240,8 @@ class DocumentParser(Parser):
                     try:
                         from .pdf_table_words import (
                             extract_tables,
-                            text_outside,
                             text_above_bbox,
+                            text_outside,
                             trailing_group,
                         )
                         words = page.get_text("words")
@@ -285,8 +286,11 @@ class DocumentParser(Parser):
                             metadata["table_context"] = context_dict
                         blocks.append(TextBlock(text=page_text_indexed, metadata=metadata))
                     for table_index, table in enumerate(page_tables):
+                        table_id = f"page:{page_index}:table:{table_index}"
                         table_meta: dict = {
-                            "kind": "pdf_table",
+                            "kind": "table",
+                            "table_source": "pdf",
+                            "table_id": table_id,
                             "page": page_index,
                             "start_line": page_index,
                             "end_line": page_index,
@@ -294,6 +298,7 @@ class DocumentParser(Parser):
                             "table_header": table.header_markdown(),
                             "table_header_rows": table.header_rows,
                             "table_columns": table.n_cols,
+                            "table_rows": [0, len(table.rows)],
                         }
                         # Units/currency stated elsewhere on the page still apply.
                         if context_dict is not None:
@@ -427,14 +432,18 @@ class DocumentParser(Parser):
         # Open headings, outermost first: [(level, title), ...]
         breadcrumb: list[tuple[int, str]] = []
 
-        def add_block(text: str, metadata: dict) -> None:
-            # The section path is stored and also prefixed to the indexed text,
-            # so a chunk keeps its chapter context.
+        def add_block(
+            text: str, metadata: dict, *, prefix_section: bool = True
+        ) -> None:
+            # The section path is stored and prefixed to ordinary text, so a
+            # chunk keeps its chapter context. Table blocks keep it in
+            # table_lead instead: the Markdown table header must stay first.
             if breadcrumb:
                 path_text = " > ".join(t for _, t in breadcrumb)
                 metadata["heading"] = breadcrumb[-1][1]
                 metadata["section_path"] = path_text
-                text = f"{path_text}\n{text}"
+                if prefix_section:
+                    text = f"{path_text}\n{text}"
             blocks.append(TextBlock(text=text, metadata=metadata))
 
         def flush() -> None:
@@ -450,15 +459,35 @@ class DocumentParser(Parser):
             tag = child.tag.rsplit("}", 1)[-1]
             if tag == "tbl":
                 flush()
-                table_index += 1
                 table = Table(child, document)
-                rows = [
-                    " | ".join(cell.text.strip() for cell in row.cells)
-                    for row in table.rows
+                table_rows = list(table.rows)
+                if not table_rows:
+                    continue
+                header = [cell.text.strip() for cell in table_rows[0].cells]
+                data_rows = [
+                    [cell.text.strip() for cell in row.cells]
+                    for row in table_rows[1:]
                 ]
-                text = "\n".join(row for row in rows if row.strip())
-                if text:
-                    add_block(text, {"kind": "table", "table": table_index})
+                columns = len(header)
+                for row in data_rows:
+                    columns = max(columns, len(row))
+                text, table_header = render_markdown_table(header, data_rows)
+                if not text:
+                    continue
+                table_id = f"docx:table:{table_index}"
+                table_meta = make_table_metadata(
+                    table_source="docx",
+                    table_id=table_id,
+                    table_index=table_index,
+                    table_header=table_header,
+                    table_columns=columns,
+                    table_rows=[0, len(data_rows)],
+                    table=table_index + 1,
+                )
+                if breadcrumb:
+                    table_meta["table_lead"] = " > ".join(t for _, t in breadcrumb)
+                add_block(text, table_meta, prefix_section=False)
+                table_index += 1
                 continue
             if tag != "p":
                 continue

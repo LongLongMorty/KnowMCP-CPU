@@ -250,34 +250,54 @@ class TextBlock:
     metadata: dict          # heading/breadcrumb/symbol/start_line/end_line/lang
 ```
 
-- `MarkdownParser`：解析 ATX 标题构建 `breadcrumb`，按标题切块并保留层级。
+- `MarkdownParser`：解析 ATX 标题构建 `breadcrumb`，按标题切块并保留层级；非 fenced code 内的连续 Markdown 表格识别为独立 `kind=table` block。
 - `TextParser`：纯文本按空行段落聚合。
 - `CodeParser`：tree-sitter 加载 `tree_sitter_python/go/cpp`，输出三类块——
   `file_context`（imports/includes，提供文件级语境）、`class`（类/类型声明头部）、
   `function`（函数/方法体，带 `# file | lang | symbol` 上下文头，Go 方法用接收者类型
   作为 enclosing）。语法包缺失时退化为整文件单块，交由分块器处理。
 - `DocumentParser`：PDF（`pymupdf`，按页；文本为空/少于 `OCR__MIN_TEXT_CHARS` 且有 OCR 时，
-  对该页渲染图做 OCR）、Word `.docx`（`python-docx`，段落 + 表格，Heading 作为 heading）、
-  PowerPoint `.pptx`（`python-pptx`，每张幻灯片一块，含文本/表格/备注）；后端缺失时抛清晰错误，
-  由索引管线记录而不中断整体任务。开启 `OCR__EMBEDDED_IMAGES` 时，docx/pptx/pdf 内**嵌入的
-  图片**（图表/截图）也会 OCR 成独立块；小于 `OCR__MIN_IMAGE_PIXELS` 的图（图标/项目符号）跳过，
-  扫描页（整页已 OCR）不再重复 OCR 其页面图。
-- `SpreadsheetParser`：Excel（`.xlsx/.xlsm` 用 openpyxl、`.xls` 用 xlrd），内容类型 `spreadsheet`；
-  **按行分块且每块重复表头**（`SPREADSHEET_ROWS_PER_BLOCK`），保留列上下文，元数据 `kind=sheet/sheet/start_row/end_row`。
+  对该页渲染图做 OCR）、Word `.docx`（`python-docx`，段落 + 表格，Heading 作为 heading；
+  表格首行作表头并输出 Markdown 独立 table block）、PowerPoint `.pptx`（`python-pptx`，
+  每张幻灯片一块，含文本/表格/备注）；后端缺失时抛清晰错误，由索引管线记录而不中断整体任务。
+  开启 `OCR__EMBEDDED_IMAGES` 时，docx/pptx/pdf 内**嵌入的图片**（图表/截图）也会 OCR 成独立块；
+  小于 `OCR__MIN_IMAGE_PIXELS` 的图（图标/项目符号）跳过，扫描页（整页已 OCR）不再重复 OCR 其页面图。
+- `SpreadsheetParser`：Excel（`.xlsx/.xlsm` 用 openpyxl、`.xls` 用 xlrd）与 CSV/TSV（`csv.reader`
+  流式读取，首行表头），内容类型 `spreadsheet`；**按行分块且每块重复 Markdown 表头**
+  （`SPREADSHEET_ROWS_PER_BLOCK`），元数据 `kind=table/table_source/table_id/table_header/table_rows`，
+  并保留 `sheet/start_row/end_row`。
 - `LegacyOfficeParser`：旧版 `.doc/.ppt` 无法被 python 库直接读取 → 调用 **LibreOffice** `soffice --headless --convert-to`
   转成 `.docx/.pptx` 后委托 `DocumentParser`；未安装时抛清晰错误（管线记录并跳过）。`OFFICE__SOFFICE_PATH` 可指定路径。
 - `ImageParser`：图片（`.png/.jpg/.jpeg/.bmp/.tif/.tiff/.webp`）经**本地 OCR** 转文本，
   内容类型 `image`；OCR 关闭或不可用时返回空（跳过）；超过 `MAX_IMAGE_PIXELS` 的图跳过。
 - `HtmlParser`：`beautifulsoup4` 清洗（剥离 script/style/nav 等）后，**优先 `markdownify` 转 Markdown**
   再交给 `MarkdownParser`（保留表格/列表/代码/链接与标题层级）——`PARSERS__HTML_TO_MARKDOWN`；
-  未装 markdownify/关闭时回退 DOM 纯文本抽取，无 bs4 时正则降级；同时用于 `add_url`。
+  HTML 表格因此成为独立 `kind=table` block；无 `<th>` 时把首个数据行提升为表头。未装 markdownify/
+  关闭时回退 DOM 纯文本抽取，无 bs4 时正则降级；同时用于 `add_url`（该回退不纳入表格契约）。
 - 注册表按扩展名路由；未知扩展名走 `TextParser`。
+
+**统一表格契约**：PDF / DOCX / Excel / HTML / Markdown / CSV 的表格统一为 `kind=table`，
+正文以 Markdown 表头 + 分隔行开头，metadata 至少包含：
+
+- `table_source`：`pdf | docx | xlsx | xls | html | markdown | csv`
+- `table_id`：文件内逻辑表格身份；`parent_key` 直接使用它（PDF 保留 `page:N:table:M` 形状，
+  使 page 父块仍能匹配其子表）
+- `table_index`：容器内序号（0 基）
+- `table_header` / `table_header_rows` / `table_columns`
+- `table_rows`：block/chunk 的数据行范围（左闭右开）
+- `row_labels` / `col_labels`：chunk 级行列标签
+- `table_context`：单位/币种/脚注等可选结构化上下文
+
+旧索引里的 `pdf_table/table/sheet` 通过 `is_table_metadata()` 兼容读取；新字段只对重新解析的文档生效，
+不自动重建。DOCX/Excel 的章节/工作表上下文放 `table_lead`，不再作为正文前缀。
 
 ### 4.4 ChunkSplitter（`chunking/splitter.py`）
 
 在 `TextBlock` 内部按字符长度切分，带重叠（管线默认 `chunk_size=480`、`overlap=166`），
 优先在段落/空行边界断开，避免破坏语义。`kind=function` 的代码块配额翻倍（2×chunk_size），
-超过才继续切分。
+超过才继续切分。所有表格 block（新 `kind=table` 与旧 `pdf_table/table/sheet`）通过
+`is_table_metadata()` 走整行打包：每个 chunk 重复 `table_header`，并从 block 的
+`table_rows` 起始偏移计算自己的 `[start, end)` 范围，Excel/CSV 的第 2+ 块不会把行号重置为 0。
 
 `IndexPipeline._build_chunks` 在生成 chunk ID 前调用 `EmbeddingProvider.split_documents`，检查完整结构分块。dense sentence-transformers 复用已加载模型的 tokenizer，按归一化后的文本、默认文档 prompt 及特殊 token 计算实际长度，关闭计数截断；仅对超过模型有效 `max_seq_length` 的块继续切分，优先换行或句末边界，切片始终来自原文，不经过 token decode。二次切分的字符重叠最多为当前片段的一半，保证前进；元数据保留，并增加 `token_part/token_parts`，最后统一分配连续 chunk_index 和 ID。
 
@@ -321,9 +341,16 @@ index_path(collection, path, globs, content_types, force, base):
 `IndexStats.low_quality_files` 并告警——用于识别字体缺 ToUnicode 的 PDF（真·抽取损坏），
 仅提示不丢弃数据；可保持 `KNOWMCP_OCR__ENABLED=true` 对这类 PDF（无文本页）走 OCR 回退。
 
-**大文件流式（防 OOM）**：`.xlsx/.xls` **逐行流式**读取（不再用 `list(iter_rows(...))` 整表物化），
-每 `SPREADSHEET_ROWS_PER_BLOCK` 行成一块（表头重复），产出块数达到 `MAX_CHUNKS_PER_FILE` 即停止；
-`.csv/.tsv/.txt` 等按行流式读取（`parsers/base.py:iter_text_lines`，编码探测顺序与 `read_text` 一致）。
+**大文件流式（防 OOM）**：`.xlsx/.xls/.csv/.tsv` 由 `SpreadsheetParser` **逐行流式**读取
+（Excel 用 `read_only=True` 的 `iter_rows`，CSV 用 `csv.reader`；不再整表物化），
+每 `SPREADSHEET_ROWS_PER_BLOCK` 行成一块（Markdown 表头重复），产出块数达到
+`MAX_CHUNKS_PER_FILE` 即停止；`.txt` 等按行流式读取（`parsers/base.py:iter_text_lines`，
+编码探测顺序与 `read_text` 一致）。
+
+**表格事实索引**：`kind=table`（含旧 `pdf_table`）的 chunk 写入时由
+`vectorstore/facts.py:facts_from_chunk()` 解析 Markdown 单元格，写入 `facts` 表
+（`page/table_index/table_id/table_source/sheet/row_index/row_label/col_index/col_label/value/unit`）；
+`lookup_facts` 继续用 trigram FTS + 标签标准化查询。新列是 additive migration，旧 facts 行保留。
 
 **并发策略**：解析/分块是纯 CPU 且线程安全，用 `ThreadPoolExecutor`
 （`KNOWMCP_INDEXING__MAX_WORKERS`，默认 4）并行；`CodeParser` 的 tree-sitter

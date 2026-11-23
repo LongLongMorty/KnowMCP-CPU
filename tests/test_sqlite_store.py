@@ -309,7 +309,9 @@ def test_facts_written_on_upsert(store):
         source="006.pdf",
         text=table_text,
         meta={
-            "kind": "pdf_table",
+            "kind": "table",
+            "table_source": "pdf",
+            "table_id": "page:2:table:0",
             "page": 2,
             "table_index": 0,
             "table_rows": [0, 1],
@@ -339,7 +341,8 @@ def test_facts_deleted_with_chunk(store):
         0,
         source="f.pdf",
         text=table_text,
-        meta={"kind": "pdf_table", "table_rows": [0, 1]},
+        meta={"kind": "table", "table_source": "pdf",
+              "table_id": "page:1:table:0", "table_rows": [0, 1]},
     )
     store.upsert([chunk], [_vec(2)])
     conn = store._conn
@@ -362,14 +365,17 @@ def test_facts_replaced_on_reindex(store):
         "|---|---|\n"
         "| New | 777 |\n"
     )
-    chunk_v1 = _chunk(0, source="g.pdf", text=old_text, meta={"kind": "pdf_table", "table_rows": [0, 1]})
+    chunk_v1 = _chunk(0, source="g.pdf", text=old_text,
+                      meta={"kind": "table", "table_source": "pdf",
+                            "table_id": "page:1:table:0", "table_rows": [0, 1]})
     store.upsert([chunk_v1], [_vec(3)])
     chunk_v2 = _chunk(
         0,
         source="g.pdf",
         text=new_text,
         file_hash="h2",
-        meta={"kind": "pdf_table", "table_rows": [0, 1]},
+        meta={"kind": "table", "table_source": "pdf",
+              "table_id": "page:1:table:0", "table_rows": [0, 1]},
     )
     store.upsert([chunk_v2], [_vec(3)])
     store.delete_stale_by_source("c", "g.pdf", keep_hash="h2")
@@ -390,8 +396,9 @@ def _table_chunk(i, source, rows, page=1):
     body = "\n".join(f"| {label} | {a} | {b} |" for label, a, b in rows)
     text = f"| 项目 | 期末余额 | 期初余额 |\n|---|---|---|\n{body}"
     return _chunk(i, source=source, text=text,
-                  meta={"kind": "pdf_table", "page": page, "table_index": 0,
-                        "table_rows": [0, len(rows)]})
+                  meta={"kind": "table", "table_source": "pdf",
+                        "table_id": f"page:{page}:table:0", "page": page,
+                        "table_index": 0, "table_rows": [0, len(rows)]})
 
 
 def test_lookup_facts_short_and_long_terms(store):
@@ -442,8 +449,9 @@ def test_lookup_facts_multi_part_terms(store):
     text = ("| 类别 | 期末余额 坏账准备 金额 | 期初余额 坏账准备 金额 |\n|---|---|---|\n"
             "| 合计 | 32,239,502.30 | 30,650,191.70 |\n| 单项计提 | 7,586,126.44 | 4,881,245.42 |")
     store.upsert([_chunk(0, source="a.pdf", text=text,
-                         meta={"kind": "pdf_table", "page": 1, "table_index": 0,
-                               "table_rows": [0, 2]})], [_vec(1)])
+                         meta={"kind": "table", "table_source": "pdf",
+                               "table_id": "page:1:table:0", "page": 1,
+                               "table_index": 0, "table_rows": [0, 2]})], [_vec(1)])
     hits = store.lookup_facts("c", "合计", "期末/坏账准备")
     assert [h["value"] for h in hits] == ["32,239,502.30"]
     # Short (LIKE) and long (trigram) parts combine; order does not matter
@@ -458,11 +466,28 @@ def test_lookup_facts_group_path_row(store):
     """A grouped row label "累计折旧/本期计提" matches both its parts."""
     text = "| 项目 | 合计 |\n|---|---|\n| 本期计提 | 120.00 |"
     store.upsert([_chunk(0, source="a.pdf", text=text,
-                         meta={"kind": "pdf_table", "page": 1, "table_index": 0,
-                               "table_rows": [0, 1], "row_groups": ["累计折旧"]})], [_vec(1)])
+                         meta={"kind": "table", "table_source": "pdf",
+                               "table_id": "page:1:table:0", "page": 1,
+                               "table_index": 0, "table_rows": [0, 1],
+                               "row_groups": ["累计折旧"]})], [_vec(1)])
     assert [h["value"] for h in store.lookup_facts("c", "累计折旧/本期计提", "")] == ["120.00"]
     assert [h["value"] for h in store.lookup_facts("c", "本期计提", "合计")] == ["120.00"]
     assert store.lookup_facts("c", "账面原值/本期计提", "") == []
+
+
+def test_lookup_facts_returns_table_contract_fields(store):
+    text = "| 项目 | 金额 |\n|---|---|\n| 收入 | 100 |"
+    store.upsert([_chunk(
+        0,
+        source="book.xlsx",
+        text=text,
+        meta={"kind": "table", "table_source": "xlsx", "table_id": "sheet:库存",
+              "sheet": "库存", "table_index": 0, "table_rows": [0, 1]},
+    )], [_vec(1)])
+    [hit] = store.lookup_facts("c", "收入", "金额")
+    assert hit["citation"]["table_id"] == "sheet:库存"
+    assert hit["citation"]["table_source"] == "xlsx"
+    assert hit["citation"]["sheet"] == "库存"
 
 
 def _pchunk(i, text, kind, key, source="p.pdf", **extra):
@@ -482,6 +507,17 @@ def test_read_context_by_parent_table_returns_whole_table(store):
     store.upsert(chunks, [_vec(i) for i in range(5)])
     got = store.read_context_by_parent("c", chunks[1].id)
     assert [r.text for r in got] == ["表第1行", "表第2行"]
+
+
+def test_read_context_by_parent_new_table_returns_whole_table(store):
+    chunks = [
+        _pchunk(0, "docx 表第1行", "table", "docx:table:0"),
+        _pchunk(1, "docx 表第2行", "table", "docx:table:0"),
+        _pchunk(2, "另一张表", "table", "docx:table:1"),
+    ]
+    store.upsert(chunks, [_vec(i) for i in range(3)])
+    got = store.read_context_by_parent("c", chunks[1].id)
+    assert [r.text for r in got] == ["docx 表第1行", "docx 表第2行"]
 
 
 def test_read_context_by_parent_page_includes_its_tables_only(store):
@@ -543,10 +579,15 @@ def test_read_context_by_parent_without_key_falls_back(store):
 
 def test_inject_parent_key_pipeline():
     from knowmcp.indexing.pipeline import _inject_parent_key
-    # pdf_table
+    # pdf_table (legacy)
     m = {"kind": "pdf_table", "page": 2, "table_index": 1}
     _inject_parent_key(m)
+    assert m["table_id"] == "page:2:table:1"
     assert m["parent_key"] == "page:2:table:1" and m["parent_kind"] == "table"
+    # unified table
+    m = {"kind": "table", "table_source": "docx", "table_id": "docx:table:0"}
+    _inject_parent_key(m)
+    assert m["parent_key"] == "docx:table:0" and m["parent_kind"] == "table"
     # page
     m = {"kind": "page", "page": 3}
     _inject_parent_key(m)
