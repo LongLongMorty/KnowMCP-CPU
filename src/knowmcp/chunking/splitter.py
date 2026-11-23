@@ -63,7 +63,14 @@ class ChunkSplitter:
         text = block.text
         header = ""
         if self._table_context_header:
-            header = render_context_header(block.metadata.get("table_context"))
+            context_header = render_context_header(block.metadata.get("table_context"))
+            lead = block.metadata.get("table_lead", "")
+            if context_header and lead:
+                header = f"{lead}\n{context_header}"
+            elif context_header:
+                header = context_header
+            elif lead:
+                header = lead
         limit = self._effective_limit(block)
         if header:
             # Keep header + body within the configured chunk size.

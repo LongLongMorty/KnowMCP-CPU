@@ -161,6 +161,9 @@ class PdfTable:
     # Bounding box (x0, y0, x1, y1) of the table region in page coordinates.
     # Set by extract_tables when word-level coordinates are available.
     bbox: tuple[float, float, float, float] | None = None
+    # Prose directly above the table (title, group row, unit), set by the
+    # parser when ``pdf_table_lead_chars`` > 0.
+    lead: str = ""
 
     @property
     def n_cols(self) -> int:
@@ -556,3 +559,25 @@ def text_outside(words, bboxes) -> str:
             continue
         lines.setdefault((block_no, line_no), []).append(text)
     return "\n".join(" ".join(parts) for _, parts in sorted(lines.items()))
+
+
+def text_above_bbox(words, bbox: tuple[float, float, float, float],
+                    max_chars: int, all_bboxes) -> str:
+    """Prose between ``bbox`` and the nearest table above it, last ``max_chars``.
+
+    Words inside any table bbox are skipped.  A word counts as above when its
+    bottom edge is at or above the table top and its top edge is at or below
+    the bottom of the closest table higher on the page (page top if none).
+    """
+    top = bbox[1]
+    boxes = [b for b in all_bboxes if b is not None]
+    floor = max((b[3] for b in boxes if b[3] <= top), default=float("-inf"))
+    lines: dict[tuple[int, int], list[str]] = {}
+    for x0, y0, x1, y1, text, block_no, line_no, *_ in words:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        if any(bx0 <= cx <= bx1 and by0 <= cy <= by1 for bx0, by0, bx1, by1 in boxes):
+            continue
+        if y1 <= top and y0 >= floor:
+            lines.setdefault((block_no, line_no), []).append(text)
+    full = "\n".join(" ".join(parts) for _, parts in sorted(lines.items())).strip()
+    return full[-max_chars:].lstrip() if len(full) > max_chars else full

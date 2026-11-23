@@ -53,6 +53,8 @@ class DocumentParser(Parser):
         ocr_layout_rows: bool = True,
         ocr_garbled_page: bool = True,
         inherit_table_context: bool = True,
+        pdf_dedup_tables: bool = False,
+        pdf_table_lead_chars: int = 0,
     ) -> None:
         self._ocr = ocr
         self._ocr_min_chars = ocr_min_chars
@@ -66,6 +68,8 @@ class DocumentParser(Parser):
         self._ocr_layout_rows = ocr_layout_rows
         self._ocr_garbled_page = ocr_garbled_page
         self._inherit_table_context = inherit_table_context
+        self._pdf_dedup_tables = pdf_dedup_tables
+        self._pdf_table_lead_chars = pdf_table_lead_chars
         # Company+year -> statement-level unit/currency.  A single annual report
         # is often split into statement and notes PDFs; the notes table needs
         # the unit stated on the statement page.  Bounded to avoid growth.
@@ -202,13 +206,25 @@ class DocumentParser(Parser):
                 prev_group, carry_group = carry_group, ""
                 if text and not used_ocr and not garbled_layer and looks_like_table(text):
                     try:
-                        from .pdf_table_words import extract_tables, text_outside, trailing_group
+                        from .pdf_table_words import (
+                            extract_tables,
+                            text_outside,
+                            text_above_bbox,
+                            trailing_group,
+                        )
                         words = page.get_text("words")
                         page_tables = extract_tables(words, carry_group=prev_group)
                         carry_group = trailing_group(words)
-                        boxes = [t.bbox for t in page_tables if t.bbox is not None]
-                        if boxes:
-                            prose = annotate_durations(text_outside(words, boxes)).strip()
+                        all_boxes = [t.bbox for t in page_tables if t.bbox is not None]
+                        if self._pdf_dedup_tables and all_boxes:
+                            prose = annotate_durations(text_outside(words, all_boxes)).strip()
+                        if self._pdf_table_lead_chars > 0:
+                            for table in page_tables:
+                                if table.bbox is not None:
+                                    lead = text_above_bbox(
+                                        words, table.bbox, self._pdf_table_lead_chars, all_boxes
+                                    )
+                                    table.lead = lead
                     except Exception as exc:  # noqa: BLE001
                         logger.debug(
                             "Words-based table extraction failed for page %d: %s",
@@ -253,6 +269,8 @@ class DocumentParser(Parser):
                             table_meta["table_context"] = context_dict
                         if table.row_groups:
                             table_meta["row_groups"] = table.row_groups
+                        if table.lead:
+                            table_meta["table_lead"] = table.lead
                         blocks.append(TextBlock(text=table.to_markdown(), metadata=table_meta))
                 # Embedded figures only when the page is not text-rich (its text
                 # is already in the layer) and was not OCR'd as a whole (a scanned

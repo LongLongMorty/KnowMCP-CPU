@@ -98,3 +98,4 @@ desktop.ini
 *.pdf
 # 仓库根目录的示例 PDF（已停止跟踪；若此前已入库，需 git rm --cached 才生效）
 组成原理知识点第一章.pdf
+.eval_c4_dedup/

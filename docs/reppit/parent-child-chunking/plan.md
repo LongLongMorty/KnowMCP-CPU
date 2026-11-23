@@ -563,7 +563,15 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/eval_pilot_baseline.py -
 - [ ] C.4.3 多行题抽查 ≥8/10 通过
 - [ ] eval.md 产出（对比表格）
 
-**偏离记录**：（实施时若有偏离，记录在此）
+**偏离记录**：
+1. **C.4 评测后追加 dedup 配置实验**（2026-11-23）：
+   - 原 C.4 (`800f570`, dedup-on) 检索回归（Hit@1 46, row 26），根因是 page/table dedup 导致表头/分组行留在 prose 块
+   - 追加了 4 个配置测试：A (dedup off, lead 0)、B (dedup on, lead 0)、C (dedup on, lead 200)、D (dedup off, lead 200)
+   - 新增配置项：`pdf_dedup_tables` (default False)、`pdf_table_lead_chars` (default 0 → 200)
+   - 新增函数 `text_above_bbox` 从表格上方提取 lead-in prose（表名、分组行、单位）
+   - Config D (dedup off, lead 200) 达标且有净收益：Hit@1 48, row 31/35 (+1 vs baseline)
+   - **决策**：dedup 保持默认关闭，`pdf_table_lead_chars=200` 设为默认值
+   - 详细结果记录在 `docs/reppit/parent-child-chunking/eval_dedup_lead.md`
 
 ---
 

@@ -171,6 +171,8 @@ class IndexPipeline:
             office_timeout=settings.office.timeout,
             html_to_markdown=settings.parsers.html_to_markdown,
             inherit_table_context=settings.parsers.inherit_table_context,
+            pdf_dedup_tables=settings.parsers.pdf_dedup_tables,
+            pdf_table_lead_chars=settings.parsers.pdf_table_lead_chars,
         )
         self._splitter = splitter or ChunkSplitter(
             chunk_size=settings.indexing.chunk_size,
@@ -212,6 +214,8 @@ class IndexPipeline:
                 "office_soffice": settings.office.soffice_path,
                 "office_timeout": settings.office.timeout,
                 "html_to_markdown": settings.parsers.html_to_markdown,
+                "pdf_dedup_tables": settings.parsers.pdf_dedup_tables,
+                "pdf_table_lead_chars": settings.parsers.pdf_table_lead_chars,
             },
         }
         return ParserPool(

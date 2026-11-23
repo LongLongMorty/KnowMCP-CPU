@@ -241,3 +241,20 @@ def test_lead_group_too_far_above_is_ignored():
     # 100 above the first row = 5x the pitch, beyond the 3x tolerance.
     [table] = extract_tables(_group_column_words(0), cell_gap=8.0)
     assert table.row_groups == ["", "", "其他应收款", "其他应收款"]
+
+
+def test_text_above_bbox_stops_at_previous_table():
+    from knowmcp.parsers.pdf_table_words import text_above_bbox
+
+    words = [
+        (10, 10, 60, 20, "页眉", 0, 0),
+        (10, 40, 60, 50, "表一单元", 1, 0),   # inside table 1
+        (10, 70, 60, 80, "应收账款", 2, 0),   # between tables
+        (10, 85, 60, 95, "单位：元", 2, 1),
+        (10, 120, 60, 130, "表二单元", 3, 0),  # inside table 2
+    ]
+    t1 = (5, 35, 100, 55)
+    t2 = (5, 115, 100, 135)
+    assert text_above_bbox(words, t2, 200, [t1, t2]) == "应收账款\n单位：元"
+    assert text_above_bbox(words, t1, 200, [t1, t2]) == "页眉"
+    assert text_above_bbox(words, t2, 4, [t1, t2]) == "单位：元"

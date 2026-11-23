@@ -159,6 +159,12 @@ class ParsersSettings(BaseModel):
     # Carry a report's statement-level unit/currency to its notes tables, keyed
     # by company + report year (e.g. 002's "人民币元" -> 006's bad-debt table).
     inherit_table_context: bool = True
+    # PDF page/table dedup: subtract table bboxes from page text. When off,
+    # page chunks contain the full text (tables + prose); parent_key still set.
+    pdf_dedup_tables: bool = False
+    # Prepend N chars from prose directly above each table bbox as a lead-in
+    # to the table chunk (table name, group row, unit line).  0 = off.
+    pdf_table_lead_chars: int = 200
 
 
 class RetrievalSettings(BaseModel):

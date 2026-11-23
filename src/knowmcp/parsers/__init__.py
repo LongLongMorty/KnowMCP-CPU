@@ -69,6 +69,8 @@ class ParserRegistry:
         office_timeout: float = 120.0,
         html_to_markdown: bool = True,
         inherit_table_context: bool = True,
+        pdf_dedup_tables: bool = False,
+        pdf_table_lead_chars: int = 0,
     ) -> None:
         document = DocumentParser(
             ocr=ocr,
@@ -83,6 +85,8 @@ class ParserRegistry:
             ocr_layout_rows=ocr_layout_rows,
             ocr_garbled_page=ocr_garbled_page,
             inherit_table_context=inherit_table_context,
+            pdf_dedup_tables=pdf_dedup_tables,
+            pdf_table_lead_chars=pdf_table_lead_chars,
         )
         self._parsers = parsers or [
             MarkdownParser(),
