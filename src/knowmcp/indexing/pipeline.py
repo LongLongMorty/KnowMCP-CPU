@@ -25,6 +25,7 @@ from ..parsers.html import HtmlParser
 from ..quality import assess_text
 from ..reports import infer_report, report_id
 from ..services.web import WebFetcher
+from ..table_quality import quality_for_metadata
 from ..vectorstore.base import VectorStore
 from .cpu_priority import indexing_priority
 from .memory_guard import check_memory
@@ -1193,6 +1194,10 @@ class IndexPipeline:
         blocks: list[TextBlock],
         file_hash: str,
     ) -> list[Chunk]:
+        for block in blocks:
+            quality = quality_for_metadata(block.metadata)
+            if quality is not None:
+                block.metadata.setdefault("table_quality", quality)
         chunks: list[Chunk] = []
         pieces = self._splitter.split(blocks)
         safe_texts = self._embedding.split_documents(

@@ -23,6 +23,7 @@ class Fact:
     table_id: str | None
     table_source: str | None
     sheet: str | None
+    table_quality: dict | None
     row_index: int
     row_label: str
     col_index: int
@@ -58,6 +59,9 @@ def facts_from_chunk(chunk_id: str, text: str, metadata: dict) -> list[Fact]:
     first_row = int(table_rows[0])
     row_groups = metadata.get("row_groups", [])
     unit = (metadata.get("table_context") or {}).get("unit")
+    quality = metadata.get("table_quality")
+    if not isinstance(quality, dict):
+        quality = None
     return [
         Fact(
             chunk_id=chunk_id,
@@ -66,6 +70,7 @@ def facts_from_chunk(chunk_id: str, text: str, metadata: dict) -> list[Fact]:
             table_id=metadata.get("table_id"),
             table_source=metadata.get("table_source"),
             sheet=metadata.get("sheet"),
+            table_quality=quality,
             row_index=first_row + row_idx,
             row_label=_with_group(row_label, row_idx, row_groups),
             col_index=col_idx,

@@ -74,6 +74,8 @@ def test_markdown_and_csv_tables_reach_facts_and_citation(app, tmp_path):
     assert {fact["citation"]["table_id"] for fact in facts} == {
         "markdown:table:0", "csv:table:0"
     }
+    assert {fact["table_quality"]["status"] for fact in facts} == {"unknown"}
+    assert all(fact["review_required"] is False for fact in facts)
 
     results = app.retrieval.search("tables", "收入", limit=10)
     table_results = [result for result in results if result.metadata.get("kind") == "table"]
@@ -81,6 +83,8 @@ def test_markdown_and_csv_tables_reach_facts_and_citation(app, tmp_path):
     assert any(
         result.citation["location"].get("table_id") for result in table_results
     )
+    assert table_results[0].metadata["table_quality"]["status"] == "unknown"
+    assert table_results[0].citation["location"]["table_quality"]["status"] == "unknown"
 
     context = app.store.read_context_by_parent("tables", table_results[0].id)
     assert context

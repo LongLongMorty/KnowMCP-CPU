@@ -1,0 +1,144 @@
+"""Table-quality states shared by parsers, citations and facts.
+
+The quality is a risk signal, not an accuracy guarantee.  Image tables can be
+scored from ``metadata["table_grid"]``; other table sources have no quality
+signal yet and are reported as ``unknown`` rather than pretending to be ``ok``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+TABLE_QUALITY_STATUSES = ("ok", "review", "abstain", "unknown")
+
+# Provisional thresholds.  They must be validated on a new blind set; the
+# already-seen 024/026 tables are regression cases, not tuning data.
+ABSTAIN_CONFIDENCE = 0.3
+# Image tables are review-by-default; only very clear grids become ok.
+OK_CONFIDENCE = 0.9
+OK_ROW_DENSITY = 0.6
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _quality(
+    *,
+    status: str,
+    reasons: list[str],
+    confidence: float | None,
+    strategy: str | None,
+    coverage: float | None,
+    row_density: float | None,
+    source: str,
+) -> dict[str, Any]:
+    return {
+        "status": status,
+        "reasons": list(dict.fromkeys(reasons)),
+        "confidence": confidence,
+        "strategy": strategy,
+        "coverage": coverage,
+        "row_density": row_density,
+        "source": source,
+    }
+
+
+def quality_from_grid(grid: dict[str, Any]) -> dict[str, Any]:
+    """Build ``table_quality`` from a ``TableGrid.to_dict()`` payload."""
+    rows = int(grid.get("n_rows") or 0)
+    cols = int(grid.get("n_cols") or 0)
+    confidence = _as_float(grid.get("confidence"))
+    coverage = _as_float(grid.get("coverage"))
+    row_density = _as_float(grid.get("row_density"))
+    strategy = grid.get("strategy") or None
+    reasons: list[str] = []
+
+    if rows <= 0 or cols <= 0:
+        status = "abstain"
+        reasons.append("no_grid")
+    elif confidence is not None and confidence < ABSTAIN_CONFIDENCE:
+        status = "abstain"
+        reasons.append("low_confidence")
+        if grid.get("needs_review"):
+            reasons.append("needs_review")
+        if row_density is not None and row_density < OK_ROW_DENSITY:
+            reasons.append("low_row_density")
+    elif (
+        confidence is None
+        or confidence < OK_CONFIDENCE
+        or row_density is None
+        or row_density < OK_ROW_DENSITY
+        or grid.get("needs_review")
+    ):
+        status = "review"
+        reasons.append("image_table_review_policy")
+        if confidence is None:
+            reasons.append("missing_confidence")
+        if grid.get("needs_review"):
+            reasons.append("needs_review")
+        if row_density is None:
+            reasons.append("missing_row_density")
+        elif row_density < OK_ROW_DENSITY:
+            reasons.append("low_row_density")
+    else:
+        status = "ok"
+
+    return _quality(
+        status=status,
+        reasons=reasons,
+        confidence=confidence,
+        strategy=strategy,
+        coverage=coverage,
+        row_density=row_density,
+        source="image_grid",
+    )
+
+
+def unknown_quality(source: str | None) -> dict[str, Any]:
+    """Quality for table sources that do not provide a confidence signal."""
+    return _quality(
+        status="unknown",
+        reasons=["quality_signal_unavailable"],
+        confidence=None,
+        strategy=None,
+        coverage=None,
+        row_density=None,
+        source=source or "unknown",
+    )
+
+
+def _is_table_metadata(metadata: dict[str, Any]) -> bool:
+    # Local import keeps models.py -> table_quality free of a parser-package
+    # import cycle at module load time.
+    from .parsers.table_contract import is_table_metadata
+
+    return is_table_metadata(metadata)
+
+
+def quality_for_metadata(metadata: dict[str, Any]) -> dict[str, Any] | None:
+    """Return quality for a block/chunk, deriving it when possible.
+
+    Existing ``table_quality`` wins.  Old image chunks that only have
+    ``table_grid`` are scored on read, so old indexes do not need a rebuild to
+    expose their risk.  Other table blocks are explicitly ``unknown``.
+    """
+    existing = metadata.get("table_quality")
+    if isinstance(existing, dict) and existing.get("status"):
+        return existing
+    if metadata.get("kind") == "image":
+        grid = metadata.get("table_grid")
+        if isinstance(grid, dict):
+            return quality_from_grid(grid)
+        return None
+    if _is_table_metadata(metadata):
+        return unknown_quality(str(metadata.get("table_source") or "unknown"))
+    return None
+
+
+def review_required(quality: dict[str, Any] | None) -> bool:
+    """True when a consumer must verify the table before trusting its facts."""
+    return bool(quality and quality.get("status") in {"review", "abstain"})

@@ -48,6 +48,32 @@ def test_facts_from_chunk_table():
     assert f0.unit == "元"
 
 
+def test_facts_carry_table_quality():
+    text = "| 项目 | 金额 |\n|---|---|\n| 收入 | 100 |\n"
+    quality = {
+        "status": "review",
+        "reasons": ["low_row_density"],
+        "confidence": 0.79,
+        "source": "image_grid",
+    }
+    metadata = {
+        "kind": "table",
+        "table_source": "xlsx",
+        "table_id": "sheet:库存",
+        "table_quality": quality,
+        "table_rows": [0, 1],
+    }
+    [fact] = facts_from_chunk("ch_quality", text, metadata)
+    assert fact.table_quality == quality
+
+
+def test_facts_without_quality_are_none():
+    text = "| 项目 | 金额 |\n|---|---|\n| 收入 | 100 |\n"
+    metadata = {"kind": "table", "table_source": "pdf", "table_rows": [0, 1]}
+    [fact] = facts_from_chunk("ch_old", text, metadata)
+    assert fact.table_quality is None
+
+
 def test_facts_from_chunk_skips_non_table():
     text = "This is plain text."
     metadata = {"kind": "page", "page": 1}

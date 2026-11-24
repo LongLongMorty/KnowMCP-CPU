@@ -4,6 +4,7 @@ import pytest
 
 from knowmcp.models import Chunk, ContentType
 from knowmcp.services.retrieval import RetrievalService
+from knowmcp.table_quality import unknown_quality
 from knowmcp.vectorstore import QdrantVectorStore, SqliteVectorStore
 
 
@@ -110,6 +111,7 @@ def test_citation_location_exposes_table_fields():
     assert result.citation["location"] == {
         "page": 2, "table_id": "page:2:table:1", "table_source": "pdf",
         "table_index": 1, "row_labels": ["合计"], "col_labels": ["期末"],
+        "table_quality": unknown_quality("pdf"),
     }
 
 
@@ -127,4 +129,28 @@ def test_citation_location_exposes_docx_table_fields():
         "heading": "Overview", "table_id": "docx:table:0",
         "table_source": "docx", "table_index": 0,
         "row_labels": ["收入"], "col_labels": ["本期"],
+        "table_quality": unknown_quality("docx"),
     }
+
+
+def test_citation_derives_image_table_quality_from_old_metadata():
+    from knowmcp.models import ContentType, SearchResult
+
+    result = SearchResult(
+        id="c3", text="t", score=1.0, collection="c", source_path="table.png",
+        relative_path="table.png", content_type=ContentType.IMAGE, chunk_index=0,
+        metadata={
+            "kind": "image",
+            "table_grid": {
+                "n_rows": 5,
+                "n_cols": 8,
+                "confidence": 0.792,
+                "needs_review": False,
+                "row_density": 0.31,
+            },
+        },
+    )
+    quality = result.citation["location"]["table_quality"]
+    assert quality["status"] == "review"
+    assert quality["reasons"] == ["image_table_review_policy", "low_row_density"]
+    assert quality["source"] == "image_grid"

@@ -331,6 +331,42 @@ def test_facts_written_on_upsert(store):
     assert fact[3] == 160112139.83
 
 
+def test_lookup_facts_returns_quality_and_filters_abstain(store):
+    text = "| 项目 | 金额 |\n|---|---|\n| 收入 | 100 |\n"
+    review_quality = {
+        "status": "review",
+        "reasons": ["low_row_density"],
+        "confidence": 0.79,
+        "source": "image_grid",
+    }
+    abstain_quality = {
+        "status": "abstain",
+        "reasons": ["low_confidence"],
+        "confidence": 0.1,
+        "source": "image_grid",
+    }
+    chunks = [
+        _chunk(0, source="review.pdf", text=text, meta={
+            "kind": "table", "table_source": "pdf", "table_id": "page:1:table:0",
+            "table_rows": [0, 1], "table_quality": review_quality,
+        }),
+        _chunk(1, source="abstain.pdf", text=text, meta={
+            "kind": "table", "table_source": "pdf", "table_id": "page:1:table:0",
+            "table_rows": [0, 1], "table_quality": abstain_quality,
+        }),
+    ]
+    store.upsert(chunks, [_vec(1), _vec(2)])
+
+    default_hits = store.lookup_facts("c", "收入", "金额")
+    assert [hit["value"] for hit in default_hits] == ["100"]
+    assert default_hits[0]["review_required"] is True
+    assert default_hits[0]["table_quality"]["status"] == "review"
+    assert default_hits[0]["citation"]["table_quality"]["status"] == "review"
+
+    all_hits = store.lookup_facts("c", "收入", "金额", include_abstain=True)
+    assert {hit["table_quality"]["status"] for hit in all_hits} == {"review", "abstain"}
+
+
 def test_facts_deleted_with_chunk(store):
     table_text = (
         "| Label | Value |\n"

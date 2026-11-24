@@ -43,6 +43,7 @@ class TableGrid:
     header_cols: int = 0
     cells: list[GridCell] = field(default_factory=list)
     confidence: float = 1.0
+    coverage: float = 1.0
     strategy: str = ""
     profile: str = "general"
     needs_review: bool = False
@@ -59,6 +60,7 @@ class TableGrid:
             "header_rows": self.header_rows,
             "header_cols": self.header_cols,
             "confidence": round(self.confidence, 3),
+            "coverage": round(self.coverage, 3),
             "strategy": self.strategy,
             "profile": self.profile,
             "needs_review": self.needs_review,
@@ -848,6 +850,7 @@ def parse_grid(
     agreement = 1.0 if strategy == "box" or box is None else _dim_agreement(chosen, box)
     header = _header_fill(chosen) if chosen.header_rows else 0.3
     chosen.confidence = max(0.0, min(1.0, min(coverage, header, agreement)))
+    chosen.coverage = coverage
     chosen.strategy = strategy
     chosen.profile = profile
     chosen.needs_review = chosen.confidence < 0.75

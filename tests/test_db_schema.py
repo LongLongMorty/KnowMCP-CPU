@@ -110,11 +110,11 @@ def test_facts_contract_columns_are_added_to_legacy_table():
         migrate(connection, "vectors", VECTOR_MIGRATIONS)
 
         columns = {row[1] for row in connection.execute("PRAGMA table_info(facts)")}
-        assert {"table_id", "table_source", "sheet"} <= columns
+        assert {"table_id", "table_source", "sheet", "table_quality"} <= columns
         row = connection.execute(
-            "SELECT value_text, table_id, table_source, sheet FROM facts"
+            "SELECT value_text, table_id, table_source, sheet, table_quality FROM facts"
         ).fetchone()
-        assert row == ("123", None, None, None)
+        assert row == ("123", None, None, None, None)
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'ix_facts_table'"
         ).fetchone() is not None

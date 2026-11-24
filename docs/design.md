@@ -291,6 +291,30 @@ class TextBlock:
 旧索引里的 `pdf_table/table/sheet` 通过 `is_table_metadata()` 兼容读取；新字段只对重新解析的文档生效，
 不自动重建。DOCX/Excel 的章节/工作表上下文放 `table_lead`，不再作为正文前缀。
 
+**表格质量与证据降级**：每个表格 block 可携带 `table_quality`：
+
+```json
+{
+  "status": "ok | review | abstain | unknown",
+  "reasons": ["low_confidence", "low_row_density", "needs_review", "image_table_review_policy"],
+  "confidence": 0.792,
+  "strategy": "box",
+  "coverage": 0.93,
+  "row_density": 0.31,
+  "source": "image_grid | pdf | docx | xlsx | html | csv | markdown"
+}
+```
+
+- 图片表从 `table_grid` 的 confidence/strategy/needs_review/row_density/coverage 推导：
+  图片表**默认 review**；只有 `confidence >= 0.9` 且 `row_density >= 0.6` 且无 `needs_review`
+  才为 `ok`；`confidence < 0.3` 或空 grid 为 `abstain`；其余为 `review`
+  （reason `image_table_review_policy`）。
+- PDF/DOCX/Excel/HTML/CSV/Markdown 暂无质量信号，标为 `unknown`，不伪造 `ok`。
+- `citation.location.table_quality` 暴露给 agent；`lookup_facts` 返回 `review_required` 和
+  `table_quality`。`review` 仍返回 facts 但要求核对原文；`abstain` 默认不返回 facts，
+  `include_abstain=true` 可诊断。旧 facts 行为 NULL，视为 unknown。
+- 这是风险提示，不是准确率承诺；阈值需在新 blind set 上验证。
+
 ### 4.4 ChunkSplitter（`chunking/splitter.py`）
 
 在 `TextBlock` 内部按字符长度切分，带重叠（管线默认 `chunk_size=480`、`overlap=166`），

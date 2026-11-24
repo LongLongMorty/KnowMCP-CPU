@@ -186,19 +186,30 @@ async def read_context_by_parent(
 @mcp.tool()
 async def lookup_facts(
     collection: str, row: str, col: str, source: str | None = None,
-    page: int | None = None, limit: int = 20,
+    page: int | None = None, limit: int = 20, include_abstain: bool = False,
 ) -> dict[str, Any]:
     """Look up native-PDF table cells by row and column label (partial match).
 
-    Returns each cell's exact value, value_num and unit, with a citation of
-    source_path, page, table_index, row_label, col_label and chunk_id. Matching
-    is substring-based: row='坏账' matches '减：坏账准备'. Use source (path
-    substring) or page to narrow. Check citation.row_label/col_label before
-    answering: several tables may share labels. Call read_context with
-    citation.chunk_id to see the surrounding table. limit is 1..50.
+    Returns each cell's exact value, value_num, unit, table_quality and
+    review_required, with a citation of source_path, page, table_index,
+    row_label, col_label and chunk_id. Matching is substring-based:
+    row='坏账' matches '减：坏账准备'. Use source (path substring) or page to
+    narrow. Check citation.row_label/col_label before answering: several
+    tables may share labels. review_required=true means verify with
+    read_context or the original page before trusting the value.
+    include_abstain=True also returns facts whose table quality is abstain.
+    limit is 1..50.
     """
-    results = await _run(get_app().facts.lookup, collection, row, col,
-                         source=source, page=page, limit=limit)
+    results = await _run(
+        get_app().facts.lookup,
+        collection,
+        row,
+        col,
+        source=source,
+        page=page,
+        limit=limit,
+        include_abstain=include_abstain,
+    )
     return {"results": results, "count": len(results)}
 
 

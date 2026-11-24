@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 ### Added
+- **表格质量与证据降级**：表格 block 携带 `table_quality`（`ok/review/abstain/unknown`）；图片表从
+  `table_grid` 推导，低置信度/疑似合并行标 review，极低置信度标 abstain；`citation.location` 和
+  `lookup_facts` 暴露质量与 `review_required`，abstain facts 默认过滤。其他表格来源先标 unknown，
+  不伪造质量。
 - **统一表格契约**：PDF / DOCX / Excel / CSV/TSV / HTML / Markdown 的表格统一为 `kind=table` +
   `table_source` + Markdown 表头；分块器按 `table_rows` 偏移重复表头；facts 增加
   `table_id/table_source/sheet`，`citation.location` 暴露新字段。旧 `pdf_table/table/sheet`

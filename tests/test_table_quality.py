@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+from knowmcp.table_quality import (
+    quality_for_metadata,
+    quality_from_grid,
+    review_required,
+    unknown_quality,
+)
+
+
+def test_quality_from_grid_ok() -> None:
+    quality = quality_from_grid(
+        {
+            "n_rows": 3,
+            "n_cols": 3,
+            "confidence": 0.97,
+            "coverage": 0.95,
+            "strategy": "box",
+            "needs_review": False,
+            "row_density": 0.7,
+        }
+    )
+    assert quality["status"] == "ok"
+    assert quality["reasons"] == []
+    assert quality["source"] == "image_grid"
+    assert quality["confidence"] == 0.97
+    assert quality["coverage"] == 0.95
+    assert review_required(quality) is False
+
+
+def test_quality_from_grid_reviews_low_row_density() -> None:
+    quality = quality_from_grid(
+        {
+            "n_rows": 5,
+            "n_cols": 8,
+            "confidence": 0.792,
+            "strategy": "box",
+            "needs_review": False,
+            "row_density": 0.31,
+        }
+    )
+    assert quality["status"] == "review"
+    assert quality["reasons"] == ["image_table_review_policy", "low_row_density"]
+    assert review_required(quality) is True
+
+
+def test_quality_from_grid_reviews_needs_review_flag() -> None:
+    quality = quality_from_grid(
+        {
+            "n_rows": 11,
+            "n_cols": 6,
+            "confidence": 0.5,
+            "needs_review": True,
+            "row_density": 0.6,
+        }
+    )
+    assert quality["status"] == "review"
+    assert quality["reasons"] == ["image_table_review_policy", "needs_review"]
+
+
+def test_quality_from_grid_abstains_on_low_confidence() -> None:
+    quality = quality_from_grid(
+        {
+            "n_rows": 9,
+            "n_cols": 8,
+            "confidence": 0.167,
+            "needs_review": True,
+            "row_density": 0.89,
+        }
+    )
+    assert quality["status"] == "abstain"
+    assert quality["reasons"] == ["low_confidence", "needs_review"]
+    assert review_required(quality) is True
+
+
+def test_quality_from_grid_abstains_without_grid() -> None:
+    quality = quality_from_grid({"n_rows": 0, "n_cols": 0})
+    assert quality["status"] == "abstain"
+    assert quality["reasons"] == ["no_grid"]
+
+
+def test_quality_from_grid_reviews_missing_confidence() -> None:
+    quality = quality_from_grid(
+        {"n_rows": 3, "n_cols": 3, "needs_review": False, "row_density": 0.7}
+    )
+    assert quality["status"] == "review"
+    assert quality["reasons"] == ["image_table_review_policy", "missing_confidence"]
+
+
+def test_quality_for_metadata_image_grid() -> None:
+    metadata = {
+        "kind": "image",
+        "table_grid": {
+            "n_rows": 5,
+            "n_cols": 8,
+            "confidence": 0.792,
+            "needs_review": False,
+            "row_density": 0.31,
+        },
+    }
+    quality = quality_for_metadata(metadata)
+    assert quality is not None
+    assert quality["status"] == "review"
+    assert quality["source"] == "image_grid"
+
+
+def test_quality_for_metadata_table_is_unknown() -> None:
+    quality = quality_for_metadata({"kind": "table", "table_source": "pdf"})
+    assert quality is not None
+    assert quality["status"] == "unknown"
+    assert quality["source"] == "pdf"
+    assert quality["reasons"] == ["quality_signal_unavailable"]
+    assert review_required(quality) is False
+
+
+def test_quality_for_metadata_existing_wins() -> None:
+    existing = {"status": "ok", "reasons": [], "source": "manual"}
+    assert quality_for_metadata({"table_quality": existing}) is existing
+
+
+def test_quality_for_metadata_non_table_is_none() -> None:
+    assert quality_for_metadata({"kind": "page", "page": 1}) is None
+    assert quality_for_metadata({"kind": "image"}) is None
+
+
+def test_unknown_quality_source_fallback() -> None:
+    assert unknown_quality(None)["source"] == "unknown"
+    assert review_required(None) is False
+    assert review_required({"status": "unknown"}) is False

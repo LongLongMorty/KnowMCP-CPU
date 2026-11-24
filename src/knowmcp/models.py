@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, computed_field
 
+from .table_quality import quality_for_metadata
+
 _ID_NAMESPACE = uuid.UUID("7c9d3f4a-1b2e-4d6f-9a8b-0c1d2e3f4a5b")
 
 
@@ -129,6 +131,11 @@ class SearchResult(BaseModel):
                          if key in self.metadata},
             "indexed_at": self.indexed_at, "modified_at": self.modified_at,
         }
+        quality = self.metadata.get("table_quality")
+        if not isinstance(quality, dict):
+            quality = quality_for_metadata(self.metadata)
+        if quality is not None:
+            cit["location"]["table_quality"] = quality
         if "precedence" in self.metadata:
             cit["precedence"] = self.metadata["precedence"]
         if "accounting_scope" in self.metadata:

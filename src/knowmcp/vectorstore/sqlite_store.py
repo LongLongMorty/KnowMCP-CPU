@@ -381,16 +381,20 @@ class SqliteVectorStore(VectorStore):
         self._delete_facts(collection, [chunk.id])
         facts = facts_from_chunk(chunk.id, chunk.text, chunk.metadata)
         for fact in facts:
+            quality_json = (
+                json.dumps(fact.table_quality, ensure_ascii=False)
+                if fact.table_quality is not None else None
+            )
             fact_id = self._conn.execute(
                 "INSERT INTO facts (collection, source_path, file_hash, chunk_id, page, "
-                "table_index, table_id, table_source, sheet, row_index, row_label, "
-                "col_index, col_label, value_text, value_num, unit, indexed_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "table_index, table_id, table_source, sheet, table_quality, row_index, "
+                "row_label, col_index, col_label, value_text, value_num, unit, indexed_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     collection, chunk.source_path, chunk.file_hash, fact.chunk_id, fact.page,
                     fact.table_index, fact.table_id, fact.table_source, fact.sheet,
-                    fact.row_index, fact.row_label, fact.col_index, fact.col_label,
-                    fact.value_text, fact.value_num, fact.unit,
+                    quality_json, fact.row_index, fact.row_label, fact.col_index,
+                    fact.col_label, fact.value_text, fact.value_num, fact.unit,
                     chunk.indexed_at or time.time(),
                 ),
             ).lastrowid
@@ -816,6 +820,7 @@ class SqliteVectorStore(VectorStore):
         source: str | None = None,
         page: int | None = None,
         limit: int = 20,
+        include_abstain: bool = False,
     ) -> list[dict]:
         """Table cells whose row and column labels contain ``row`` / ``col``.
 
@@ -855,10 +860,15 @@ class SqliteVectorStore(VectorStore):
         if page is not None:
             where.append("f.page = ?")
             params.append(int(page))
+        if not include_abstain:
+            where.append(
+                "(f.table_quality IS NULL OR "
+                "json_extract(f.table_quality, '$.status') != 'abstain')"
+            )
         sql = (
             "SELECT f.value_text, f.value_num, f.unit, f.source_path, f.page, f.table_index, "
-            "f.table_id, f.table_source, f.sheet, f.row_index, f.row_label, f.col_label, "
-            "f.chunk_id FROM facts f WHERE "
+            "f.table_id, f.table_source, f.sheet, f.table_quality, f.row_index, f.row_label, "
+            "f.col_label, f.chunk_id FROM facts f WHERE "
             + " AND ".join(where)
             # Shorter labels first: a closer match to the query terms.
             + " ORDER BY length(f.row_label) + length(f.col_label), f.source_path, f.page,"
@@ -867,26 +877,45 @@ class SqliteVectorStore(VectorStore):
         params.append(limit)
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
-        return [
-            {
-                "value": r["value_text"],
-                "value_num": r["value_num"],
-                "unit": r["unit"],
-                "citation": {
-                    "source_path": r["source_path"],
-                    "page": r["page"],
-                    "table_index": r["table_index"],
-                    "table_id": r["table_id"],
-                    "table_source": r["table_source"],
-                    "sheet": r["sheet"],
-                    "row_index": r["row_index"],
-                    "row_label": r["row_label"],
-                    "col_label": r["col_label"],
-                    "chunk_id": r["chunk_id"],
-                },
-            }
-            for r in rows
-        ]
+
+        def parse_quality(raw):
+            if not raw:
+                return None
+            try:
+                value = json.loads(raw)
+            except (TypeError, ValueError):
+                return None
+            return value if isinstance(value, dict) else None
+
+        results = []
+        for r in rows:
+            quality = parse_quality(r["table_quality"])
+            review = bool(
+                quality and quality.get("status") in {"review", "abstain"}
+            )
+            results.append(
+                {
+                    "value": r["value_text"],
+                    "value_num": r["value_num"],
+                    "unit": r["unit"],
+                    "review_required": review,
+                    "table_quality": quality,
+                    "citation": {
+                        "source_path": r["source_path"],
+                        "page": r["page"],
+                        "table_index": r["table_index"],
+                        "table_id": r["table_id"],
+                        "table_source": r["table_source"],
+                        "sheet": r["sheet"],
+                        "table_quality": quality,
+                        "row_index": r["row_index"],
+                        "row_label": r["row_label"],
+                        "col_label": r["col_label"],
+                        "chunk_id": r["chunk_id"],
+                    },
+                }
+            )
+        return results
 
     def read_context_by_parent(
         self,
