@@ -16,6 +16,7 @@ evaluator and future table chunkers can consume.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -115,6 +116,59 @@ def _cluster(values: Sequence[float], tolerance: float) -> list[float]:
     return [sum(group) / len(group) for group in groups]
 
 
+_TIME_RE = re.compile(r"\d{1,2}[:：]\d{2}")
+
+
+def _group_rows(lines: Sequence[OcrLine], tolerance: float | None = None) -> list[list[OcrLine]]:
+    """Cluster OCR lines into visual rows by vertical centre."""
+    positioned = [line for line in lines if line.has_geometry and line.text.strip()]
+    if not positioned:
+        return []
+    if tolerance is None:
+        heights = [line.height for line in positioned if line.height > 0]
+        tolerance = max((median(heights) if heights else 10.0) * 1.2, 10.0)
+    ordered = sorted(positioned, key=lambda line: line.center_y)
+    groups: list[list[OcrLine]] = []
+    for line in ordered:
+        if groups and line.center_y - groups[-1][-1].center_y <= tolerance:
+            groups[-1].append(line)
+        else:
+            groups.append([line])
+    return groups
+
+
+def _distinct_centres(lines: Sequence[OcrLine], tolerance: float = 20.0) -> list[float]:
+    """Distinct x centres of a row, merging near-duplicate boxes."""
+    centres: list[float] = []
+    for line in sorted(lines, key=lambda item: (item.box[0] + item.box[2]) / 2):
+        value = (line.box[0] + line.box[2]) / 2
+        if centres and value - centres[-1] <= tolerance:
+            centres[-1] = (centres[-1] + value) / 2
+        else:
+            centres.append(value)
+    return centres
+
+
+def _header_group(groups: Sequence[Sequence[OcrLine]]) -> list[OcrLine] | None:
+    """Pick the row with the most distinct columns; ties prefer the top row."""
+    if not groups:
+        return None
+    return list(
+        max(
+            groups,
+            key=lambda group: (
+                len(_distinct_centres(group)),
+                -group[0].center_y,
+            ),
+        )
+    )
+
+
+def _cell_key(value: str | None) -> str:
+    text = unicodedata.normalize("NFKC", value or "")
+    return re.sub(r"\s+", "", text).casefold()
+
+
 def _index_of(bounds: Sequence[float], value: float) -> int:
     if value < bounds[0]:
         return 0
@@ -167,7 +221,10 @@ def _header_rows(
         filled = [value for value in row if value and value.strip()]
         if len(filled) < 2:
             break
-        if any(len(value) > 12 for value in filled):
+        if any(
+            max(len(part.strip()) for part in value.splitlines()) > 12
+            for value in filled
+        ):
             break
         if all(value.replace(",", "").replace(".", "").isdigit() for value in filled):
             break
@@ -200,7 +257,13 @@ def _header_cols(values: list[list[str | None]], *, budget: bool = False) -> int
 
 
 def _drop_unit_row(values: list[list[str | None]]) -> list[list[str | None]]:
-    """Drop a title + unit row such as ``Program 1.1 ... | $'000 | S'000``."""
+    """Drop a title + unit row such as ``Program 1.1 ... | $'000 | S'000``.
+
+    When OCR groups the unit row together with the title and the first data
+    row (020: ``Program 1.1 ... / Revenue from Government``), keep the last
+    line of the first cell as the data-row label instead of deleting the whole
+    row.  A single-line title row is still dropped.
+    """
     for index in range(1, min(3, len(values))):
         data = [value for value in values[index][1:] if value and value.strip()]
         if not data:
@@ -210,6 +273,14 @@ def _drop_unit_row(values: list[list[str | None]]) -> list[list[str | None]]:
             if re.fullmatch(r"[A-Za-z$￥€£]?'?0+", value.strip())
         )
         if unit_like >= len(data) * 0.8 and values[index][0] and len(values[index][0]) > 10:
+            lines = [
+                line.strip()
+                for line in values[index][0].splitlines()
+                if line.strip()
+            ]
+            if len(lines) >= 2:
+                row = [lines[-1]] + [None] * (len(values[index]) - 1)
+                return values[:index] + [row] + values[index + 1:]
             return values[:index] + values[index + 1:]
     return values
 
@@ -349,13 +420,30 @@ def _shaded_grid(
         return None
     arr, dark, white = _image_arrays(image_path)
     colored = ~dark & ~white
-    labels, count = ndimage.label(colored)
+    labels, _count = ndimage.label(colored)
+    # A noisy scan can contain tens of thousands of tiny coloured components.
+    # Counting sizes once and using find_objects avoids one full-image np.where
+    # per component (051.jpg: 29k components, previously ~35 minutes).
+    sizes = np.bincount(labels.ravel())
+    indices = np.flatnonzero(sizes >= 200)
+    indices = indices[indices != 0]
+    if len(indices) < 3:
+        return None
+    objects = ndimage.find_objects(labels)
     boxes: list[tuple[int, int, int, int]] = []
-    for index in range(1, count + 1):
-        ys, xs = np.where(labels == index)
-        if len(xs) < 200:
+    for index in indices:
+        slices = objects[index - 1]
+        if slices is None:
             continue
-        boxes.append((int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())))
+        y_slice, x_slice = slices
+        boxes.append(
+            (
+                int(x_slice.start),
+                int(y_slice.start),
+                int(x_slice.stop - 1),
+                int(y_slice.stop - 1),
+            )
+        )
     if len(boxes) < 3:
         return None
     table_height = max(box[3] for box in boxes) - min(box[1] for box in boxes)
@@ -507,16 +595,7 @@ def _box_grid(
     positioned = [line for line in lines if line.has_geometry and line.text.strip()]
     if len(positioned) < 2:
         return None
-    heights = [line.height for line in positioned if line.height > 0]
-    row_tolerance = max((median(heights) if heights else 10.0) * 1.2, 10.0)
-
-    ordered = sorted(positioned, key=lambda line: line.center_y)
-    row_groups: list[list[OcrLine]] = []
-    for line in ordered:
-        if row_groups and line.center_y - row_groups[-1][-1].center_y <= row_tolerance:
-            row_groups[-1].append(line)
-        else:
-            row_groups.append([line])
+    row_groups = _group_rows(positioned)
 
     # Columns: the first row with >= 3 boxes is the header; otherwise cluster.
     header_row = next((group for group in row_groups if len(group) >= 3), None)
@@ -563,6 +642,100 @@ def _box_grid(
         merge=merge,
         full_width=schedule,
     )
+
+
+def _anchor_grid(
+    lines: Sequence[OcrLine], *, merge: bool = True
+) -> tuple[TableGrid, float] | None:
+    """Grid from a header row and repeated first-column time anchors.
+
+    This targets schedules whose rule lines are too light to detect: the
+    header's distinct x centres define columns, and lines like
+    ``第一节 (8:00-8:45)`` define rows.  It returns None unless at least two
+    time anchors exist, so ordinary tables keep using box/rule/shaded.
+    """
+    positioned = [line for line in lines if line.has_geometry and line.text.strip()]
+    if len(positioned) < 4:
+        return None
+    groups = _group_rows(positioned)
+    header = _header_group(groups)
+    if header is None:
+        return None
+    centres = _distinct_centres(header)
+    if len(centres) < 3:
+        return None
+
+    header_top = header[0].center_y
+    header_bottom = header[-1].center_y
+    first_col_right = (centres[0] + centres[1]) / 2
+    anchors = [
+        line for line in positioned
+        if line.box[0] < first_col_right
+        and line.center_y > header_bottom
+        and _TIME_RE.search(line.text)
+    ]
+    anchors.sort(key=lambda line: line.center_y)
+    if len(anchors) < 2:
+        return None
+
+    # If the time labels sit left of the first header centre, add a label
+    # column (020/010 style); 028's header already contains 时间.
+    header_left = min(line.box[0] for line in header)
+    if centres[0] - header_left > 60:
+        left = min(line.box[0] for line in positioned)
+        if centres[0] - left > 60:
+            centres.insert(0, (left + centres[0]) / 2)
+
+    row_centres = [header[0].center_y] + [line.center_y for line in anchors]
+    values: list[list[str]] = [["" for _ in centres] for _ in row_centres]
+    assigned = 0
+    for line in positioned:
+        if line.center_y < header_top - 5:
+            continue
+        cx = (line.box[0] + line.box[2]) / 2
+        column = min(range(len(centres)), key=lambda index: abs(centres[index] - cx))
+        row = min(
+            range(len(row_centres)),
+            key=lambda index: abs(row_centres[index] - line.center_y),
+        )
+        text = line.text.strip()
+        values[row][column] = (
+            f"{values[row][column]}\n{text}" if values[row][column] else text
+        )
+        assigned += 1
+
+    cells: list[GridCell] = []
+    for column, value in enumerate(values[0]):
+        if value.strip():
+            cells.append(GridCell(r=0, c=column, value=value.strip()))
+
+    for column in range(len(centres)):
+        row = 1
+        while row < len(values):
+            value = values[row][column].strip()
+            if not value:
+                row += 1
+                continue
+            span = 1
+            if merge:
+                key = _cell_key(value)
+                while (
+                    row + span < len(values)
+                    and _cell_key(values[row + span][column]) == key
+                ):
+                    span += 1
+            cells.append(GridCell(r=row, c=column, value=value, rowspan=span))
+            row += span
+
+    grid = TableGrid(
+        n_rows=len(values),
+        n_cols=len(centres),
+        header_rows=1,
+        header_cols=1,
+        cells=cells,
+    )
+    total = sum(1 for line in positioned if line.center_y >= header_top - 5)
+    return grid, assigned / max(total, 1)
 
 
 def _usable(grid: TableGrid, coverage: float) -> bool:
@@ -638,6 +811,7 @@ def parse_grid(
     budget = profile == "budget"
     schedule = profile == "schedule"
     box = _box_grid(scaled, merge=merge, profile=profile)
+    anchor = _anchor_grid(scaled, merge=merge) if image_path is not None else None
 
     chosen: TableGrid | None = None
     strategy = ""
@@ -650,7 +824,21 @@ def parse_grid(
         ruled = _rule_grid(
             scaled, image_path, merge=merge, budget=budget, full_width=schedule
         )
-        if ruled is not None and _usable(ruled[0], ruled[1]):
+        rule_ok = ruled is not None and _usable(ruled[0], ruled[1])
+        anchor_ok = anchor is not None and _usable(anchor[0], anchor[1])
+        # A rule/box disagreement is the signal that the rule lines are
+        # incomplete.  Only then prefer the anchor grid, and only when it adds
+        # both rows and columns; 010's box grid is already correct.
+        if (
+            anchor_ok
+            and rule_ok
+            and box is not None
+            and anchor[0].n_rows > ruled[0].n_rows
+            and anchor[0].n_cols > ruled[0].n_cols
+            and _dim_agreement(ruled[0], box) < 0.7
+        ):
+            chosen, strategy, coverage = anchor[0], "anchor", anchor[1]
+        elif rule_ok:
             chosen, strategy, coverage = ruled[0], "rule", ruled[1]
     if chosen is None:
         if box is None:

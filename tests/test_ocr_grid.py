@@ -1,9 +1,23 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
 from PIL import Image
 
+import knowmcp.ocr.grid as grid_module
 from knowmcp.ocr.base import OcrLine
-from knowmcp.ocr.grid import _index_of, _merge_section_rows, parse_grid
+from knowmcp.ocr.grid import (
+    GridCell,
+    TableGrid,
+    _anchor_grid,
+    _drop_unit_row,
+    _header_rows,
+    _index_of,
+    _merge_section_rows,
+    _shaded_grid,
+    parse_grid,
+)
 from knowmcp.parsers.image import ImageParser
 
 
@@ -28,6 +42,46 @@ def test_index_of_clamps_outside_bounds() -> None:
     assert _index_of([0, 10, 20], 25) == 1
 
 
+def test_header_rows_accepts_multiline_year_labels() -> None:
+    values = [
+        [
+            None,
+            "2011-12\nEstimated\nactual",
+            "2012-13\nBudget",
+            "2013-14\nForward\nyear 1",
+        ],
+        ["Revenue from Government", None, None, None],
+        ["Appropriations", "19,155", "18,783", "18,648"],
+    ]
+    assert _header_rows(values, budget=True) == 1
+
+
+def test_drop_unit_row_keeps_last_label_when_title_and_data_share_row() -> None:
+    values = [
+        ["", "2011-12", "2012-13"],
+        [
+            "Program 1.1: Food regulatory\nactivity and services\nRevenue from Government",
+            "S'000",
+            "$'000",
+        ],
+        ["Appropriations through the Portfolio", "19,155", "18,783"],
+    ]
+    out = _drop_unit_row(values)
+    assert len(out) == 3
+    assert out[1] == ["Revenue from Government", None, None]
+    assert out[2] == values[2]
+
+
+def test_drop_unit_row_removes_single_line_title_unit_row() -> None:
+    values = [
+        ["", "2011-12", "2012-13"],
+        ["Program 1.1: Food regulatory activity", "S'000", "$'000"],
+        ["Appropriations through the Portfolio", "19,155", "18,783"],
+    ]
+    out = _drop_unit_row(values)
+    assert out == [values[0], values[2]]
+
+
 def test_section_rows_merge_between_full_width_rows() -> None:
     values = [
         ["", "A", "B", "C"],
@@ -43,6 +97,98 @@ def test_section_rows_merge_between_full_width_rows() -> None:
     assert merged[3][0] == "14:00\n17:30"
     assert merged[3][1] == "p\ns"
     assert merged[4][2] == "dinner"
+
+
+def test_shaded_grid_ignores_tiny_noise_components(tmp_path) -> None:
+    pytest.importorskip("scipy")
+    path = tmp_path / "noise.png"
+    image = Image.new("RGB", (120, 120), "white")
+    pixels = image.load()
+    for index in range(0, 120, 2):
+        pixels[index, index] = (200, 100, 100)
+    image.save(path)
+    assert _shaded_grid([], path, merge=True) is None
+
+
+def test_anchor_grid_uses_header_columns_and_time_rows() -> None:
+    lines = [
+        OcrLine("时间", (10, 10, 40, 25), 1.0),
+        OcrLine("Mon", (100, 10, 140, 25), 1.0),
+        OcrLine("Tue", (200, 10, 240, 25), 1.0),
+        OcrLine("8:00-8:45", (10, 50, 40, 65), 1.0),
+        OcrLine("Math", (100, 50, 140, 65), 1.0),
+        OcrLine("Art", (200, 50, 240, 65), 1.0),
+        OcrLine("9:00-9:45", (10, 100, 40, 115), 1.0),
+        OcrLine("Math", (100, 100, 140, 115), 1.0),
+    ]
+    result = _anchor_grid(lines)
+    assert result is not None
+    grid, coverage = result
+    assert (grid.n_rows, grid.n_cols) == (3, 3)
+    assert grid.header_rows == 1 and grid.header_cols == 1
+    assert coverage == 1.0
+    by_position = {(cell.r, cell.c): cell for cell in grid.cells}
+    assert by_position[(1, 1)].value == "Math"
+    assert by_position[(1, 1)].rowspan == 2
+    assert by_position[(1, 2)].value == "Art"
+    assert (2, 1) not in by_position
+
+
+def test_anchor_grid_requires_two_time_anchors() -> None:
+    lines = [
+        OcrLine("时间", (10, 10, 40, 25), 1.0),
+        OcrLine("Mon", (100, 10, 140, 25), 1.0),
+        OcrLine("Tue", (200, 10, 240, 25), 1.0),
+        OcrLine("9:30", (10, 50, 40, 65), 1.0),
+        OcrLine("Math", (100, 50, 140, 65), 1.0),
+        OcrLine("Art", (200, 50, 240, 65), 1.0),
+    ]
+    assert _anchor_grid(lines) is None
+
+
+def _fake_grid(rows: int, cols: int) -> TableGrid:
+    return TableGrid(
+        n_rows=rows,
+        n_cols=cols,
+        header_rows=1,
+        header_cols=1,
+        cells=[
+            GridCell(0, 0, "h"),
+            GridCell(1, 1, "a"),
+            GridCell(2, 2, "b"),
+            GridCell(3, 3, "c"),
+        ],
+    )
+
+
+def test_parse_grid_prefers_anchor_when_rule_and_box_disagree(monkeypatch) -> None:
+    monkeypatch.setattr(grid_module, "_box_grid", lambda *a, **k: _fake_grid(8, 4))
+    monkeypatch.setattr(grid_module, "_rule_grid", lambda *a, **k: (_fake_grid(4, 4), 0.9))
+    monkeypatch.setattr(grid_module, "_anchor_grid", lambda *a, **k: (_fake_grid(5, 6), 0.95))
+    monkeypatch.setattr(grid_module, "_shaded_grid", lambda *a, **k: None)
+
+    grid = parse_grid(
+        [OcrLine("x", (0, 0, 10, 10), 1.0)],
+        image_path=Path("dummy.png"),
+        merge=True,
+    )
+    assert grid is not None
+    assert grid.strategy == "anchor"
+
+
+def test_parse_grid_keeps_rule_when_rule_and_box_agree(monkeypatch) -> None:
+    monkeypatch.setattr(grid_module, "_box_grid", lambda *a, **k: _fake_grid(4, 4))
+    monkeypatch.setattr(grid_module, "_rule_grid", lambda *a, **k: (_fake_grid(4, 4), 0.9))
+    monkeypatch.setattr(grid_module, "_anchor_grid", lambda *a, **k: (_fake_grid(5, 6), 0.95))
+    monkeypatch.setattr(grid_module, "_shaded_grid", lambda *a, **k: None)
+
+    grid = parse_grid(
+        [OcrLine("x", (0, 0, 10, 10), 1.0)],
+        image_path=Path("dummy.png"),
+        merge=True,
+    )
+    assert grid is not None
+    assert grid.strategy == "rule"
 
 
 def test_box_grid_finds_header_time_column_and_rows() -> None:

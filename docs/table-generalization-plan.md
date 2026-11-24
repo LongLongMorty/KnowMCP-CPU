@@ -112,11 +112,27 @@ dev 上：010 0.86（parsed）、020 1.00（parsed）、089 0.30（review）、0
 
 **010/020 的高分只在 profile 下成立，不能当作泛化。**
 
+## 2026-11-24 grid 恢复更新
+
+- 020：`_drop_unit_row()` 不再误删“单位行 + 标题 + Revenue”整行；020 从 7×6 恢复为 8×6。
+- 028：新增 `anchor` 策略，用表头列中心 + 第一列时间锚点重建；相邻重复课程合并 `rowspan`。028 从 9×5 恢复为 11×6。
+- 010/089 仍分别走 `box`/`shaded`，指标不变。
+- 当前 `structure_gold` 实测（TEDS-like 为 APTED 自定义树，不是标准 TEDS）：
+
+| 表 | strategy | pred | TEDS-like | TEDS-Struct-like | Cell F1 |
+|---|---|---|---:|---:|---:|
+| 010 | box | 9×7 | 0.904 | 0.981 | 1.000 |
+| 020 | box | 8×6 | 0.888 | 0.898 | 0.920 |
+| 028 | anchor | 11×6 | 1.000 | 1.000 | 1.000 |
+| 089 | shaded | 19×7 | 0.982 | 1.000 | 0.955 |
+
+**held-out 泛化性**：024/026 仍失败。024 为 9×8（gold 9×7），Cell F1 0.102、TEDS-like 0.817、`needs_review=True`；026 为 5×8（gold 16×8），Cell F1 0、TEDS-like 0.340、`needs_review=False`（false positive）。本次 anchor/单位行修复只覆盖时间表和单位行，不解决多级表头/合并列。
+
 ## 下一步
 
 1. ~~**confidence / abstention 第一版**~~：已完成；024 正确 abstain，026 是 false positive。
 2. ~~**行密度信号**~~：实验为负（好/坏表重叠），不接入 confidence，只保留诊断字段。
-3. **策略选择靠证据**：规则/线框/box 三者交叉验证，不一致时降置信度，而不是硬选。
+3. ~~**策略选择靠证据**~~：已接入 anchor；仅当 rule/box 维度一致性 `<0.7` 且 anchor 同时增加行列时启用，010/089 不回归。
 4. ~~**消融**~~：已完成；020/010 规则已 gated 到 `budget`/`schedule` profile，general 基线已报告。
 5. **产品口径**：图片表默认 `needs_review`，除非日后再加 CPU 表格结构模型；原生 PDF 走 `find_tables`，不依赖这套启发式。
 6. **扩 held-out**：先到 10 张，每类至少 2 张。

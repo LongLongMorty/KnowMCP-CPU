@@ -50,6 +50,7 @@
 - **`qdrant-client` 改为可选依赖**（`pip install 'knowmcp[qdrant]'`，`all`/`dev` 已包含）。默认 sqlite 后端启动时不再导入它，`import knowmcp.app` 不再加载 qdrant_client。设置 `STORE__BACKEND=qdrant` 但未安装时会给出安装提示。
 
 ### Fixed
+- OCR grid 恢复：020 的单位行不再误删同组的 `Revenue from Government` 行；多行年份表头按单行长度识别。028 新增 `anchor` 策略，用表头列中心 + 第一列时间锚点重建，并对相邻重复课程合并 `rowspan`；010/089 不回归。另修复 `_shaded_grid` 逐组件 `np.where` 的性能长尾：66 张 smoke 累计耗时 5886.7s → 388.7s，grid 结果 0 差异。
 - `start.ps1` 现在先设置内置模型缓存（`HF_HOME`、`HF_HUB_OFFLINE`），再运行首次 seed demo。之前顺序相反，没有用户级 HF 缓存的新机器上 seed 可能找不到模型。
 - `OCR__NUM_THREADS` 此前不生效：原来只设置 `OMP_NUM_THREADS`，而 RapidOCR 的 ONNX Runtime 不读这个变量，每个解析进程都占满所有核。现在改为把线程数作为 `intra_op_num_threads` 直接传给 RapidOCR。实测同一页识别 3 次：设为 2 时占用约 2.4 核、耗时 7.0 秒；设为 0（占满所有核）时约 22 核、9.1 秒。
 - 上下文后端读取期间中心块消失时返回 `not_found`，不再抛出未处理异常。
