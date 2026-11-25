@@ -15,6 +15,7 @@ from .http_guards import AuthGuard, HostGuard, validate_binding
 from .logging import get_logger, setup_logging
 from .models import ContentType
 from .services.retrieval import effective_mode
+from .table_quality import warning_for_quality
 from .tasks import get_task_manager
 from .vectorstore.base import SearchMode
 
@@ -50,6 +51,21 @@ def _parse_mode(value: str) -> SearchMode:
         return SearchMode(value)
     except ValueError:
         return SearchMode.HYBRID
+
+
+def _result_payload(result) -> dict[str, Any]:
+    """Serialise a search result, forcing review warnings into the text.
+
+    ``citation.location.table_quality`` is not enough on its own: readers treat
+    metadata as inert and quote the grid anyway.  Prepending the warning to
+    ``text`` is the channel that measurably changes behaviour.
+    """
+    payload = result.model_dump(mode="json")
+    location = payload.get("citation", {}).get("location", {})
+    warning = warning_for_quality(location.get("table_quality"))
+    if warning:
+        payload["text"] = f"{warning}\n\n{payload.get('text', '')}"
+    return payload
 
 
 def _should_run_async(settings, text: str | None = None) -> bool:
@@ -112,7 +128,7 @@ async def search(
         "count": len(results),
         "elapsed_ms": elapsed_ms,
         "truncated": any(result.truncated for result in results),
-        "results": [result.model_dump(mode="json") for result in results],
+        "results": [_result_payload(result) for result in results],
     }
 
 
@@ -259,7 +275,7 @@ async def search_across(
         "count": len(results),
         "elapsed_ms": elapsed_ms,
         "truncated": any(result.truncated for result in results),
-        "results": [result.model_dump(mode="json") for result in results],
+        "results": [_result_payload(result) for result in results],
     }
 
 

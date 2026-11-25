@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from knowmcp.table_quality import (
+    REVIEW_WARNING,
     quality_for_metadata,
     quality_from_grid,
     review_required,
     unknown_quality,
+    warning_for_quality,
 )
 
 
@@ -127,3 +129,11 @@ def test_unknown_quality_source_fallback() -> None:
     assert unknown_quality(None)["source"] == "unknown"
     assert review_required(None) is False
     assert review_required({"status": "unknown"}) is False
+
+
+def test_warning_for_quality_only_covers_review_and_abstain() -> None:
+    assert warning_for_quality({"status": "review"}) == REVIEW_WARNING
+    assert warning_for_quality({"status": "abstain"}) == REVIEW_WARNING
+    assert warning_for_quality({"status": "ok"}) is None
+    assert warning_for_quality({"status": "unknown"}) is None
+    assert warning_for_quality(None) is None

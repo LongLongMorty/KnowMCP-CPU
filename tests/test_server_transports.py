@@ -6,7 +6,9 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from knowmcp.config import ServerSettings, Settings
-from knowmcp.server import _should_run_async, build_mcp_app
+from knowmcp.models import ContentType, SearchResult
+from knowmcp.server import _result_payload, _should_run_async, build_mcp_app
+from knowmcp.table_quality import REVIEW_WARNING
 
 
 def test_should_run_async_decisions() -> None:
@@ -58,3 +60,33 @@ def test_host_guard_blocks_untrusted_host_and_origin() -> None:
     assert ok.get("/api/ping").status_code == 200
     assert ok.get("/api/ping", headers={"host": "127.0.0.1"}).status_code == 200
     assert ok.get("/api/ping", headers={"origin": "http://evil.com"}).status_code == 403
+
+
+def _image_result(text: str, grid: dict) -> SearchResult:
+    return SearchResult(
+        id="c1", text=text, score=1.0, collection="c", source_path="t.png",
+        relative_path="t.png", content_type=ContentType.IMAGE, chunk_index=0,
+        metadata={"kind": "image", "table_grid": grid},
+    )
+
+
+def test_result_payload_prepends_warning_for_review_tables() -> None:
+    result = _image_result(
+        "raw ocr text",
+        {"n_rows": 5, "n_cols": 8, "confidence": 0.8,
+         "needs_review": False, "row_density": 0.4},
+    )
+    payload = _result_payload(result)
+    assert payload["text"] == f"{REVIEW_WARNING}\n\nraw ocr text"
+    assert payload["citation"]["location"]["table_quality"]["status"] == "review"
+
+
+def test_result_payload_keeps_ok_tables_untouched() -> None:
+    result = _image_result(
+        "raw ocr text",
+        {"n_rows": 5, "n_cols": 8, "confidence": 0.97,
+         "needs_review": False, "row_density": 0.7},
+    )
+    payload = _result_payload(result)
+    assert payload["text"] == "raw ocr text"
+    assert payload["citation"]["location"]["table_quality"]["status"] == "ok"

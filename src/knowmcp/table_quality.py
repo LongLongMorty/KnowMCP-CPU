@@ -142,3 +142,18 @@ def quality_for_metadata(metadata: dict[str, Any]) -> dict[str, Any] | None:
 def review_required(quality: dict[str, Any] | None) -> bool:
     """True when a consumer must verify the table before trusting its facts."""
     return bool(quality and quality.get("status") in {"review", "abstain"})
+
+
+# Readers ignore quality when it only appears in citation metadata.  Putting the
+# same instruction in the returned text changed wrong answers from 20/20 to 0/20
+# on a controlled misalignment set, so the text channel is the one that works.
+REVIEW_WARNING = (
+    "IMPORTANT: This table is flagged for review. The structured grid may contain "
+    "misaligned values. Before answering, cross-check the requested cell against "
+    "the raw OCR text. If they disagree, trust the raw OCR."
+)
+
+
+def warning_for_quality(quality: dict[str, Any] | None) -> str | None:
+    """Text warning to prepend to a table chunk, or None when it is safe."""
+    return REVIEW_WARNING if review_required(quality) else None

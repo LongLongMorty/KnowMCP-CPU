@@ -313,6 +313,9 @@ class TextBlock:
 - `citation.location.table_quality` 暴露给 agent；`lookup_facts` 返回 `review_required` 和
   `table_quality`。`review` 仍返回 facts 但要求核对原文；`abstain` 默认不返回 facts，
   `include_abstain=true` 可诊断。旧 facts 行为 NULL，视为 unknown。
+- **文本级强制**：`search` / `search_across` 返回 `review` / `abstain` 表格时，会把
+  `REVIEW_WARNING` 前置到 `result.text`，要求先核对 raw OCR 再引用数字。只放 metadata
+  不够——受控实验里 reader 在 metadata 条件下 3/20 答对，在文本条件下 20/20 答对。
 - 这是风险提示，不是准确率承诺；阈值需在新 blind set 上验证。
 
 ### 4.4 ChunkSplitter（`chunking/splitter.py`）
