@@ -16,6 +16,9 @@
   `value_num` 默认为 `null`、`suppressed=true`，payload 顶部带 `warning`，要求先用
   `search` / `read_context` 核对原文；`include_review=true` 才返回原始值。实测仅加 warning
   时 9/10 仍直接引用错误值，因此改为默认扣留数字。
+- **图片表不再授予 `ok`**：65 张图的盲测里，唯一一张 `confidence=1.0` 的 `ok` 表存在两列合并
+  （`field_id` 与 `slug`），`empty_data_column` 等廉价信号无法可靠捕获列漂移。图片表现在一律
+  `review`，仅空 grid 或 `confidence < 0.3` 为 `abstain`。
 - **图片表区域定位**：图片表 chunk 增加 `table_bbox`（原图像素坐标 `[x0,y0,x1,y1]`）和
   `image_size`，随 `citation.location` 暴露给 `search` / `read_context`，客户端可据此裁剪原图；
   控制台“检索详情”显示区域坐标。

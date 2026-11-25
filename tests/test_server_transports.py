@@ -87,10 +87,16 @@ def test_result_payload_prepends_warning_for_review_tables() -> None:
 
 
 def test_result_payload_keeps_ok_tables_untouched() -> None:
-    result = _image_result(
-        "raw ocr text",
-        {"n_rows": 5, "n_cols": 8, "confidence": 0.97,
-         "needs_review": False, "row_density": 0.7},
+    # Image grids are always review now; an explicit stored ok (e.g. a
+    # structured table or a manually cleared flag) must not grow a warning.
+    result = SearchResult(
+        id="c2", text="raw ocr text", score=1.0, collection="c", source_path="t.csv",
+        relative_path="t.csv", content_type=ContentType.DOCUMENT, chunk_index=0,
+        metadata={
+            "kind": "table",
+            "table_source": "csv",
+            "table_quality": {"status": "ok", "reasons": [], "source": "csv"},
+        },
     )
     payload = _result_payload(result)
     assert payload["text"] == "raw ocr text"

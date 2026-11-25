@@ -1,8 +1,10 @@
 """Table-quality states shared by parsers, citations and facts.
 
-The quality is a risk signal, not an accuracy guarantee.  Image tables can be
-scored from ``metadata["table_grid"]``; other table sources have no quality
-signal yet and are reported as ``unknown`` rather than pretending to be ``ok``.
+The quality is a risk signal, not an accuracy guarantee.  Image tables are
+always ``review`` or ``abstain``: a blind check found high-confidence grids
+with merged columns, so no image grid is trusted blindly.  Structured formats
+are ``ok`` because their grid is read from the source; native-PDF tables use
+word-geometry signals.  Old PDF indexes without signals stay ``unknown``.
 """
 
 from __future__ import annotations
@@ -14,9 +16,10 @@ TABLE_QUALITY_STATUSES = ("ok", "review", "abstain", "unknown")
 # Provisional thresholds.  They must be validated on a new blind set; the
 # already-seen 024/026 tables are regression cases, not tuning data.
 ABSTAIN_CONFIDENCE = 0.3
-# Image tables are review-by-default; only very clear grids become ok.
-OK_CONFIDENCE = 0.9
-OK_ROW_DENSITY = 0.6
+# Image tables are never ok: a 65-image blind check found the single ok table
+# had two columns merged (confidence 1.0), so no cheap signal is trustworthy.
+# This threshold only decides whether to report low_row_density.
+LOW_ROW_DENSITY = 0.6
 
 # Formats whose grid is read straight from the source, with no reconstruction.
 # A table-quality signal would be pretending: there is nothing to reconstruct.
@@ -37,6 +40,39 @@ def _as_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _empty_data_column(grid: dict[str, Any]) -> bool:
+    """True when a data column holds no value at all.
+
+    A fully empty column usually means two columns were merged into one cell
+    (086: ``field_id`` and ``slug`` collapsed, leaving ``field_id`` blank for
+    every row).  Confidence and row density do not see this failure.
+    """
+    rows = int(grid.get("n_rows") or 0)
+    cols = int(grid.get("n_cols") or 0)
+    header_rows = int(grid.get("header_rows") or 0)
+    header_cols = int(grid.get("header_cols") or 0)
+    if rows <= header_rows or cols <= header_cols:
+        return False
+    filled = [False] * cols
+    has_data = False
+    for cell in grid.get("cells", []):
+        value = cell.get("value")
+        if value is None or not str(value).strip():
+            continue
+        r = int(cell.get("r") or 0)
+        rs = max(1, int(cell.get("rowspan") or 1))
+        if r + rs <= header_rows:
+            continue
+        has_data = True
+        c = int(cell.get("c") or 0)
+        for dc in range(max(1, int(cell.get("colspan") or 1))):
+            if 0 <= c + dc < cols:
+                filled[c + dc] = True
+    if not has_data:
+        return False
+    return any(not filled[c] for c in range(header_cols, cols))
 
 
 def _quality(
@@ -68,6 +104,7 @@ def quality_from_grid(grid: dict[str, Any]) -> dict[str, Any]:
     coverage = _as_float(grid.get("coverage"))
     row_density = _as_float(grid.get("row_density"))
     strategy = grid.get("strategy") or None
+    empty_column = _empty_data_column(grid)
     reasons: list[str] = []
 
     if rows <= 0 or cols <= 0:
@@ -78,27 +115,21 @@ def quality_from_grid(grid: dict[str, Any]) -> dict[str, Any]:
         reasons.append("low_confidence")
         if grid.get("needs_review"):
             reasons.append("needs_review")
-        if row_density is not None and row_density < OK_ROW_DENSITY:
+        if row_density is not None and row_density < LOW_ROW_DENSITY:
             reasons.append("low_row_density")
-    elif (
-        confidence is None
-        or confidence < OK_CONFIDENCE
-        or row_density is None
-        or row_density < OK_ROW_DENSITY
-        or grid.get("needs_review")
-    ):
+    else:
         status = "review"
         reasons.append("image_table_review_policy")
+        if empty_column:
+            reasons.append("empty_data_column")
         if confidence is None:
             reasons.append("missing_confidence")
         if grid.get("needs_review"):
             reasons.append("needs_review")
         if row_density is None:
             reasons.append("missing_row_density")
-        elif row_density < OK_ROW_DENSITY:
+        elif row_density < LOW_ROW_DENSITY:
             reasons.append("low_row_density")
-    else:
-        status = "ok"
 
     return _quality(
         status=status,

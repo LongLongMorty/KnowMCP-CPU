@@ -300,8 +300,8 @@ class TextBlock:
 {
   "status": "ok | review | abstain | unknown",
   "reasons": ["low_confidence", "low_row_density", "needs_review", "image_table_review_policy",
-              "structured_source", "low_header_coverage", "inconsistent_columns",
-              "low_fill_rate", "low_label_coverage"],
+              "empty_data_column", "structured_source", "low_header_coverage",
+              "inconsistent_columns", "low_fill_rate", "low_label_coverage"],
   "confidence": 0.792,
   "strategy": "box",
   "coverage": 0.93,
@@ -311,9 +311,12 @@ class TextBlock:
 ```
 
 - 图片表从 `table_grid` 的 confidence/strategy/needs_review/row_density/coverage 推导：
-  图片表**默认 review**；只有 `confidence >= 0.9` 且 `row_density >= 0.6` 且无 `needs_review`
-  才为 `ok`；`confidence < 0.3` 或空 grid 为 `abstain`；其余为 `review`
-  （reason `image_table_review_policy`）。
+  图片表**一律 `review`，不授予 `ok`**；`confidence < 0.3` 或空 grid 为 `abstain`
+  （reason `low_confidence` / `no_grid`）；其余为 `review`，reason
+  `image_table_review_policy` 加上命中的诊断项（`empty_data_column`、
+  `low_row_density`、`needs_review` 等）。
+  65 张图的盲测中唯一一张 `confidence=1.0` 的 `ok` 表存在两列合并，说明现有廉价信号
+  无法可靠识别列漂移，因此不再对图片表授予 `ok`。
 - 结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）直接读取源网格，没有重建步骤，
   标为 `ok` + `structured_source`；`ok` 表示“网格就是源网格”，不代表源数据真实。
 - 原生 PDF 表格由词坐标重建，用四个信号判断：`header_coverage`、`row_consistency`、

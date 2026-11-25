@@ -13,24 +13,55 @@ from knowmcp.table_quality import (
 )
 
 
-def test_quality_from_grid_ok() -> None:
-    quality = quality_from_grid(
-        {
-            "n_rows": 3,
-            "n_cols": 3,
-            "confidence": 0.97,
-            "coverage": 0.95,
-            "strategy": "box",
-            "needs_review": False,
-            "row_density": 0.7,
-        }
-    )
-    assert quality["status"] == "ok"
-    assert quality["reasons"] == []
+def _filled_grid(**overrides) -> dict:
+    grid = {
+        "n_rows": 3,
+        "n_cols": 3,
+        "header_rows": 1,
+        "header_cols": 1,
+        "confidence": 0.97,
+        "coverage": 0.95,
+        "strategy": "box",
+        "needs_review": False,
+        "row_density": 0.7,
+        "cells": [
+            {"r": 0, "c": 0, "value": "Item"},
+            {"r": 0, "c": 1, "value": "A"},
+            {"r": 0, "c": 2, "value": "B"},
+            {"r": 1, "c": 0, "value": "x"},
+            {"r": 1, "c": 1, "value": "1"},
+            {"r": 1, "c": 2, "value": "2"},
+            {"r": 2, "c": 0, "value": "y"},
+            {"r": 2, "c": 1, "value": "3"},
+            {"r": 2, "c": 2, "value": "4"},
+        ],
+    }
+    grid.update(overrides)
+    return grid
+
+
+def test_quality_from_grid_is_never_ok_for_images() -> None:
+    # Even a perfect-looking grid stays review: the blind check found a
+    # confidence-1.0 grid with two columns merged.
+    quality = quality_from_grid(_filled_grid())
+    assert quality["status"] == "review"
+    assert quality["reasons"] == ["image_table_review_policy"]
     assert quality["source"] == "image_grid"
     assert quality["confidence"] == 0.97
     assert quality["coverage"] == 0.95
-    assert review_required(quality) is False
+    assert review_required(quality) is True
+
+
+def test_quality_from_grid_reviews_empty_data_column() -> None:
+    grid = _filled_grid()
+    # Drop column 2 from every data row: two columns were merged into one.
+    grid["cells"] = [
+        cell for cell in grid["cells"] if not (cell["c"] == 2 and cell["r"] >= 1)
+    ]
+    quality = quality_from_grid(grid)
+    assert quality["status"] == "review"
+    assert "empty_data_column" in quality["reasons"]
+    assert review_required(quality) is True
 
 
 def test_quality_from_grid_reviews_low_row_density() -> None:
