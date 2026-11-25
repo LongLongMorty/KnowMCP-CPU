@@ -15,7 +15,7 @@ from .http_guards import AuthGuard, HostGuard, validate_binding
 from .logging import get_logger, setup_logging
 from .models import ContentType
 from .services.retrieval import effective_mode
-from .table_quality import warning_for_quality
+from .table_quality import facts_warning_for, warning_for_quality
 from .tasks import get_task_manager
 from .vectorstore.base import SearchMode
 
@@ -65,6 +65,20 @@ def _result_payload(result) -> dict[str, Any]:
     warning = warning_for_quality(location.get("table_quality"))
     if warning:
         payload["text"] = f"{warning}\n\n{payload.get('text', '')}"
+    return payload
+
+
+def _facts_payload(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Serialise ``lookup_facts`` results with the warning first.
+
+    ``review_required`` alone is a field next to the value and readers skip it;
+    putting the instruction at the top of the payload makes it part of the text
+    the model actually reads.
+    """
+    payload: dict[str, Any] = {"results": results, "count": len(results)}
+    warning = facts_warning_for(results)
+    if warning:
+        payload = {"warning": warning, **payload}
     return payload
 
 
@@ -203,6 +217,7 @@ async def read_context_by_parent(
 async def lookup_facts(
     collection: str, row: str, col: str, source: str | None = None,
     page: int | None = None, limit: int = 20, include_abstain: bool = False,
+    include_review: bool = False,
 ) -> dict[str, Any]:
     """Look up native-PDF table cells by row and column label (partial match).
 
@@ -211,8 +226,12 @@ async def lookup_facts(
     row_label, col_label and chunk_id. Matching is substring-based:
     row='坏账' matches '减：坏账准备'. Use source (path substring) or page to
     narrow. Check citation.row_label/col_label before answering: several
-    tables may share labels. review_required=true means verify with
-    read_context or the original page before trusting the value.
+    tables may share labels.
+
+    Values from tables flagged review/abstain are withheld by default:
+    value and value_num are null, suppressed=true, and the payload starts with
+    a warning. Verify with search or read_context first, or pass
+    include_review=True to get the unverified values anyway.
     include_abstain=True also returns facts whose table quality is abstain.
     limit is 1..50.
     """
@@ -225,8 +244,9 @@ async def lookup_facts(
         page=page,
         limit=limit,
         include_abstain=include_abstain,
+        include_review=include_review,
     )
-    return {"results": results, "count": len(results)}
+    return _facts_payload(results)
 
 
 @mcp.tool()

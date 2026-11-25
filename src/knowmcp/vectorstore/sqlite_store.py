@@ -821,6 +821,7 @@ class SqliteVectorStore(VectorStore):
         page: int | None = None,
         limit: int = 20,
         include_abstain: bool = False,
+        include_review: bool = False,
     ) -> list[dict]:
         """Table cells whose row and column labels contain ``row`` / ``col``.
 
@@ -893,12 +894,17 @@ class SqliteVectorStore(VectorStore):
             review = bool(
                 quality and quality.get("status") in {"review", "abstain"}
             )
+            # A warning field is not enough: readers quote the value and skip
+            # the flag.  Withhold the number unless the caller explicitly asks
+            # for unverified values.
+            suppressed = review and not include_review
             results.append(
                 {
-                    "value": r["value_text"],
-                    "value_num": r["value_num"],
+                    "value": None if suppressed else r["value_text"],
+                    "value_num": None if suppressed else r["value_num"],
                     "unit": r["unit"],
                     "review_required": review,
+                    "suppressed": suppressed,
                     "table_quality": quality,
                     "citation": {
                         "source_path": r["source_path"],

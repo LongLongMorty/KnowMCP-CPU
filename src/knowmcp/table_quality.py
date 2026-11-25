@@ -157,3 +157,20 @@ REVIEW_WARNING = (
 def warning_for_quality(quality: dict[str, Any] | None) -> str | None:
     """Text warning to prepend to a table chunk, or None when it is safe."""
     return REVIEW_WARNING if review_required(quality) else None
+
+
+# Facts are a different channel: the payload carries cell values but no raw
+# evidence, so the warning must point at another tool instead of inline text.
+FACTS_REVIEW_WARNING = (
+    "IMPORTANT: One or more facts below come from a table flagged for review. "
+    "The structured values may be misaligned. Before quoting them, verify with "
+    "search or read_context against the raw OCR or the source page. If they "
+    "disagree, trust the source."
+)
+
+
+def facts_warning_for(results: list[dict[str, Any]]) -> str | None:
+    """Text warning for a ``lookup_facts`` payload, or None when all are safe."""
+    if any(item.get("review_required") for item in results):
+        return FACTS_REVIEW_WARNING
+    return None

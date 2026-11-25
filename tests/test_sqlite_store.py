@@ -358,13 +358,19 @@ def test_lookup_facts_returns_quality_and_filters_abstain(store):
     store.upsert(chunks, [_vec(1), _vec(2)])
 
     default_hits = store.lookup_facts("c", "收入", "金额")
-    assert [hit["value"] for hit in default_hits] == ["100"]
+    assert [hit["value"] for hit in default_hits] == [None]
+    assert default_hits[0]["suppressed"] is True
     assert default_hits[0]["review_required"] is True
     assert default_hits[0]["table_quality"]["status"] == "review"
     assert default_hits[0]["citation"]["table_quality"]["status"] == "review"
 
+    review_hits = store.lookup_facts("c", "收入", "金额", include_review=True)
+    assert [hit["value"] for hit in review_hits] == ["100"]
+    assert review_hits[0]["suppressed"] is False
+
     all_hits = store.lookup_facts("c", "收入", "金额", include_abstain=True)
     assert {hit["table_quality"]["status"] for hit in all_hits} == {"review", "abstain"}
+    assert all(hit["suppressed"] for hit in all_hits)
 
 
 def test_facts_deleted_with_chunk(store):

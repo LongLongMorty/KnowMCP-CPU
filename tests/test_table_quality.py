@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from knowmcp.table_quality import (
+    FACTS_REVIEW_WARNING,
     REVIEW_WARNING,
+    facts_warning_for,
     quality_for_metadata,
     quality_from_grid,
     review_required,
@@ -137,3 +139,13 @@ def test_warning_for_quality_only_covers_review_and_abstain() -> None:
     assert warning_for_quality({"status": "ok"}) is None
     assert warning_for_quality({"status": "unknown"}) is None
     assert warning_for_quality(None) is None
+
+
+def test_facts_warning_only_when_any_fact_requires_review() -> None:
+    assert facts_warning_for([]) is None
+    assert facts_warning_for([{"review_required": False}]) is None
+    assert facts_warning_for([{"review_required": True}]) == FACTS_REVIEW_WARNING
+    assert (
+        facts_warning_for([{"review_required": False}, {"review_required": True}])
+        == FACTS_REVIEW_WARNING
+    )

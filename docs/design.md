@@ -316,6 +316,11 @@ class TextBlock:
 - **文本级强制**：`search` / `search_across` 返回 `review` / `abstain` 表格时，会把
   `REVIEW_WARNING` 前置到 `result.text`，要求先核对 raw OCR 再引用数字。只放 metadata
   不够——受控实验里 reader 在 metadata 条件下 3/20 答对，在文本条件下 20/20 答对。
+- **facts 默认不返回未核对值**：`lookup_facts` 命中 `review` / `abstain` fact 时，
+  `value` / `value_num` 默认为 `null`，`suppressed=true`，payload 顶部带
+  `FACTS_REVIEW_WARNING`，要求先用 `search` / `read_context` 核对原文；调用方明确传
+  `include_review=true` 才返回原始值。实测仅加 warning 时 9/10 仍直接引用错误值，
+  只有把数字拿掉才能确定性阻止误引用。
 - 这是风险提示，不是准确率承诺；阈值需在新 blind set 上验证。
 
 ### 4.4 ChunkSplitter（`chunking/splitter.py`）

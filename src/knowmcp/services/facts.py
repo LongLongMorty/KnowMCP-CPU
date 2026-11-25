@@ -20,6 +20,7 @@ class FactsService:
         page: int | None = None,
         limit: int = 20,
         include_abstain: bool = False,
+        include_review: bool = False,
     ) -> list[dict]:
         """Find table cells matching row and column label patterns.
 
@@ -31,13 +32,17 @@ class FactsService:
             page: Optional page number filter.
             limit: Maximum results to return (1..50).
             include_abstain: Include facts whose table quality is ``abstain``.
+            include_review: Return values for review/abstain facts.  By default
+                those values are withheld (``value=None``) so callers cannot
+                quote an unverified number by accident.
 
         Returns:
             List of dicts with keys:
-                - value: Cell text (str)
-                - value_num: Parsed numeric value (float | None)
+                - value: Cell text, or None when the value was withheld
+                - value_num: Parsed numeric value, or None when withheld
                 - unit: Unit from table context (str | None)
                 - review_required: True for review/abstain table quality
+                - suppressed: True when the value was withheld for review
                 - table_quality: Quality dict (None for old facts)
                 - citation: Dict with source_path, page, table_index, table_id,
                   table_source, sheet, table_quality, row_label, col_label, chunk_id.
@@ -48,6 +53,7 @@ class FactsService:
         if lookup_facts is None:
             return []
         return lookup_facts(
-            collection, row, col, source, page, limit, include_abstain
+            collection, row, col, source, page, limit, include_abstain,
+            include_review,
         )
 

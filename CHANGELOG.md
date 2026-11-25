@@ -12,6 +12,10 @@
 - **表格复核提示进入返回文本**：`search` / `search_across` 命中 `review/abstain` 表格时，在
   `result.text` 前插入 `REVIEW_WARNING`，要求先核对 raw OCR 再引用数字。受控实验（20 个静默
   错位 case）中，仅放 metadata 时 reader 正确 3/20，放入文本后 20/20（McNemar p≈1.9e-6）。
+- **facts 默认不返回未核对值**：`lookup_facts` 命中 `review`/`abstain` fact 时，`value` 和
+  `value_num` 默认为 `null`、`suppressed=true`，payload 顶部带 `warning`，要求先用
+  `search` / `read_context` 核对原文；`include_review=true` 才返回原始值。实测仅加 warning
+  时 9/10 仍直接引用错误值，因此改为默认扣留数字。
 - **统一表格契约**：PDF / DOCX / Excel / CSV/TSV / HTML / Markdown 的表格统一为 `kind=table` +
   `table_source` + Markdown 表头；分块器按 `table_rows` 偏移重复表头；facts 增加
   `table_id/table_source/sheet`，`citation.location` 暴露新字段。旧 `pdf_table/table/sheet`

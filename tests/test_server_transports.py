@@ -7,8 +7,13 @@ from starlette.testclient import TestClient
 
 from knowmcp.config import ServerSettings, Settings
 from knowmcp.models import ContentType, SearchResult
-from knowmcp.server import _result_payload, _should_run_async, build_mcp_app
-from knowmcp.table_quality import REVIEW_WARNING
+from knowmcp.server import (
+    _facts_payload,
+    _result_payload,
+    _should_run_async,
+    build_mcp_app,
+)
+from knowmcp.table_quality import FACTS_REVIEW_WARNING, REVIEW_WARNING
 
 
 def test_should_run_async_decisions() -> None:
@@ -90,3 +95,16 @@ def test_result_payload_keeps_ok_tables_untouched() -> None:
     payload = _result_payload(result)
     assert payload["text"] == "raw ocr text"
     assert payload["citation"]["location"]["table_quality"]["status"] == "ok"
+
+
+def test_facts_payload_puts_warning_first_for_review() -> None:
+    payload = _facts_payload([{"value": "3", "review_required": True}])
+    assert list(payload)[0] == "warning"
+    assert payload["warning"] == FACTS_REVIEW_WARNING
+    assert payload["count"] == 1
+
+
+def test_facts_payload_without_review_has_no_warning() -> None:
+    payload = _facts_payload([{"value": "3", "review_required": False}])
+    assert "warning" not in payload
+    assert payload["count"] == 1
