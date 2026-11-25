@@ -11,6 +11,7 @@ from knowmcp.server import (
     _facts_payload,
     _result_payload,
     _should_run_async,
+    _table_source_payload,
     build_mcp_app,
 )
 from knowmcp.table_quality import FACTS_REVIEW_WARNING, REVIEW_WARNING
@@ -101,6 +102,39 @@ def test_result_payload_keeps_ok_tables_untouched() -> None:
     payload = _result_payload(result)
     assert payload["text"] == "raw ocr text"
     assert payload["citation"]["location"]["table_quality"]["status"] == "ok"
+
+
+def test_table_source_payload_exposes_raw_view() -> None:
+    result = SearchResult(
+        id="t1", text="| a | b |", score=1.0, collection="c", source_path="a.pdf",
+        relative_path="a.pdf", content_type=ContentType.DOCUMENT, chunk_index=0,
+        metadata={
+            "kind": "table",
+            "table_source": "pdf",
+            "table_raw": "a 1\nb 2",
+            "table_bbox": [1.0, 2.0, 3.0, 4.0],
+            "page_size": [595.0, 842.0],
+            "table_quality": {"status": "review", "reasons": []},
+        },
+    )
+    payload = _table_source_payload(result)
+    assert payload["parsed"] == "| a | b |"
+    assert payload["raw"] == "a 1\nb 2"
+    assert payload["table_bbox"] == [1.0, 2.0, 3.0, 4.0]
+    assert payload["page_size"] == [595.0, 842.0]
+    assert payload["table_quality"]["status"] == "review"
+
+
+def test_table_source_payload_image_falls_back_to_ocr_text() -> None:
+    result = SearchResult(
+        id="t2", text="raw ocr", score=1.0, collection="c", source_path="a.png",
+        relative_path="a.png", content_type=ContentType.IMAGE, chunk_index=0,
+        metadata={"kind": "image", "table_bbox": [1.0, 2.0, 3.0, 4.0],
+                  "image_size": [640, 480]},
+    )
+    payload = _table_source_payload(result)
+    assert payload["raw"] == "raw ocr"
+    assert payload["image_size"] == [640, 480]
 
 
 def test_facts_payload_puts_warning_first_for_review() -> None:

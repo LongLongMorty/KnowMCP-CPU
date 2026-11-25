@@ -232,6 +232,7 @@ class DocumentParser(Parser):
                 text = annotate_durations(text)
                 # Extract structured tables from native PDF text layer (word coords)
                 page_tables: list = []
+                words: list = []
                 # Page text with table regions removed (indexed); None = keep
                 # the full text.  Tables are indexed as their own blocks.
                 prose: str | None = None
@@ -241,6 +242,7 @@ class DocumentParser(Parser):
                     try:
                         from .pdf_table_words import (
                             extract_tables,
+                            raw_lines,
                             text_above_bbox,
                             text_outside,
                             trailing_group,
@@ -304,6 +306,19 @@ class DocumentParser(Parser):
                                 **table.quality_signals()
                             ),
                         }
+                        # Independent verification view: the source words in
+                        # reading order, plus where they sit on the page.
+                        if table.bbox is not None:
+                            table_meta["table_bbox"] = [
+                                round(value, 1) for value in table.bbox
+                            ]
+                            table_meta["page_size"] = [
+                                round(page.rect.width, 1),
+                                round(page.rect.height, 1),
+                            ]
+                            raw = "\n".join(raw_lines(words, table.bbox))
+                            if raw:
+                                table_meta["table_raw"] = raw[:6000]
                         # Units/currency stated elsewhere on the page still apply.
                         if context_dict is not None:
                             table_meta["table_context"] = context_dict

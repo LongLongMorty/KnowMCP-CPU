@@ -290,6 +290,11 @@ class TextBlock:
 - `table_bbox` / `image_size`（图片表）：表格区域在原图中的像素坐标 `[x0, y0, x1, y1]`
   与原图 `[width, height]`，随 `citation.location` 暴露给 `search` / `read_context`，
   客户端可据此裁剪原图；`table_grid.bbox` 保存同一区域
+- `table_bbox` / `page_size`（原生 PDF）：表格区域在页面中的点坐标 `[x0, y0, x1, y1]`
+  与页面尺寸，用于定位原页区域
+- `table_raw`（原生 PDF，<= 6000 字符）：表格区域内**原始词流**，按阅读顺序逐行输出，
+  不做单元格归属；`read_table_source` 把它和 `parsed` Markdown 一起返回，供复核
+  `review` / `abstain` 表格。图片表的 `raw` 直接返回 OCR 文本，视觉复核用 `table_bbox`
 
 旧索引里的 `pdf_table/table/sheet` 通过 `is_table_metadata()` 兼容读取；新字段只对重新解析的文档生效，
 不自动重建。DOCX/Excel 的章节/工作表上下文放 `table_lead`，不再作为正文前缀。

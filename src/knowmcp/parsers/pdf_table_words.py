@@ -99,6 +99,31 @@ def cluster_rows(words, y_tol: float = 3.0) -> list[WordRow]:
     return rows
 
 
+def raw_lines(words, bbox=None, *, y_tol: float = 3.0) -> list[str]:
+    """Words inside ``bbox`` as reading-order lines, without cell assignment.
+
+    This is the independent view used to verify a reconstructed table: the
+    parser assigns words to cells, this only groups them by visual line.  The
+    same source words therefore expose a bad column/row assignment.
+    """
+    if bbox is not None:
+        x0, y0, x1, y1 = bbox
+        selected = [
+            word
+            for word in words
+            if x0 <= (word[0] + word[2]) / 2 <= x1
+            and y0 <= (word[1] + word[3]) / 2 <= y1
+        ]
+    else:
+        selected = list(words)
+    lines = []
+    for row in cluster_rows(selected, y_tol=y_tol):
+        text = " ".join(word[2] for word in row.words).strip()
+        if text:
+            lines.append(text)
+    return lines
+
+
 def merge_wrapped(rows: list[WordRow], max_gap: float) -> list[WordRow]:
     """Merge physical rows closer than ``max_gap`` into one logical row.
 

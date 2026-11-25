@@ -7,6 +7,7 @@ from knowmcp.parsers.pdf_table_words import (
     find_regions,
     is_amount,
     merge_wrapped,
+    raw_lines,
     split_cells,
 )
 
@@ -22,6 +23,17 @@ def test_cluster_rows_y_tolerance():
     assert len(rows) == 2
     assert [w[2] for w in rows[0].words] == ["A", "B"]
     assert [w[2] for w in rows[1].words] == ["C"]
+
+
+def test_raw_lines_filters_bbox_and_keeps_reading_order():
+    words = [
+        (40, 10, 60, 15, "100"),
+        (10, 10, 30, 15, "Revenue"),
+        (10, 30, 30, 35, "Cost"),
+        (40, 30, 60, 35, "50"),
+        (200, 10, 220, 15, "Outside"),
+    ]
+    assert raw_lines(words, bbox=(0, 0, 100, 40)) == ["Revenue 100", "Cost 50"]
 
 
 def test_merge_wrapped_keeps_adjacent_amount_rows():

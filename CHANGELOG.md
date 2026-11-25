@@ -22,6 +22,10 @@
 - **PDF 表格行合并修复**：`merge_wrapped` 不再合并两个都含金额的物理行，避免紧凑财报把相邻
   数据行拼成一行。41 张表抽检中，长单元格（>120 字符）表格从约 9 张降到 2 张；077 从
   2 个碎片恢复为 33 行完整表；006/058 等干净表行数不变。
+- **表格原始证据复核**：PDF 表 chunk 增加 `table_bbox` / `page_size` / `table_raw`（区域内原始
+  词流，按阅读顺序，≤6000 字符）；新增 `read_table_source` 工具，同时返回 `parsed` Markdown
+  与 `raw` 词流，用于复核 `review`/`abstain` 表格。图片表返回 OCR 文本与
+  `table_bbox`/`image_size` 供定位原图。
 - **PDF 表格采用保守 `ok` 规则**：修复行合并后重新验证 37 张原生 PDF 表；只有四信号全满、
   表头短（≤24 字符）且唯一、行数≥3、填充率≥0.8、无长单元格（>80 字符）的 7 张干净财报
   恢复 `ok`，其余仍为 `review`（含 `long_cell`/`long_header`/`duplicate_headers`/

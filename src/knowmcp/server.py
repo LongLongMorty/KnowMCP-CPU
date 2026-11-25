@@ -68,6 +68,28 @@ def _result_payload(result) -> dict[str, Any]:
     return payload
 
 
+def _table_source_payload(result) -> dict[str, Any]:
+    """Parsed table plus the independent source words for verification."""
+    meta = result.metadata
+    raw = meta.get("table_raw")
+    if raw is None and result.content_type == ContentType.IMAGE:
+        # Image chunks are raw OCR text already; the grid is the parsed view.
+        raw = result.text
+    return {
+        "status": "ok",
+        "collection": result.collection,
+        "chunk_id": result.id,
+        "source_path": result.source_path,
+        "relative_path": result.relative_path,
+        "parsed": result.text,
+        "raw": raw,
+        "table_bbox": meta.get("table_bbox"),
+        "page_size": meta.get("page_size"),
+        "image_size": meta.get("image_size"),
+        "table_quality": result.citation["location"].get("table_quality"),
+    }
+
+
 def _facts_payload(results: list[dict[str, Any]]) -> dict[str, Any]:
     """Serialise ``lookup_facts`` results with the warning first.
 
@@ -211,6 +233,23 @@ async def read_context_by_parent(
     """
     return await _run(get_app().retrieval.read_context_by_parent,
                       collection, chunk_id, max_chars=max_chars)
+
+
+@mcp.tool()
+async def read_table_source(collection: str, chunk_id: str) -> dict[str, Any]:
+    """Return a table's parsed Markdown and the original source words.
+
+    Use this when table_quality is review/abstain, or before quoting any number
+    from a table. ``parsed`` is the indexed Markdown; ``raw`` is the source words
+    in reading order (PDF text layer) or the OCR text (image), without cell
+    assignment. Compare the two before trusting a value. ``table_bbox`` /
+    ``page_size`` locate the region in the original PDF (points); ``image_size``
+    applies to images (pixels).
+    """
+    results = await _run(get_app().store.read_context, collection, chunk_id, 0, 0)
+    if not results:
+        return {"status": "not_found", "collection": collection, "chunk_id": chunk_id}
+    return _table_source_payload(results[0])
 
 
 @mcp.tool()
