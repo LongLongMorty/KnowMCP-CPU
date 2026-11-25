@@ -3,8 +3,9 @@
 The quality is a risk signal, not an accuracy guarantee.  Image tables are
 always ``review`` or ``abstain``: a blind check found high-confidence grids
 with merged columns, so no image grid is trusted blindly.  Structured formats
-are ``ok`` because their grid is read from the source; native-PDF tables use
-word-geometry signals.  Old PDF indexes without signals stay ``unknown``.
+are ``ok`` because their grid is read from the source; native-PDF tables are
+always ``review`` because row merging survives the word-geometry signals.  Old
+PDF indexes without signals stay ``unknown``.
 """
 
 from __future__ import annotations
@@ -169,10 +170,12 @@ def quality_from_pdf_signals(
 ) -> dict[str, Any]:
     """Quality for a native-PDF table rebuilt from word coordinates.
 
-    Every signal is a fraction in [0, 1].  Any signal below its threshold marks
-    the table as ``review``; the failing signals become ``reasons``.
+    Always ``review``.  A 41-table check found clean-looking signals on grids
+    whose rows had been merged (077, 060, 063), so word-coordinate
+    reconstruction is not trusted blindly.  The signals below only decide which
+    diagnostic reasons to report, plus ``confidence``.
     """
-    reasons: list[str] = []
+    reasons: list[str] = ["pdf_table_review_policy"]
     if header_coverage < PDF_HEADER_COVERAGE:
         reasons.append("low_header_coverage")
     if row_consistency < PDF_ROW_CONSISTENCY:
@@ -182,7 +185,7 @@ def quality_from_pdf_signals(
     if label_coverage < PDF_LABEL_COVERAGE:
         reasons.append("low_label_coverage")
     return _quality(
-        status="review" if reasons else "ok",
+        status="review",
         reasons=reasons,
         confidence=round(
             min(header_coverage, row_consistency, fill_rate, label_coverage), 3

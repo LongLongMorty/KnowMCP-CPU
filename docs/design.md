@@ -300,8 +300,9 @@ class TextBlock:
 {
   "status": "ok | review | abstain | unknown",
   "reasons": ["low_confidence", "low_row_density", "needs_review", "image_table_review_policy",
-              "empty_data_column", "structured_source", "low_header_coverage",
-              "inconsistent_columns", "low_fill_rate", "low_label_coverage"],
+              "empty_data_column", "structured_source", "pdf_table_review_policy",
+              "low_header_coverage", "inconsistent_columns", "low_fill_rate",
+              "low_label_coverage"],
   "confidence": 0.792,
   "strategy": "box",
   "coverage": 0.93,
@@ -321,10 +322,11 @@ class TextBlock:
   （`no_table_detected`，不触发复核）。旧索引里无 grid 的图片 chunk 为 `unknown`。
 - 结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）直接读取源网格，没有重建步骤，
   标为 `ok` + `structured_source`；`ok` 表示“网格就是源网格”，不代表源数据真实。
-- 原生 PDF 表格由词坐标重建，用四个信号判断：`header_coverage`、`row_consistency`、
-  `fill_rate`、`label_coverage`。任一低于阈值（0.8 / 0.9 / 0.5 / 0.8）即为 `review`，
-  reason 为对应的 `low_header_coverage` / `inconsistent_columns` / `low_fill_rate` /
-  `low_label_coverage`；`confidence` 取四项最小值，`row_density` 为填充率。
+- 原生 PDF 表格由词坐标重建，**一律 `review`**（reason `pdf_table_review_policy`）：
+  41 张表的抽检发现多个 `ok` 网格把多行合并成一行、单元格文本拼接（077/060/063），
+  四个信号都看不出来。`header_coverage`、`row_consistency`、`fill_rate`、
+  `label_coverage` 只用于追加诊断 reason（`low_header_coverage` 等）与计算
+  `confidence` / `row_density`，不再决定 `ok`。
 - 扫描版 PDF 不产生表格块（OCR 页面只保留文本），因此没有表格质量状态。
 - 旧索引的 PDF 表格没有存储信号，仍为 `unknown`；重新索引后生效。
 - `citation.location.table_quality` 暴露给 agent；`lookup_facts` 返回 `review_required` 和

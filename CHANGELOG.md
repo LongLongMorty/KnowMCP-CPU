@@ -19,6 +19,9 @@
 - **无 grid 图片不再没有质量状态**：图片无法恢复 grid 时，像表格的文本标 `abstain`
   （`no_grid`），非表格图片标 `unknown`（`no_table_detected`）；旧索引无 grid 的图片
   chunk 从 `None` 改为 `unknown`，不再被误读为“无需检查”。
+- **PDF 表格不再授予 `ok`**：41 张原生 PDF 表抽检，多个 `ok` 网格把多行合并成一行、
+  单元格文本拼接（077/060/063），四个几何信号无法识别。PDF 表现在一律 `review`，
+  信号只用于诊断 reason；只有直接读取源网格的结构化格式保留 `ok`。
 - **图片表不再授予 `ok`**：65 张图的盲测里，唯一一张 `confidence=1.0` 的 `ok` 表存在两列合并
   （`field_id` 与 `slug`），`empty_data_column` 等廉价信号无法可靠捕获列漂移。图片表现在一律
   `review`，仅空 grid 或 `confidence < 0.3` 为 `abstain`。

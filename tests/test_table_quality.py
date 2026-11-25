@@ -163,18 +163,20 @@ def test_quality_for_metadata_structured_source_is_ok() -> None:
         assert quality["reasons"] == ["structured_source"]
 
 
-def test_quality_from_pdf_signals_clean_is_ok() -> None:
+def test_quality_from_pdf_signals_is_never_ok() -> None:
+    # Even perfect-looking signals stay review: 41 PDF tables showed clean
+    # signals on grids whose source rows had been merged.
     quality = quality_from_pdf_signals(
         header_coverage=1.0,
         row_consistency=1.0,
         fill_rate=0.9,
         label_coverage=1.0,
     )
-    assert quality["status"] == "ok"
-    assert quality["reasons"] == []
+    assert quality["status"] == "review"
+    assert quality["reasons"] == ["pdf_table_review_policy"]
     assert quality["source"] == "pdf"
     assert quality["row_density"] == 0.9
-    assert review_required(quality) is False
+    assert review_required(quality) is True
 
 
 def test_quality_from_pdf_signals_lists_failures() -> None:
@@ -186,6 +188,7 @@ def test_quality_from_pdf_signals_lists_failures() -> None:
     )
     assert quality["status"] == "review"
     assert quality["reasons"] == [
+        "pdf_table_review_policy",
         "low_header_coverage",
         "inconsistent_columns",
         "low_fill_rate",
