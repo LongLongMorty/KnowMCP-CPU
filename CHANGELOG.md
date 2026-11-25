@@ -16,6 +16,9 @@
   `value_num` 默认为 `null`、`suppressed=true`，payload 顶部带 `warning`，要求先用
   `search` / `read_context` 核对原文；`include_review=true` 才返回原始值。实测仅加 warning
   时 9/10 仍直接引用错误值，因此改为默认扣留数字。
+- **无 grid 图片不再没有质量状态**：图片无法恢复 grid 时，像表格的文本标 `abstain`
+  （`no_grid`），非表格图片标 `unknown`（`no_table_detected`）；旧索引无 grid 的图片
+  chunk 从 `None` 改为 `unknown`，不再被误读为“无需检查”。
 - **图片表不再授予 `ok`**：65 张图的盲测里，唯一一张 `confidence=1.0` 的 `ok` 表存在两列合并
   （`field_id` 与 `slug`），`empty_data_column` 等廉价信号无法可靠捕获列漂移。图片表现在一律
   `review`，仅空 grid 或 `confidence < 0.3` 为 `abstain`。

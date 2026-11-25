@@ -36,6 +36,22 @@ class _FakeOcr:
         return "\n".join(line.text for line in self.image_to_lines(data))
 
 
+class _TableLikeOcr(_FakeOcr):
+    """Table-looking text, used when grid recovery itself is unavailable."""
+
+    def image_to_lines(self, data: bytes) -> list[OcrLine]:
+        return [
+            OcrLine("Total Amount", (10, 10, 120, 25), 1.0),
+            OcrLine("1,000.00", (10, 60, 80, 75), 1.0),
+            OcrLine("2,000.00", (150, 60, 220, 75), 1.0),
+        ]
+
+
+class _ProseOcr(_FakeOcr):
+    def image_to_lines(self, data: bytes) -> list[OcrLine]:
+        return [OcrLine("hello world", (10, 10, 120, 25), 1.0)]
+
+
 def test_index_of_clamps_outside_bounds() -> None:
     assert _index_of([0, 10, 20], -5) == 0
     assert _index_of([0, 10, 20], 15) == 1
@@ -230,3 +246,23 @@ def test_image_parser_attaches_table_grid(tmp_path) -> None:
     assert grid["image_size"] == [300, 200]
     assert blocks[0].metadata["table_bbox"] == [10.0, 10.0, 180.0, 75.0]
     assert blocks[0].metadata["image_size"] == [300, 200]
+
+
+def test_image_parser_abstains_when_grid_recovery_fails(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "label.png"
+    Image.new("RGB", (300, 200), "white").save(path)
+    monkeypatch.setattr("knowmcp.parsers.image.parse_grid", lambda *args, **kwargs: None)
+    blocks = ImageParser(ocr=_TableLikeOcr()).parse(path)
+    quality = blocks[0].metadata["table_quality"]
+    assert quality["status"] == "abstain"
+    assert quality["reasons"] == ["no_grid"]
+
+
+def test_image_parser_marks_non_table_image_unknown(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "photo.png"
+    Image.new("RGB", (300, 200), "white").save(path)
+    monkeypatch.setattr("knowmcp.parsers.image.parse_grid", lambda *args, **kwargs: None)
+    blocks = ImageParser(ocr=_ProseOcr()).parse(path)
+    quality = blocks[0].metadata["table_quality"]
+    assert quality["status"] == "unknown"
+    assert quality["reasons"] == ["no_table_detected"]

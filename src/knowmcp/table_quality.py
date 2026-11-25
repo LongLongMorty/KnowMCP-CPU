@@ -194,11 +194,14 @@ def quality_from_pdf_signals(
     )
 
 
-def unknown_quality(source: str | None) -> dict[str, Any]:
-    """Quality for table sources that do not provide a confidence signal."""
+def unknown_quality(
+    source: str | None,
+    reason: str = "quality_signal_unavailable",
+) -> dict[str, Any]:
+    """Quality for sources that do not provide a confidence signal."""
     return _quality(
         status="unknown",
-        reasons=["quality_signal_unavailable"],
+        reasons=[reason],
         confidence=None,
         strategy=None,
         coverage=None,
@@ -229,7 +232,9 @@ def quality_for_metadata(metadata: dict[str, Any]) -> dict[str, Any] | None:
         grid = metadata.get("table_grid")
         if isinstance(grid, dict):
             return quality_from_grid(grid)
-        return None
+        # Old image chunks without a grid: state the absence of a signal
+        # instead of returning None (which reads as "nothing to check").
+        return unknown_quality("image")
     if _is_table_metadata(metadata):
         source = str(metadata.get("table_source") or "unknown")
         if source in STRUCTURED_TABLE_SOURCES:

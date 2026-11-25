@@ -7,8 +7,9 @@ from ..models import ContentType
 from ..ocr.base import OcrEngine
 from ..ocr.grid import parse_grid
 from ..ocr.layout import filter_lines, reconstruct_rows
+from ..table_quality import quality_from_grid, unknown_quality
 from .base import Parser, TextBlock, image_worth_ocr
-from .table_context import annotate_durations, extract_table_context
+from .table_context import annotate_durations, extract_table_context, looks_like_table
 
 logger = get_logger(__name__)
 
@@ -75,6 +76,12 @@ class ImageParser(Parser):
                     int(grid.image_size[0]),
                     int(grid.image_size[1]),
                 ]
+        elif looks_like_table(text):
+            # A table-like image whose grid could not be recovered: say so
+            # instead of leaving no quality signal at all.
+            metadata["table_quality"] = quality_from_grid({})
+        else:
+            metadata["table_quality"] = unknown_quality("image", "no_table_detected")
         return [TextBlock(text=text, metadata=metadata)]
 
     def _worth_ocr(self, path: Path) -> bool:

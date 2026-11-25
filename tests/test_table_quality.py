@@ -197,7 +197,14 @@ def test_quality_from_pdf_signals_lists_failures() -> None:
 
 def test_quality_for_metadata_non_table_is_none() -> None:
     assert quality_for_metadata({"kind": "page", "page": 1}) is None
-    assert quality_for_metadata({"kind": "image"}) is None
+
+
+def test_quality_for_metadata_image_without_grid_is_unknown() -> None:
+    quality = quality_for_metadata({"kind": "image"})
+    assert quality is not None
+    assert quality["status"] == "unknown"
+    assert quality["reasons"] == ["quality_signal_unavailable"]
+    assert warning_for_quality(quality) is None
 
 
 def test_unknown_quality_source_fallback() -> None:

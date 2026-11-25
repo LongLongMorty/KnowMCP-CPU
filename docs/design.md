@@ -317,6 +317,8 @@ class TextBlock:
   `low_row_density`、`needs_review` 等）。
   65 张图的盲测中唯一一张 `confidence=1.0` 的 `ok` 表存在两列合并，说明现有廉价信号
   无法可靠识别列漂移，因此不再对图片表授予 `ok`。
+- 图片表无法恢复 grid 时：文本像表格 → `abstain`（`no_grid`）；不像表格 → `unknown`
+  （`no_table_detected`，不触发复核）。旧索引里无 grid 的图片 chunk 为 `unknown`。
 - 结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）直接读取源网格，没有重建步骤，
   标为 `ok` + `structured_source`；`ok` 表示“网格就是源网格”，不代表源数据真实。
 - 原生 PDF 表格由词坐标重建，用四个信号判断：`header_coverage`、`row_consistency`、
