@@ -6,6 +6,7 @@ from knowmcp.parsers.pdf_table_words import (
     extract_tables,
     find_regions,
     is_amount,
+    merge_wrapped,
     split_cells,
 )
 
@@ -21,6 +22,25 @@ def test_cluster_rows_y_tolerance():
     assert len(rows) == 2
     assert [w[2] for w in rows[0].words] == ["A", "B"]
     assert [w[2] for w in rows[1].words] == ["C"]
+
+
+def test_merge_wrapped_keeps_adjacent_amount_rows():
+    # Tight financial rows: merging them concatenates two statements.
+    rows = [
+        WordRow(y_center=10, words=[(10, 20, "Revenue"), (30, 40, "100")]),
+        WordRow(y_center=14, words=[(10, 20, "Cost"), (30, 40, "50")]),
+    ]
+    assert len(merge_wrapped(rows, max_gap=8)) == 2
+
+
+def test_merge_wrapped_merges_header_line_into_row():
+    rows = [
+        WordRow(y_center=10, words=[(10, 20, "2024")]),
+        WordRow(y_center=14, words=[(10, 20, "Revenue"), (30, 40, "100")]),
+    ]
+    merged = merge_wrapped(rows, max_gap=8)
+    assert len(merged) == 1
+    assert [word[2] for word in merged[0].words] == ["2024", "Revenue", "100"]
 
 
 def test_split_cells_gap():

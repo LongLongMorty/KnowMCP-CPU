@@ -105,11 +105,22 @@ def merge_wrapped(rows: list[WordRow], max_gap: float) -> list[WordRow]:
     A cell whose text wraps puts its lines above and below the (vertically
     centred) values of the same row, much closer together than the normal row
     pitch.  Words keep their top-to-bottom order within a column.
+
+    Two rows that both hold an amount are never merged: tightly spaced
+    financial tables have a row pitch close to one word height, and treating
+    those rows as wrapped text concatenated whole statements into single cells
+    (077/060/063).  A wrapped fragment or a header line has no amount, so it
+    still merges.
     """
     merged: list[WordRow] = []
     prev_y = None
     for row in rows:
-        if merged and prev_y is not None and row.y_center - prev_y < max_gap:
+        if (
+            merged
+            and prev_y is not None
+            and row.y_center - prev_y < max_gap
+            and not (_row_has_amount(merged[-1]) and _row_has_amount(row))
+        ):
             target = merged[-1]
             target.words = sorted([*target.words, *row.words], key=lambda w: w[0])
         else:
@@ -144,6 +155,10 @@ def is_amount(text: str) -> bool:
     """Numeric value cell (amount, ratio, count); a bare year is not an amount."""
     token = text.replace(" ", "")
     return bool(_NUMBER.match(token)) and not _YEAR.match(token)
+
+
+def _row_has_amount(row: WordRow) -> bool:
+    return any(is_amount(word[2]) for word in row.words)
 
 
 def _is_table_row(row: WordRow) -> bool:

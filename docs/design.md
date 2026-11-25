@@ -294,6 +294,9 @@ class TextBlock:
 旧索引里的 `pdf_table/table/sheet` 通过 `is_table_metadata()` 兼容读取；新字段只对重新解析的文档生效，
 不自动重建。DOCX/Excel 的章节/工作表上下文放 `table_lead`，不再作为正文前缀。
 
+原生 PDF 的物理行合并有一个保护：`merge_wrapped` 只在**两行不同时含金额**时合并。换行文本和
+多行表头没有金额，仍可合并；紧凑财报里相邻的数据行都有金额，不再被拼成一行（077/060/063）。
+
 **表格质量与证据降级**：每个表格 block 可携带 `table_quality`：
 
 ```json
