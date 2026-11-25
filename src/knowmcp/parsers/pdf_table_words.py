@@ -169,6 +169,32 @@ class PdfTable:
     def n_cols(self) -> int:
         return len(self.header)
 
+    def quality_signals(self) -> dict[str, float]:
+        """Fractions used by ``table_quality.quality_from_pdf_signals``.
+
+        The values describe how well the word-coordinate reconstruction held
+        together, not whether the numbers in the source are correct.
+        """
+        n_cols = self.n_cols
+        rows = self.rows
+        header_coverage = (
+            sum(1 for label in self.header if label) / n_cols if n_cols else 0.0
+        )
+        row_consistency = (
+            sum(1 for row in rows if len(row) == n_cols) / len(rows) if rows else 0.0
+        )
+        total = len(rows) * n_cols
+        filled = sum(1 for row in rows for value in row if value)
+        fill_rate = filled / total if total else 0.0
+        labelled = sum(1 for row in rows if any(v and not is_amount(v) for v in row))
+        label_coverage = labelled / len(rows) if rows else 0.0
+        return {
+            "header_coverage": header_coverage,
+            "row_consistency": row_consistency,
+            "fill_rate": fill_rate,
+            "label_coverage": label_coverage,
+        }
+
     def cells(self):
         """Yield ``(row_idx, col_idx, row_label, col_label, value)`` per value cell.
 

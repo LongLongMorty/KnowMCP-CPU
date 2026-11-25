@@ -18,6 +18,19 @@ ABSTAIN_CONFIDENCE = 0.3
 OK_CONFIDENCE = 0.9
 OK_ROW_DENSITY = 0.6
 
+# Formats whose grid is read straight from the source, with no reconstruction.
+# A table-quality signal would be pretending: there is nothing to reconstruct.
+STRUCTURED_TABLE_SOURCES = frozenset(
+    {"csv", "tsv", "markdown", "html", "xlsx", "xls", "docx"}
+)
+
+# Native-PDF tables are rebuilt from word coordinates; these thresholds are
+# deliberately strict and provisional, since no general labelled set exists.
+PDF_HEADER_COVERAGE = 0.8
+PDF_ROW_CONSISTENCY = 0.9
+PDF_FILL_RATE = 0.5
+PDF_LABEL_COVERAGE = 0.8
+
 
 def _as_float(value: Any) -> float | None:
     try:
@@ -98,6 +111,58 @@ def quality_from_grid(grid: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def structured_quality(source: str) -> dict[str, Any]:
+    """Quality for tables read directly from the source grid.
+
+    CSV, Markdown, HTML, Excel and DOCX are not reconstructed from pixels or
+    word geometry, so there is no parsing step whose failure we could measure.
+    ``ok`` here means "the grid is the source grid", not "the source is true".
+    """
+    return _quality(
+        status="ok",
+        reasons=["structured_source"],
+        confidence=1.0,
+        strategy="structured",
+        coverage=None,
+        row_density=None,
+        source=source,
+    )
+
+
+def quality_from_pdf_signals(
+    *,
+    header_coverage: float,
+    row_consistency: float,
+    fill_rate: float,
+    label_coverage: float,
+) -> dict[str, Any]:
+    """Quality for a native-PDF table rebuilt from word coordinates.
+
+    Every signal is a fraction in [0, 1].  Any signal below its threshold marks
+    the table as ``review``; the failing signals become ``reasons``.
+    """
+    reasons: list[str] = []
+    if header_coverage < PDF_HEADER_COVERAGE:
+        reasons.append("low_header_coverage")
+    if row_consistency < PDF_ROW_CONSISTENCY:
+        reasons.append("inconsistent_columns")
+    if fill_rate < PDF_FILL_RATE:
+        reasons.append("low_fill_rate")
+    if label_coverage < PDF_LABEL_COVERAGE:
+        reasons.append("low_label_coverage")
+    return _quality(
+        status="review" if reasons else "ok",
+        reasons=reasons,
+        confidence=round(
+            min(header_coverage, row_consistency, fill_rate, label_coverage), 3
+        ),
+        strategy="words",
+        coverage=None,
+        row_density=round(fill_rate, 3),
+        source="pdf",
+    )
+
+
 def unknown_quality(source: str | None) -> dict[str, Any]:
     """Quality for table sources that do not provide a confidence signal."""
     return _quality(
@@ -135,7 +200,11 @@ def quality_for_metadata(metadata: dict[str, Any]) -> dict[str, Any] | None:
             return quality_from_grid(grid)
         return None
     if _is_table_metadata(metadata):
-        return unknown_quality(str(metadata.get("table_source") or "unknown"))
+        source = str(metadata.get("table_source") or "unknown")
+        if source in STRUCTURED_TABLE_SOURCES:
+            return structured_quality(source)
+        # Old PDF chunks have no stored signals; new ones carry table_quality.
+        return unknown_quality(source)
     return None
 
 

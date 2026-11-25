@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from ..table_quality import STRUCTURED_TABLE_SOURCES, structured_quality
+
 TABLE_KIND = "table"
 
 # ``table`` is the new contract; the other values are legacy block kinds that
@@ -119,6 +121,10 @@ def make_table_metadata(
     if table_rows is not None:
         metadata["table_rows"] = [int(table_rows[0]), int(table_rows[1])]
     metadata.update(extra)
+    # Formats that read the source grid directly need no reconstruction signal;
+    # mark them ok so they are not treated as "unknown, therefore unchecked".
+    if table_source in STRUCTURED_TABLE_SOURCES:
+        metadata.setdefault("table_quality", structured_quality(table_source))
     return metadata
 
 

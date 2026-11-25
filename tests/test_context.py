@@ -4,7 +4,7 @@ import pytest
 
 from knowmcp.models import Chunk, ContentType
 from knowmcp.services.retrieval import RetrievalService
-from knowmcp.table_quality import unknown_quality
+from knowmcp.table_quality import structured_quality, unknown_quality
 from knowmcp.vectorstore import QdrantVectorStore, SqliteVectorStore
 
 
@@ -129,7 +129,7 @@ def test_citation_location_exposes_docx_table_fields():
         "heading": "Overview", "table_id": "docx:table:0",
         "table_source": "docx", "table_index": 0,
         "row_labels": ["收入"], "col_labels": ["本期"],
-        "table_quality": unknown_quality("docx"),
+        "table_quality": structured_quality("docx"),
     }
 
 

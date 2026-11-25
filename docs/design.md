@@ -296,7 +296,9 @@ class TextBlock:
 ```json
 {
   "status": "ok | review | abstain | unknown",
-  "reasons": ["low_confidence", "low_row_density", "needs_review", "image_table_review_policy"],
+  "reasons": ["low_confidence", "low_row_density", "needs_review", "image_table_review_policy",
+              "structured_source", "low_header_coverage", "inconsistent_columns",
+              "low_fill_rate", "low_label_coverage"],
   "confidence": 0.792,
   "strategy": "box",
   "coverage": 0.93,
@@ -309,7 +311,14 @@ class TextBlock:
   图片表**默认 review**；只有 `confidence >= 0.9` 且 `row_density >= 0.6` 且无 `needs_review`
   才为 `ok`；`confidence < 0.3` 或空 grid 为 `abstain`；其余为 `review`
   （reason `image_table_review_policy`）。
-- PDF/DOCX/Excel/HTML/CSV/Markdown 暂无质量信号，标为 `unknown`，不伪造 `ok`。
+- 结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）直接读取源网格，没有重建步骤，
+  标为 `ok` + `structured_source`；`ok` 表示“网格就是源网格”，不代表源数据真实。
+- 原生 PDF 表格由词坐标重建，用四个信号判断：`header_coverage`、`row_consistency`、
+  `fill_rate`、`label_coverage`。任一低于阈值（0.8 / 0.9 / 0.5 / 0.8）即为 `review`，
+  reason 为对应的 `low_header_coverage` / `inconsistent_columns` / `low_fill_rate` /
+  `low_label_coverage`；`confidence` 取四项最小值，`row_density` 为填充率。
+- 扫描版 PDF 不产生表格块（OCR 页面只保留文本），因此没有表格质量状态。
+- 旧索引的 PDF 表格没有存储信号，仍为 `unknown`；重新索引后生效。
 - `citation.location.table_quality` 暴露给 agent；`lookup_facts` 返回 `review_required` 和
   `table_quality`。`review` 仍返回 facts 但要求核对原文；`abstain` 默认不返回 facts，
   `include_abstain=true` 可诊断。旧 facts 行为 NULL，视为 unknown。

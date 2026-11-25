@@ -6,6 +6,7 @@ from knowmcp.table_quality import (
     facts_warning_for,
     quality_for_metadata,
     quality_from_grid,
+    quality_from_pdf_signals,
     review_required,
     unknown_quality,
     warning_for_quality,
@@ -120,6 +121,47 @@ def test_quality_for_metadata_table_is_unknown() -> None:
 def test_quality_for_metadata_existing_wins() -> None:
     existing = {"status": "ok", "reasons": [], "source": "manual"}
     assert quality_for_metadata({"table_quality": existing}) is existing
+
+
+def test_quality_for_metadata_structured_source_is_ok() -> None:
+    for source in ("csv", "tsv", "markdown", "html", "xlsx", "xls", "docx"):
+        quality = quality_for_metadata({"kind": "table", "table_source": source})
+        assert quality is not None
+        assert quality["status"] == "ok"
+        assert quality["source"] == source
+        assert quality["reasons"] == ["structured_source"]
+
+
+def test_quality_from_pdf_signals_clean_is_ok() -> None:
+    quality = quality_from_pdf_signals(
+        header_coverage=1.0,
+        row_consistency=1.0,
+        fill_rate=0.9,
+        label_coverage=1.0,
+    )
+    assert quality["status"] == "ok"
+    assert quality["reasons"] == []
+    assert quality["source"] == "pdf"
+    assert quality["row_density"] == 0.9
+    assert review_required(quality) is False
+
+
+def test_quality_from_pdf_signals_lists_failures() -> None:
+    quality = quality_from_pdf_signals(
+        header_coverage=0.5,
+        row_consistency=0.7,
+        fill_rate=0.3,
+        label_coverage=0.2,
+    )
+    assert quality["status"] == "review"
+    assert quality["reasons"] == [
+        "low_header_coverage",
+        "inconsistent_columns",
+        "low_fill_rate",
+        "low_label_coverage",
+    ]
+    assert quality["confidence"] == 0.2
+    assert review_required(quality) is True
 
 
 def test_quality_for_metadata_non_table_is_none() -> None:

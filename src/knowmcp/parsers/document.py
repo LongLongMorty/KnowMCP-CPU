@@ -10,6 +10,7 @@ from ..models import ContentType
 from ..ocr.base import OcrEngine
 from ..ocr.layout import filter_lines, reconstruct_rows
 from ..quality import assess_text
+from ..table_quality import quality_from_pdf_signals
 from .base import Parser, TextBlock, image_worth_ocr
 from .table_context import (
     TableContext,
@@ -299,6 +300,9 @@ class DocumentParser(Parser):
                             "table_header_rows": table.header_rows,
                             "table_columns": table.n_cols,
                             "table_rows": [0, len(table.rows)],
+                            "table_quality": quality_from_pdf_signals(
+                                **table.quality_signals()
+                            ),
                         }
                         # Units/currency stated elsewhere on the page still apply.
                         if context_dict is not None:

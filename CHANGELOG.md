@@ -16,6 +16,10 @@
   `value_num` 默认为 `null`、`suppressed=true`，payload 顶部带 `warning`，要求先用
   `search` / `read_context` 核对原文；`include_review=true` 才返回原始值。实测仅加 warning
   时 9/10 仍直接引用错误值，因此改为默认扣留数字。
+- **非图片表格质量信号**：结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）标为 `ok`
+  （`structured_source`）；原生 PDF 表格按 `header_coverage`/`row_consistency`/`fill_rate`/
+  `label_coverage` 判 `ok`/`review`，不再一律 `unknown`。扫描版 PDF 不产表格块；
+  旧索引 PDF 表格仍为 `unknown`，重新索引后生效。
 - **统一表格契约**：PDF / DOCX / Excel / CSV/TSV / HTML / Markdown 的表格统一为 `kind=table` +
   `table_source` + Markdown 表头；分块器按 `table_rows` 偏移重复表头；facts 增加
   `table_id/table_source/sheet`，`citation.location` 暴露新字段。旧 `pdf_table/table/sheet`
