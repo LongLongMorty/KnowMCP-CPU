@@ -1197,7 +1197,7 @@ function renderResults(data) {
       <div class="meta">${esc(citationText(r))}${qualityBadge(r)}${r.indexed_at ? " · 入库 " + esc(r.indexed_at) : ""}</div>
       <pre>${esc(r.text.slice(0, 600))}</pre>
       <details><summary>展开返回片段全文${r.truncated ? "（返回内容已截断）" : ""}</summary><pre>${esc(r.text)}</pre></details>
-      <details><summary>检索详情</summary><span>实际模式 ${esc(data.effective_mode || r.matched_by)} · score ${Number(r.score).toFixed(3)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}</span></details>
+      <details><summary>检索详情</summary><span>实际模式 ${esc(data.effective_mode || r.matched_by)} · score ${Number(r.score).toFixed(3)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}${esc(regionText(r))}</span></details>
       <div class="row" style="margin:6px 0 0">
         <button type="button" data-copy>复制引用</button>
         <button type="button" data-context>读取相邻上下文</button>
@@ -1235,6 +1235,14 @@ function labelText(value, limit) {
 function tableQuality(result) {
   const loc = (result.citation && result.citation.location) || {};
   return loc.table_quality || null;
+}
+
+function regionText(result) {
+  const loc = (result.citation && result.citation.location) || {};
+  if (!loc.table_bbox) return "";
+  const [x0, y0, x1, y1] = loc.table_bbox;
+  const size = loc.image_size ? " / 原图 " + loc.image_size[0] + "×" + loc.image_size[1] : "";
+  return " · 区域 " + Math.round(x0) + "," + Math.round(y0) + "–" + Math.round(x1) + "," + Math.round(y1) + size;
 }
 
 function qualityBadge(result) {

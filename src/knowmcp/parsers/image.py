@@ -68,6 +68,13 @@ class ImageParser(Parser):
             grid = None
         if grid is not None and grid.n_rows <= 200 and grid.n_cols <= 30:
             metadata["table_grid"] = grid.to_dict(path.stem, path.name)
+            if grid.bbox is not None:
+                metadata["table_bbox"] = [round(value, 1) for value in grid.bbox]
+            if grid.image_size is not None:
+                metadata["image_size"] = [
+                    int(grid.image_size[0]),
+                    int(grid.image_size[1]),
+                ]
         return [TextBlock(text=text, metadata=metadata)]
 
     def _worth_ocr(self, path: Path) -> bool:

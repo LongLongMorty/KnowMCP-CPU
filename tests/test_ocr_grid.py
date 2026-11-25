@@ -225,3 +225,8 @@ def test_image_parser_attaches_table_grid(tmp_path) -> None:
     assert grid is not None
     assert (grid["n_rows"], grid["n_cols"]) == (2, 2)
     assert {cell["value"] for cell in grid["cells"]} == {"A", "B", "1", "2"}
+    # Region in original-image pixels, plus the size needed to crop it.
+    assert grid["bbox"] == [10.0, 10.0, 180.0, 75.0]
+    assert grid["image_size"] == [300, 200]
+    assert blocks[0].metadata["table_bbox"] == [10.0, 10.0, 180.0, 75.0]
+    assert blocks[0].metadata["image_size"] == [300, 200]

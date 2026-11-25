@@ -16,6 +16,9 @@
   `value_num` 默认为 `null`、`suppressed=true`，payload 顶部带 `warning`，要求先用
   `search` / `read_context` 核对原文；`include_review=true` 才返回原始值。实测仅加 warning
   时 9/10 仍直接引用错误值，因此改为默认扣留数字。
+- **图片表区域定位**：图片表 chunk 增加 `table_bbox`（原图像素坐标 `[x0,y0,x1,y1]`）和
+  `image_size`，随 `citation.location` 暴露给 `search` / `read_context`，客户端可据此裁剪原图；
+  控制台“检索详情”显示区域坐标。
 - **控制台展示表格质量**：搜索结果与上下文引用行增加 `表格需复核` / `表格不可用` 徽标
   （hover 显示 reasons），并显示 `table_id` 与行列标签，便于人工定位原始证据。
 - **非图片表格质量信号**：结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）标为 `ok`

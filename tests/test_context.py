@@ -154,3 +154,20 @@ def test_citation_derives_image_table_quality_from_old_metadata():
     assert quality["status"] == "review"
     assert quality["reasons"] == ["image_table_review_policy", "low_row_density"]
     assert quality["source"] == "image_grid"
+
+
+def test_citation_location_exposes_image_table_bbox():
+    from knowmcp.models import ContentType, SearchResult
+
+    result = SearchResult(
+        id="c4", text="t", score=1.0, collection="c", source_path="table.png",
+        relative_path="table.png", content_type=ContentType.IMAGE, chunk_index=0,
+        metadata={
+            "kind": "image",
+            "table_bbox": [10.0, 20.0, 300.0, 400.0],
+            "image_size": [640, 480],
+        },
+    )
+    location = result.citation["location"]
+    assert location["table_bbox"] == [10.0, 20.0, 300.0, 400.0]
+    assert location["image_size"] == [640, 480]

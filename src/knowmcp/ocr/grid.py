@@ -50,9 +50,13 @@ class TableGrid:
     # Diagnostic only: grid rows / OCR text bands.  It does NOT enter
     # ``confidence`` because multi-line cards look the same as merged rows.
     row_density: float = 0.0
+    # Table region in original-image pixels (x0, y0, x1, y1), plus the image
+    # size so a client can crop or draw the region without opening the file.
+    bbox: tuple[float, float, float, float] | None = None
+    image_size: tuple[int, int] | None = None
 
     def to_dict(self, table_id: str, file: str) -> dict:
-        return {
+        payload: dict = {
             "table_id": table_id,
             "file": file,
             "n_rows": self.n_rows,
@@ -76,6 +80,11 @@ class TableGrid:
                 for cell in self.cells
             ],
         }
+        if self.bbox is not None:
+            payload["bbox"] = [round(value, 1) for value in self.bbox]
+        if self.image_size is not None:
+            payload["image_size"] = [int(self.image_size[0]), int(self.image_size[1])]
+        return payload
 
 
 def _scale_lines(lines: Sequence[OcrLine], scale: float) -> list[OcrLine]:
@@ -858,4 +867,20 @@ def parse_grid(
     chosen.row_density = (
         min(chosen.n_rows, bands) / max(chosen.n_rows, bands) if bands else 0.0
     )
+    boxes = [line.box for line in scaled if line.has_geometry]
+    if boxes:
+        chosen.bbox = (
+            min(box[0] for box in boxes),
+            min(box[1] for box in boxes),
+            max(box[2] for box in boxes),
+            max(box[3] for box in boxes),
+        )
+    if image_path is not None:
+        try:
+            from PIL import Image
+
+            with Image.open(image_path) as image:
+                chosen.image_size = image.size
+        except Exception:  # noqa: BLE001
+            chosen.image_size = None
     return chosen

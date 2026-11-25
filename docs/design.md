@@ -287,6 +287,9 @@ class TextBlock:
 - `table_rows`：block/chunk 的数据行范围（左闭右开）
 - `row_labels` / `col_labels`：chunk 级行列标签
 - `table_context`：单位/币种/脚注等可选结构化上下文
+- `table_bbox` / `image_size`（图片表）：表格区域在原图中的像素坐标 `[x0, y0, x1, y1]`
+  与原图 `[width, height]`，随 `citation.location` 暴露给 `search` / `read_context`，
+  客户端可据此裁剪原图；`table_grid.bbox` 保存同一区域
 
 旧索引里的 `pdf_table/table/sheet` 通过 `is_table_metadata()` 兼容读取；新字段只对重新解析的文档生效，
 不自动重建。DOCX/Excel 的章节/工作表上下文放 `table_lead`，不再作为正文前缀。
