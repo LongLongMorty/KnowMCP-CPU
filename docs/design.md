@@ -322,6 +322,8 @@ class TextBlock:
 - `citation.location.table_quality` 暴露给 agent；`lookup_facts` 返回 `review_required` 和
   `table_quality`。`review` 仍返回 facts 但要求核对原文；`abstain` 默认不返回 facts，
   `include_abstain=true` 可诊断。旧 facts 行为 NULL，视为 unknown。
+- **控制台可见**：搜索结果与上下文的引用行显示 `表格需复核` / `表格不可用` 徽标
+  （hover 显示 reasons），并附带 `table_id` 与行列标签，人工复核不再需要自己拼元数据。
 - **文本级强制**：`search` / `search_across` 返回 `review` / `abstain` 表格时，会把
   `REVIEW_WARNING` 前置到 `result.text`，要求先核对 raw OCR 再引用数字。只放 metadata
   不够——受控实验里 reader 在 metadata 条件下 3/20 答对，在文本条件下 20/20 答对。

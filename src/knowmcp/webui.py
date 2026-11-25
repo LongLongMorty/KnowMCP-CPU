@@ -488,6 +488,8 @@ INDEX_HTML = """<!doctype html>
   .badge { margin-left: auto; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--bd); }
   .badge.ok { color: #1a7f37; border-color: #1a7f3755; }
   .badge.bad { color: #d33; border-color: #d33555; }
+  .qbadge { display: inline-block; margin-left: 6px; font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid #d9822b88; color: #b26a00; vertical-align: 1px; cursor: help; }
+  .qbadge.bad { border-color: #d3355588; color: #d33; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--bd); }
   th { font-weight: 600; opacity: .65; }
@@ -1192,7 +1194,7 @@ function renderResults(data) {
     return;
   }
   $("results").innerHTML = summary + data.results.map((r) => `<div class="res">
-      <div class="meta">${esc(citationText(r))}${r.indexed_at ? " · 入库 " + esc(r.indexed_at) : ""}</div>
+      <div class="meta">${esc(citationText(r))}${qualityBadge(r)}${r.indexed_at ? " · 入库 " + esc(r.indexed_at) : ""}</div>
       <pre>${esc(r.text.slice(0, 600))}</pre>
       <details><summary>展开返回片段全文${r.truncated ? "（返回内容已截断）" : ""}</summary><pre>${esc(r.text)}</pre></details>
       <details><summary>检索详情</summary><span>实际模式 ${esc(data.effective_mode || r.matched_by)} · score ${Number(r.score).toFixed(3)}${r.rerank_score != null ? " · rerank " + Number(r.rerank_score).toFixed(3) : ""}</span></details>
@@ -1213,7 +1215,7 @@ function renderResults(data) {
       const target = row.querySelector(".context"); target.textContent = "正在读取上下文…";
       try {
         const context = await api("/api/context?collection=" + encodeURIComponent(r.collection) + "&chunk_id=" + encodeURIComponent(r.id));
-        target.innerHTML = context.status === "not_found" ? "片段已更新或删除，请重新搜索。" : context.results.map((item) => `<div class="meta">${esc(citationText(item))}</div><pre>${esc(item.text)}</pre>`).join("") + (context.truncated ? '<div class="muted">上下文达到字符预算，部分内容已截断。</div>' : "");
+        target.innerHTML = context.status === "not_found" ? "片段已更新或删除，请重新搜索。" : context.results.map((item) => `<div class="meta">${esc(citationText(item))}${qualityBadge(item)}</div><pre>${esc(item.text)}</pre>`).join("") + (context.truncated ? '<div class="muted">上下文达到字符预算，部分内容已截断。</div>' : "");
       } catch (err) { target.textContent = err.message; }
     };
   });
@@ -1223,11 +1225,40 @@ function clearResults() {
   $("results").innerHTML = "";
 }
 
+function labelText(value, limit) {
+  if (!value) return "";
+  const items = Array.isArray(value) ? value : [value];
+  const shown = items.slice(0, limit).join(" / ");
+  return items.length > limit ? shown + " …" : shown;
+}
+
+function tableQuality(result) {
+  const loc = (result.citation && result.citation.location) || {};
+  return loc.table_quality || null;
+}
+
+function qualityBadge(result) {
+  const q = tableQuality(result);
+  if (!q) return "";
+  const why = (q.reasons || []).join(", ");
+  if (q.status === "review") {
+    return `<span class="qbadge" title="${esc("需要核对原始证据" + (why ? "：" + why : ""))}">表格需复核</span>`;
+  }
+  if (q.status === "abstain") {
+    return `<span class="qbadge bad" title="${esc("解析不可靠，默认不返回 facts" + (why ? "：" + why : ""))}">表格不可用</span>`;
+  }
+  return "";
+}
+
 function citationText(result) {
   const citation = result.citation || {};
   const loc = citation.location || {};
   let position = loc.page != null ? `第 ${loc.page} 页` : loc.slide != null ? `第 ${loc.slide} 张幻灯片` : loc.start_line != null ? `第 ${loc.start_line}${loc.end_line != null && loc.end_line !== loc.start_line ? "–" + loc.end_line : ""} 行` : loc.heading || "";
   if (loc.sheet) position = `工作表 ${loc.sheet} · ` + position;
+  if (loc.table_id) position = (position ? position + " · " : "") + "表格 " + loc.table_id;
+  const rows = labelText(loc.row_labels, 3), cols = labelText(loc.col_labels, 3);
+  if (rows) position += (position ? " · " : "") + "行 " + rows;
+  if (cols) position += (position ? " · " : "") + "列 " + cols;
   return (citation.relative_path || result.relative_path) + (position ? " · " + position : "");
 }
 
