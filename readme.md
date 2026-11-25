@@ -166,7 +166,7 @@ python test_cpu.py
 
 | Tool | 说明 |
 |---|---|
-| `search` | 检索片段，返回 `{count, effective_mode, truncated, results[]}`（含来源、分数、命中方式、重排分、`citation`，以及 `modified_at`/`indexed_at`）；`effective_mode` 会如实反映（如默认 small 无 sparse 时 hybrid 实为 dense）；支持 `filter` 表达式与 `rerank`；`citation.location` 包含 `page/slide/sheet/heading/start_line/end_line` 及表格的 `table_id/table_source/table_index/row_labels/col_labels/table_quality`，图片表另有 `table_bbox/image_size`；`review/abstain` 表格的 `text` 前会插入 `REVIEW_WARNING` 核对提示 |
+| `search` | 检索片段，返回 `{count, effective_mode, truncated, results[]}`（含来源、分数、命中方式、重排分、`citation`，以及 `modified_at`/`indexed_at`）；`effective_mode` 会如实反映（如默认 small 无 sparse 时 hybrid 实为 dense）；支持 `filter` 表达式与 `rerank`；`citation.location` 包含 `page/slide/sheet/heading/start_line/end_line` 及表格的 `table_id/table_source/table_index/row_labels/col_labels/table_quality`，图片表另有 `table_bbox/image_size`；`citation.quote`/`quote_span` 返回与查询最匹配的句子或表格行及其在 `text` 中的字符区间；`review/abstain` 表格的 `text` 前会插入 `REVIEW_WARNING` 核对提示 |
 | `lookup_facts` | 按行列标签查询表格单元格（trigram FTS + 标签标准化），覆盖 PDF/DOCX/Excel/CSV/HTML/Markdown 的 `kind=table` chunk；返回匹配的单元格值、位置（page/table_index/table_id/table_source/sheet/row_index/row_label/col_label）、`table_quality`、`review_required` 及 chunk_id；`review`/`abstain` 的 `value` 默认不返回（`value=null`、`suppressed=true`），payload 顶部带 `warning`，要求先用 `search`/`read_context` 核对原文，`include_review=true` 才返回原始值；`abstain` 默认过滤，`include_abstain=true` 可诊断；支持模糊匹配（如"1年以内"匹配"1 年以内"） |
 | `search_across` | 跨多个集合检索并合并结果 |
 | `read_context` | 按搜索结果 `id` 读取完整片段及同文档、同版本的相邻块；支持前后块数与字符预算，结果携带结构化 `citation` |

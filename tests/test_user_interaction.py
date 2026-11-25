@@ -83,7 +83,13 @@ def test_rest_description_context_and_mode(app):
             assert result["effective_mode"] == "dense"
             chunk = result["results"][0]
             context = client.get("/api/context", params={"collection": "courses", "chunk_id": chunk["id"]}).json()
-            assert context["results"][0]["citation"] == chunk["citation"]
+            # The quote is query-specific; context has no query.
+            search_citation = dict(chunk["citation"])
+            context_citation = dict(context["results"][0]["citation"])
+            for payload in (search_citation, context_citation):
+                payload.pop("quote", None)
+                payload.pop("quote_span", None)
+            assert context_citation == search_citation
             assert client.get("/api/context", params={"before": "99"}).status_code == 400
     finally:
         tasks.close()

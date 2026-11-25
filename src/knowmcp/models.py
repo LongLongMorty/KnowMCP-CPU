@@ -115,6 +115,11 @@ class SearchResult(BaseModel):
     # agent prefer newer sources when documents disagree.
     modified_at: str | None = None
     indexed_at: str | None = None
+    # Query-time evidence span: the sentence/row inside ``text`` that best
+    # matches the query.  Offsets are relative to ``text``.
+    quote: str | None = None
+    quote_start: int | None = None
+    quote_end: int | None = None
 
 
     @computed_field
@@ -136,6 +141,9 @@ class SearchResult(BaseModel):
             quality = quality_for_metadata(self.metadata)
         if quality is not None:
             cit["location"]["table_quality"] = quality
+        if self.quote:
+            cit["quote"] = self.quote
+            cit["quote_span"] = [self.quote_start, self.quote_end]
         if "precedence" in self.metadata:
             cit["precedence"] = self.metadata["precedence"]
         if "accounting_scope" in self.metadata:

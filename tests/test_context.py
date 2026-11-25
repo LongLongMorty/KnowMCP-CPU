@@ -82,7 +82,13 @@ async def test_mcp_context_tool(app, monkeypatch):
     citation = result["results"][0]["citation"]
     context = await server.read_context("a", citation["chunk_id"])
     assert context["status"] == "ok"
-    assert context["results"][0]["citation"] == citation
+    # The quote is query-specific; read_context has no query.
+    search_citation = dict(citation)
+    context_citation = dict(context["results"][0]["citation"])
+    for payload in (search_citation, context_citation):
+        payload.pop("quote", None)
+        payload.pop("quote_span", None)
+    assert context_citation == search_citation
     tools = await server.mcp.list_tools()
     assert "read_context" in {tool.name for tool in tools}
 
@@ -154,6 +160,19 @@ def test_citation_derives_image_table_quality_from_old_metadata():
     assert quality["status"] == "review"
     assert quality["reasons"] == ["image_table_review_policy", "low_row_density"]
     assert quality["source"] == "image_grid"
+
+
+def test_citation_exposes_quote_span():
+    from knowmcp.models import ContentType, SearchResult
+
+    result = SearchResult(
+        id="q1", text="text with 收入 100", score=1.0, collection="c",
+        source_path="a.md", relative_path="a.md",
+        content_type=ContentType.DOCUMENT, chunk_index=0,
+        quote="收入 100", quote_start=10, quote_end=18,
+    )
+    assert result.citation["quote"] == "收入 100"
+    assert result.citation["quote_span"] == [10, 18]
 
 
 def test_citation_location_exposes_image_table_bbox():

@@ -9,6 +9,7 @@ from ..embeddings.base import EmbeddingProvider
 from ..filters import merge_filters, parse_filter_expr
 from ..indexing.precedence import has_override_cue
 from ..models import ContentType, SearchFilter, SearchResult
+from ..quotes import select_quote
 from ..rerank import NoopReranker, Reranker
 from ..vectorstore.base import SearchMode, VectorStore
 
@@ -179,7 +180,8 @@ class RetrievalService:
             ranked = sorted(results, key=lambda r: r.score, reverse=True)
         ranked = self._limit_per_source(self._dedup(ranked))
         ranked = self._reserve_clue_slots(ranked, limit)
-        return self._apply_budget(ranked[:limit])
+        results = self._apply_budget(ranked[:limit])
+        return self._attach_quotes(results, query)
 
     def search_many(
         self,
@@ -213,7 +215,18 @@ class RetrievalService:
         else:
             ranked = sorted(merged, key=lambda result: result.score, reverse=True)
         ranked = self._limit_per_source(self._dedup(ranked))
-        return self._apply_budget(ranked[:limit])
+        results = self._apply_budget(ranked[:limit])
+        return self._attach_quotes(results, query)
+
+    def _attach_quotes(
+        self, results: list[SearchResult], query: str
+    ) -> list[SearchResult]:
+        """Set the best query-matching span on each result."""
+        for result in results:
+            picked = select_quote(result.text, query)
+            if picked is not None:
+                result.quote, result.quote_start, result.quote_end = picked
+        return results
 
     def _dedup(self, results: list[SearchResult]) -> list[SearchResult]:
         """Drop duplicate chunks (same text), keeping the highest-ranked one."""

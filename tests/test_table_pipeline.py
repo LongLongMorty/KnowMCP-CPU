@@ -85,6 +85,9 @@ def test_markdown_and_csv_tables_reach_facts_and_citation(app, tmp_path):
     )
     assert table_results[0].metadata["table_quality"]["status"] == "ok"
     assert table_results[0].citation["location"]["table_quality"]["status"] == "ok"
+    assert table_results[0].quote
+    assert "收入" in table_results[0].quote
+    assert table_results[0].citation["quote"] == table_results[0].quote
 
     context = app.store.read_context_by_parent("tables", table_results[0].id)
     assert context

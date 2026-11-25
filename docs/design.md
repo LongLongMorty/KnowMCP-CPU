@@ -571,6 +571,8 @@ source!=build.log AND path~src/**/*.py
 
 `citation` 在结果序列化时生成，包含 chunk_id、集合、路径、已有位置元数据及时间，不新增数据库列。片段 ID 对相同内容版本稳定；版本更新后旧 ID 可能失效。
 
+`search` / `search_across` 还会在 `citation` 里返回**查询相关引文**：`quote` 是 chunk 内与 query 词面最匹配的句子/表格行，`quote_span` 是它在 `text` 中的字符区间。选择在查询时完成（`quotes.select_quote`），不需要重建索引；CJK 按二元组匹配，Markdown 表头行降权，`read_context` 没有 query 因而没有 quote。这是“证据在哪一句”，与 `location` 的“证据在哪一页/表”互补。
+
 `RetrievalService.read_context` 接受 before/after 各 0–5 块、max_chars 1–12000，并受全局字符预算约束。中心块优先，然后取最近邻居，最后按 chunk_index 排序；必要时截断并标记 truncated。SQLite 持锁按 collection/source_path/file_hash 限定读取；Qdrant retrieve 中心块后 scroll 同来源同版本邻居，两步不是原子快照。中心块消失时返回 not_found；重新搜索后再读取。MCP 工具与 REST GET /api/context 共用读取服务。
 
 TaskManager 默认单 worker，共享于 MCP、Web、监听与同步；构造时可传 state_path，默认单例使用数据目录 tasks.json。状态保留 queued/running/done/error，增加 interrupted。done 后必须看 outcome=success/partial_success/failed 及 summary.errors；result 保留原始结果。poll_after_seconds 在活动任务为 2、终态为 0。elapsed_seconds 是执行耗时，未开始任务显示等待耗时。
