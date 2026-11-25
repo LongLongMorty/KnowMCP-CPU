@@ -203,11 +203,18 @@ class PdfTable:
         fill_rate = filled / total if total else 0.0
         labelled = sum(1 for row in rows if any(v and not is_amount(v) for v in row))
         label_coverage = labelled / len(rows) if rows else 0.0
+        filled_headers = [h for h in self.header if h]
         return {
             "header_coverage": header_coverage,
             "row_consistency": row_consistency,
             "fill_rate": fill_rate,
             "label_coverage": label_coverage,
+            "header_max_chars": max((len(h) for h in self.header), default=0),
+            "header_unique": len(filled_headers) == len(set(filled_headers)),
+            "max_cell_chars": max(
+                (len(value) for row in rows for value in row), default=0
+            ),
+            "n_rows": len(rows),
         }
 
     def cells(self):

@@ -35,6 +35,13 @@ PDF_ROW_CONSISTENCY = 0.9
 PDF_FILL_RATE = 0.5
 PDF_LABEL_COVERAGE = 0.8
 
+# ok is only for the narrow clean case validated on the 37-table check:
+# short unique headers, at least three rows, dense cells and no long text.
+PDF_OK_FILL_RATE = 0.8
+PDF_MAX_CELL_CHARS = 80
+PDF_HEADER_MAX_CHARS = 24
+PDF_MIN_ROWS = 3
+
 
 def _as_float(value: Any) -> float | None:
     try:
@@ -167,15 +174,20 @@ def quality_from_pdf_signals(
     row_consistency: float,
     fill_rate: float,
     label_coverage: float,
+    header_max_chars: int = 0,
+    header_unique: bool = True,
+    max_cell_chars: int = 0,
+    n_rows: int = 0,
 ) -> dict[str, Any]:
     """Quality for a native-PDF table rebuilt from word coordinates.
 
-    Always ``review``.  A 41-table check found clean-looking signals on grids
-    whose rows had been merged (077, 060, 063), so word-coordinate
-    reconstruction is not trusted blindly.  The signals below only decide which
-    diagnostic reasons to report, plus ``confidence``.
+    ``ok`` only when every signal is clean *and* headers are short and unique,
+    the table has at least three rows and no cell is long.  That narrow rule was
+    validated on 37 tables after the row-merge fix: 7 clean financial tables
+    qualified, while the garbled ones (077/060/063, absorbed header rows) were
+    excluded.  Everything else is ``review`` with diagnostic reasons.
     """
-    reasons: list[str] = ["pdf_table_review_policy"]
+    reasons: list[str] = []
     if header_coverage < PDF_HEADER_COVERAGE:
         reasons.append("low_header_coverage")
     if row_consistency < PDF_ROW_CONSISTENCY:
@@ -184,9 +196,25 @@ def quality_from_pdf_signals(
         reasons.append("low_fill_rate")
     if label_coverage < PDF_LABEL_COVERAGE:
         reasons.append("low_label_coverage")
+    if max_cell_chars > PDF_MAX_CELL_CHARS:
+        reasons.append("long_cell")
+    if header_max_chars > PDF_HEADER_MAX_CHARS:
+        reasons.append("long_header")
+    if not header_unique:
+        reasons.append("duplicate_headers")
+    if n_rows < PDF_MIN_ROWS:
+        reasons.append("too_few_rows")
+
+    ok = (
+        not reasons
+        and header_coverage >= 1.0
+        and row_consistency >= 1.0
+        and fill_rate >= PDF_OK_FILL_RATE
+        and label_coverage >= 1.0
+    )
     return _quality(
-        status="review",
-        reasons=reasons,
+        status="ok" if ok else "review",
+        reasons=[] if ok else ["pdf_table_review_policy", *reasons],
         confidence=round(
             min(header_coverage, row_consistency, fill_rate, label_coverage), 3
         ),

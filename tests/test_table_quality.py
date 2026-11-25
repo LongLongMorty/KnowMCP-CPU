@@ -163,20 +163,43 @@ def test_quality_for_metadata_structured_source_is_ok() -> None:
         assert quality["reasons"] == ["structured_source"]
 
 
-def test_quality_from_pdf_signals_is_never_ok() -> None:
-    # Even perfect-looking signals stay review: 41 PDF tables showed clean
-    # signals on grids whose source rows had been merged.
-    quality = quality_from_pdf_signals(
+def _clean_pdf_signals(**overrides) -> dict:
+    values = dict(
         header_coverage=1.0,
         row_consistency=1.0,
         fill_rate=0.9,
         label_coverage=1.0,
+        header_max_chars=10,
+        header_unique=True,
+        max_cell_chars=20,
+        n_rows=5,
     )
-    assert quality["status"] == "review"
-    assert quality["reasons"] == ["pdf_table_review_policy"]
+    values.update(overrides)
+    return values
+
+
+def test_quality_from_pdf_signals_clean_is_ok() -> None:
+    # Validated on 37 tables after the row-merge fix: only short, unique
+    # headers, >=3 rows and no long cells qualify.
+    quality = quality_from_pdf_signals(**_clean_pdf_signals())
+    assert quality["status"] == "ok"
+    assert quality["reasons"] == []
     assert quality["source"] == "pdf"
     assert quality["row_density"] == 0.9
-    assert review_required(quality) is True
+    assert review_required(quality) is False
+
+
+def test_quality_from_pdf_signals_structural_defects_review() -> None:
+    for overrides, reason in (
+        ({"max_cell_chars": 200}, "long_cell"),
+        ({"header_max_chars": 60}, "long_header"),
+        ({"header_unique": False}, "duplicate_headers"),
+        ({"n_rows": 2}, "too_few_rows"),
+        ({"fill_rate": 0.6}, "pdf_table_review_policy"),
+    ):
+        quality = quality_from_pdf_signals(**_clean_pdf_signals(**overrides))
+        assert quality["status"] == "review"
+        assert reason in quality["reasons"]
 
 
 def test_quality_from_pdf_signals_lists_failures() -> None:
@@ -185,6 +208,10 @@ def test_quality_from_pdf_signals_lists_failures() -> None:
         row_consistency=0.7,
         fill_rate=0.3,
         label_coverage=0.2,
+        header_max_chars=60,
+        header_unique=False,
+        max_cell_chars=200,
+        n_rows=2,
     )
     assert quality["status"] == "review"
     assert quality["reasons"] == [
@@ -193,6 +220,10 @@ def test_quality_from_pdf_signals_lists_failures() -> None:
         "inconsistent_columns",
         "low_fill_rate",
         "low_label_coverage",
+        "long_cell",
+        "long_header",
+        "duplicate_headers",
+        "too_few_rows",
     ]
     assert quality["confidence"] == 0.2
     assert review_required(quality) is True
