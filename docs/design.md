@@ -583,6 +583,8 @@ source!=build.log AND path~src/**/*.py
 
 **答案级归因**：服务端不生成答案，归因只能显式提交。`submit_answer(collection, question, answer, citations)` 校验每个 chunk 存在、可选 `quote` 出现在 chunk 文本中（NFKC + 空白折叠 + 大小写折叠），按单条 `ok` / `chunk_not_found` / `quote_mismatch` 汇总为 `ok` / `partial` / `invalid`，写入 manifest SQLite 的 `answer_audits` 表；`list_answer_audits` / `get_answer_audit` 读取。它只证明“句子在原文里”，不判断句子是否支持结论；没有调用就没有记录。
 
+**会话证据账本**：读工具（`search` / `search_across` / `search_reports` / `read_context` / `read_context_by_parent` / `read_table_source` / `lookup_facts`）把返回的 chunk_id 记入进程内 `EvidenceLedger`，按 MCP 连接（`id(ctx.session)`）隔离，每个会话上限 500 条、TTL 2 小时。`submit_answer` 额外要求引用是本次会话检索过的 chunk，否则单条状态为 `not_retrieved`。直接调用没有 `Context` 时跳过子集校验并标 `session_unavailable`。账本不跨进程、不跨重启，也不证明证据支持结论。
+
 `RetrievalService.read_context` 接受 before/after 各 0–5 块、max_chars 1–12000，并受全局字符预算约束。中心块优先，然后取最近邻居，最后按 chunk_index 排序；必要时截断并标记 truncated。SQLite 持锁按 collection/source_path/file_hash 限定读取；Qdrant retrieve 中心块后 scroll 同来源同版本邻居，两步不是原子快照。中心块消失时返回 not_found；重新搜索后再读取。MCP 工具与 REST GET /api/context 共用读取服务。
 
 TaskManager 默认单 worker，共享于 MCP、Web、监听与同步；构造时可传 state_path，默认单例使用数据目录 tasks.json。状态保留 queued/running/done/error，增加 interrupted。done 后必须看 outcome=success/partial_success/failed 及 summary.errors；result 保留原始结果。poll_after_seconds 在活动任务为 2、终态为 0。elapsed_seconds 是执行耗时，未开始任务显示等待耗时。

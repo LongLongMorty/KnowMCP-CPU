@@ -15,6 +15,7 @@ from typing import Any
 
 from ..indexing.state import IndexState
 from ..vectorstore.base import VectorStore
+from .ledger import EvidenceLedger
 
 MAX_CITATIONS = 50
 
@@ -26,9 +27,15 @@ def _normalize(text: str) -> str:
 class AnswerAuditService:
     """Validate and persist answer citations."""
 
-    def __init__(self, state: IndexState, store: VectorStore) -> None:
+    def __init__(
+        self,
+        state: IndexState,
+        store: VectorStore,
+        ledger: EvidenceLedger | None = None,
+    ) -> None:
         self._state = state
         self._store = store
+        self._ledger = ledger or EvidenceLedger()
 
     def submit(
         self,
@@ -36,14 +43,18 @@ class AnswerAuditService:
         question: str,
         answer: str,
         citations: list[Any] | None,
+        *,
+        session_key: object | None = None,
     ) -> dict:
         checked = [
-            self._check(collection, item)
+            self._check(collection, item, session_key)
             for item in self._normalize_citations(citations)
         ]
         if not checked:
             status = "invalid"
-        elif all(item["status"] == "ok" for item in checked):
+        elif all(
+            item["status"] in {"ok", "session_unavailable"} for item in checked
+        ):
             status = "ok"
         elif any(item["status"] == "ok" for item in checked):
             status = "partial"
@@ -88,16 +99,21 @@ class AnswerAuditService:
             )
         return items
 
-    def _check(self, collection: str, item: dict) -> dict:
+    def _check(
+        self, collection: str, item: dict, session_key: object | None
+    ) -> dict:
         results = self._store.read_context(collection, item["chunk_id"], 0, 0)
         if not results:
             return {**item, "status": "chunk_not_found", "source_path": None}
         result = results[0]
-        status = "ok"
-        if item["quote"]:
-            status = (
-                "ok"
-                if _normalize(item["quote"]) in _normalize(result.text)
-                else "quote_mismatch"
-            )
+        if item["quote"] and _normalize(item["quote"]) not in _normalize(
+            result.text
+        ):
+            status = "quote_mismatch"
+        elif session_key is None:
+            status = "session_unavailable"
+        elif not self._ledger.contains(session_key, item["chunk_id"]):
+            status = "not_retrieved"
+        else:
+            status = "ok"
         return {**item, "status": status, "source_path": result.relative_path}

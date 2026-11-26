@@ -30,7 +30,7 @@ KnowMCP 是**本地知识库检索服务**，通过 MCP 对外提供工具。**�
 - read_context(collection, chunk_id, before=1, after=1, max_chars=6000) —— 读取同文档同版本上下文
 - read_table_source(collection, chunk_id) —— 返回表格的 parsed Markdown 与 raw 原始词流（PDF）或 OCR 文本（图片），用于复核 review/abstain 表格
 - lookup_facts(collection, row, col, source=None, page=None, limit=20, include_abstain=false, include_review=false) —— 按行列标签查表格单元格；`review`/`abstain` 的 `value` 默认是 `null`（`suppressed=true`），必须先用 `read_table_source` / `search` 核对原文；不要为了拿数字直接传 `include_review=true`
-- submit_answer(collection, question, answer, citations) —— 提交最终答案与引用；citations 为 chunk_id 或 `{chunk_id, quote}`；返回 `ok` / `partial` / `invalid`
+- submit_answer(collection, question, answer, citations) —— 提交最终答案与引用；citations 为 chunk_id 或 `{chunk_id, quote}`；引用必须是本次会话 `search` / `read_context` 返回过的 chunk，否则为 `not_retrieved`；返回 `ok` / `partial` / `invalid`
 - list_answer_audits(collection=None, limit=20) / get_answer_audit(audit_id) —— 查询归因记录
 - task_status(task_id) —— 查看异步任务进度、结果和汇总错误
 - describe_collection(collection, description) —— 维护资料范围描述

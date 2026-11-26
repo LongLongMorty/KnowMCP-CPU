@@ -6,7 +6,7 @@ from functools import partial
 from typing import Any
 
 import anyio
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 
 from .app import get_app
 from .config import get_settings
@@ -32,6 +32,24 @@ mcp: FastMCP = FastMCP(
 
 async def _run(func, *args, **kwargs):
     return await anyio.to_thread.run_sync(partial(func, *args, **kwargs))
+
+
+def _session_key(ctx: Context | None) -> object | None:
+    """Process-local session identity; None for direct calls without MCP."""
+    if ctx is None:
+        return None
+    try:
+        return ctx.session
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _remember(ctx: Context | None, chunk_ids) -> None:
+    """Record retrieved chunk ids for answer-attribution checks."""
+    key = _session_key(ctx)
+    if key is None:
+        return
+    get_app().ledger.record(key, chunk_ids)
 
 
 def _parse_content_types(values: Sequence[str] | None) -> list[ContentType] | None:
@@ -128,6 +146,7 @@ async def search(
     path_prefix: str | None = None,
     filter: str | None = None,
     rerank: bool = True,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Search a knowledge collection and return the most relevant chunks.
 
@@ -154,6 +173,7 @@ async def search(
         filter_expr=filter,
         rerank=rerank,
     )
+    _remember(ctx, [result.id for result in results])
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
     return {
         "collection": collection,
@@ -190,19 +210,25 @@ async def refresh_reports(collection: str) -> dict:
 
 @mcp.tool()
 async def search_reports(collection: str, query: str, report_ids: list[str] | None = None,
-                         limit: int = 5, mode: str = "hybrid", rerank: bool = True) -> dict:
+                         limit: int = 5, mode: str = "hybrid", rerank: bool = True,
+                         ctx: Context | None = None) -> dict:
     """Search selected reports. Follow scope.action: clarify needs_selection/conflict;
     never answer from another year or silently fall back to unrestricted search.
     Automatic search requires a unique company, explicit fiscal year and report type.
     """
-    return await _run(get_app().reports.search, collection, query, report_ids=report_ids,
-                      limit=limit, mode=mode, rerank=rerank)
+    payload = await _run(get_app().reports.search, collection, query, report_ids=report_ids,
+                         limit=limit, mode=mode, rerank=rerank)
+    _remember(ctx, [
+        item.get("id") for item in payload.get("results", [])
+        if isinstance(item, dict)
+    ])
+    return payload
 
 
 @mcp.tool()
 async def read_context(
     collection: str, chunk_id: str, before: int = 1, after: int = 1,
-    max_chars: int = 6000,
+    max_chars: int = 6000, ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Read a search result's full indexed text and neighboring chunks.
 
@@ -212,13 +238,19 @@ async def read_context(
     chunk's citation location. This reads stored text, not arbitrary local files.
     If not_found, search again: document updates can replace chunk IDs.
     """
-    return await _run(get_app().retrieval.read_context, collection, chunk_id,
-                      before=before, after=after, max_chars=max_chars)
+    payload = await _run(get_app().retrieval.read_context, collection, chunk_id,
+                         before=before, after=after, max_chars=max_chars)
+    _remember(ctx, [
+        item.get("id") for item in payload.get("results", [])
+        if isinstance(item, dict)
+    ])
+    return payload
 
 
 @mcp.tool()
 async def read_context_by_parent(
     collection: str, chunk_id: str, max_chars: int = 6000,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Read the complete parent structural unit of a search result.
 
@@ -231,12 +263,19 @@ async def read_context_by_parent(
     rest. Content indexed before this feature falls back to one neighbor each
     side. Use result.id or citation.chunk_id.
     """
-    return await _run(get_app().retrieval.read_context_by_parent,
-                      collection, chunk_id, max_chars=max_chars)
+    payload = await _run(get_app().retrieval.read_context_by_parent,
+                         collection, chunk_id, max_chars=max_chars)
+    _remember(ctx, [
+        item.get("id") for item in payload.get("results", [])
+        if isinstance(item, dict)
+    ])
+    return payload
 
 
 @mcp.tool()
-async def read_table_source(collection: str, chunk_id: str) -> dict[str, Any]:
+async def read_table_source(
+    collection: str, chunk_id: str, ctx: Context | None = None
+) -> dict[str, Any]:
     """Return a table's parsed Markdown and the original source words.
 
     Use this when table_quality is review/abstain, or before quoting any number
@@ -249,6 +288,7 @@ async def read_table_source(collection: str, chunk_id: str) -> dict[str, Any]:
     results = await _run(get_app().store.read_context, collection, chunk_id, 0, 0)
     if not results:
         return {"status": "not_found", "collection": collection, "chunk_id": chunk_id}
+    _remember(ctx, [results[0].id])
     return _table_source_payload(results[0])
 
 
@@ -256,7 +296,7 @@ async def read_table_source(collection: str, chunk_id: str) -> dict[str, Any]:
 async def lookup_facts(
     collection: str, row: str, col: str, source: str | None = None,
     page: int | None = None, limit: int = 20, include_abstain: bool = False,
-    include_review: bool = False,
+    include_review: bool = False, ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Look up native-PDF table cells by row and column label (partial match).
 
@@ -285,6 +325,11 @@ async def lookup_facts(
         include_abstain=include_abstain,
         include_review=include_review,
     )
+    _remember(ctx, [
+        (item.get("citation") or {}).get("chunk_id")
+        for item in results
+        if isinstance(item, dict)
+    ])
     return _facts_payload(results)
 
 
@@ -294,6 +339,7 @@ async def submit_answer(
     question: str,
     answer: str,
     citations: list[dict[str, Any] | str] | None = None,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Record a final answer together with the evidence it used.
 
@@ -304,7 +350,8 @@ async def submit_answer(
     stored for audit and returned with per-citation status.
     """
     return await _run(
-        get_app().audit.submit, collection, question, answer, citations
+        get_app().audit.submit, collection, question, answer, citations,
+        session_key=_session_key(ctx),
     )
 
 

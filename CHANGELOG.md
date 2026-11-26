@@ -26,6 +26,9 @@
   每个 chunk 存在；可选 `quote` 经 NFKC/空白/大小写归一化后必须出现在 chunk 原文中，
   汇总为 `ok`/`partial`/`invalid` 并写入 manifest SQLite 的 `answer_audits` 表。
   归因依赖 agent 主动提交，且只校验引文存在，不做语义蕴含判断。
+- **会话证据账本**：读工具把本次 MCP 连接返回的 chunk_id 记入进程内 `EvidenceLedger`
+  （每会话 500 条 / 2 小时），`submit_answer` 要求引用是账本子集，否则 `not_retrieved`；
+  无 `Context` 的直接调用标 `session_unavailable`。账本不跨进程/重启。
 - **扫描版 PDF 表格重建**：OCR 行框先裁到表格区域（多列金额行为数据起点，向上找表头），
   再按 0.5× 行高聚类，生成矩形 Markdown 表格块（`table_source=pdf_scan`）。质量一律
   `review`，带 `table_bbox`/`page_size`/`table_raw`；facts 与 `read_table_source` 自动可用。
