@@ -289,6 +289,43 @@ async def lookup_facts(
 
 
 @mcp.tool()
+async def submit_answer(
+    collection: str,
+    question: str,
+    answer: str,
+    citations: list[dict[str, Any] | str] | None = None,
+) -> dict[str, Any]:
+    """Record a final answer together with the evidence it used.
+
+    Call this after composing an answer, before returning it to the user.
+    ``citations`` may be chunk ids or objects with ``chunk_id`` and an optional
+    ``quote``. A quote is checked against the chunk text; a fabricated quote or
+    a missing chunk makes the record ``partial`` or ``invalid``. The record is
+    stored for audit and returned with per-citation status.
+    """
+    return await _run(
+        get_app().audit.submit, collection, question, answer, citations
+    )
+
+
+@mcp.tool()
+async def list_answer_audits(
+    collection: str | None = None, limit: int = 20
+) -> dict[str, Any]:
+    """List recorded answer attributions, newest first (limit 1..100)."""
+    return await _run(get_app().audit.list, collection, limit)
+
+
+@mcp.tool()
+async def get_answer_audit(audit_id: str) -> dict[str, Any]:
+    """Return one recorded answer attribution."""
+    record = await _run(get_app().audit.get, audit_id)
+    if record is None:
+        return {"status": "not_found", "audit_id": audit_id}
+    return record
+
+
+@mcp.tool()
 async def search_across(
     collections: list[str],
     query: str,

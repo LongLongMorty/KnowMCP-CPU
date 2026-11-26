@@ -163,6 +163,18 @@ INDEX_MIGRATIONS = (
         updated_at REAL NOT NULL, PRIMARY KEY (collection, report_id),
         UNIQUE (collection, source_path)
     )"""),
+    _sql("""
+CREATE TABLE IF NOT EXISTS answer_audits (
+    id TEXT PRIMARY KEY,
+    collection TEXT NOT NULL,
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    citations TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_answer_audits_collection ON answer_audits(collection, created_at)
+"""),
 )
 VECTOR_MIGRATIONS = (
     _sql("""

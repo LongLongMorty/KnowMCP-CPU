@@ -20,6 +20,9 @@
 - **纯 CPU 运行**：默认 `BAAI/bge-small-zh-v1.5`（512 维，sentence-transformers / torch），分块 480 字符、重叠 166 字符，并复用模型 tokenizer 检查最终输入，仅对超限块二次切分。408-main 最新全量评测为 3499 块、Hit@1 0.826、R@5/R@10 0.992；建库 126.6 秒、查询平均 16.6ms（8 推理线程、OCR 缓存预置、嵌入冷缓存，不含模型加载）。完整条件见[重建评测报告](docs/token-guard-benchmark-2026-10-16.md)。质量档可切 `Qwen3-Embedding-0.6B`（GGUF/llama.cpp）；也支持 bge-base、bge-m3、harrier。`hashing` 是需显式选择的无模型调试方案，不是模型缺失时的自动语义检索回退。历史模型对照见「[检索质量实测](#检索质量实测cpu-模型选型)」。
 - **内嵌向量库**：默认 SQLite + 内存 numpy 矩阵，单文件、零依赖，10 万块检索约 9ms；需要共享或超大规模时可一行切到远程 Qdrant。
 - **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel/CSV(`.xlsx/.xls/.csv/.tsv`，Markdown 表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
+- **答案级归因**：`submit_answer` 把最终答案与引用写入 manifest SQLite 的 `answer_audits` 表；
+  可选 `quote` 归一化后校验是否在 chunk 原文中，返回 `ok`/`partial`/`invalid`；
+  `list_answer_audits` / `get_answer_audit` 可回查。归因依赖 agent 主动提交，服务端不自动捕获答案。
 - **统一表格契约 + 质量降级**：PDF / 扫描版 PDF（OCR 行几何）/ Word / Excel / CSV/TSV / HTML / Markdown 的表格统一为 `kind=table` + `table_source` + Markdown 表头，分块时表头随块重复；DOCX/Excel/HTML/CSV/Markdown 表格也进入**单元格级 facts 索引**（trigram FTS + 行列标签标准化，`lookup_facts` 可查）。原生 PDF 仍从文本层词坐标重建表格（几何聚类 + 列边界 + 表头识别），**支持多级表头分组行检测**（如"二. 累计折旧"→"本期计提"生成层级路径 `累计折旧/本期计提`）和**跨页表格分组传递**。图片表另带 `table_bbox`/`image_size`（原图像素坐标与尺寸，`read_context` 可定位到表格区域）和 `table_quality`（`ok/review/abstain/unknown`）：图片表一律 `review`（不授予 `ok`，盲测发现高置信度网格仍可能列合并），极低置信度或无法恢复 grid 的表格图为 `abstain`，非表格图片为 `unknown`；结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）直接读源网格，标为 `ok`；原生 PDF 表格默认 `review`；只有四信号全满、表头短且唯一、行数≥3、无长单元格的干净表才 `ok`（37 张验证中 7 张）。`review` 的 facts 带 `review_required` 且默认不返回值，`abstain` 默认不返回；`search` 命中 `review/abstain` 表格时会在返回文本前插入核对提示（只放 metadata 不足以让 reader 核对）；扫描版 PDF 的表格由 OCR 行框重建，质量一律 `review`，页面文本暂不扣除表格区域（同页会同时有页面文本和表格块）；旧索引的 `pdf_table/table/sheet` 仍可读，新字段需重新索引后生效。
 - **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
   （RapidOCR，ONNX Runtime + 自带模型，纯 CPU 离线）；结果按图片内容 hash 缓存（`data/ocr_cache.db`），
@@ -171,6 +174,8 @@ python test_cpu.py
 | `search_across` | 跨多个集合检索并合并结果 |
 | `read_context` | 按搜索结果 `id` 读取完整片段及同文档、同版本的相邻块；支持前后块数与字符预算，结果携带结构化 `citation` |
 | `read_table_source` | 按表格 chunk id 返回 `parsed`（索引中的 Markdown）与 `raw`（原始词流/OCR 文本，按阅读顺序、不做单元格归属），以及 `table_bbox`/`page_size`/`image_size`；用于复核 `review`/`abstain` 表格 |
+| `submit_answer` | 提交最终答案与引用（`chunk_id` 或 `{chunk_id, quote}`）；校验 chunk 存在、quote 在原文中，返回 `ok`/`partial`/`invalid` 并写入审计表 |
+| `list_answer_audits` / `get_answer_audit` | 按 collection 或 audit_id 读取答案归因记录 |
 | `describe_collection` | 更新知识库资料范围描述；list_collections / collection_stats 返回描述、资料类型及同步记录 |
 | `retry_failed` | 根据已结束任务 ID，仅重试结果中记录的可重试失败文件，返回新 task_id |
 | `index_path` | 索引入口文件/目录，增量、可 `force`；**异步返回 `task_id`**（`MCP_INDEX_ASYNC=false` 时同步返回统计） |

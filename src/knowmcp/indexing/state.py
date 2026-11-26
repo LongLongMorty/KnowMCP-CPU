@@ -11,6 +11,18 @@ from ..db_schema import INDEX_MIGRATIONS, migrate
 from ..models import ContentType
 
 
+def _answer_audit_row(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "collection": row["collection"],
+        "question": row["question"],
+        "answer": row["answer"],
+        "citations": json.loads(row["citations"]),
+        "status": row["status"],
+        "created_at": row["created_at"],
+    }
+
+
 class IndexState:
     """SQLite-backed manifest used to decide what needs (re)indexing."""
 
@@ -402,6 +414,41 @@ class IndexState:
     def clear_reports(self, collection: str) -> None:
         with self._lock, self._connection:
             self._connection.execute("DELETE FROM reports WHERE collection=?", (collection,))
+
+    def save_answer_audit(self, record: dict) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO answer_audits "
+                "(id,collection,question,answer,citations,status,created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    record["id"], record["collection"], record["question"],
+                    record["answer"],
+                    json.dumps(record["citations"], ensure_ascii=False),
+                    record["status"], record["created_at"],
+                ),
+            )
+
+    def list_answer_audits(
+        self, collection: str | None, limit: int
+    ) -> list[dict]:
+        sql = "SELECT * FROM answer_audits"
+        params: list = []
+        if collection:
+            sql += " WHERE collection = ?"
+            params.append(collection)
+        sql += " ORDER BY created_at DESC LIMIT ?"
+        params.append(int(limit))
+        with self._lock:
+            rows = self._connection.execute(sql, params).fetchall()
+        return [_answer_audit_row(row) for row in rows]
+
+    def get_answer_audit(self, audit_id: str) -> dict | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM answer_audits WHERE id = ?", (audit_id,)
+            ).fetchone()
+        return _answer_audit_row(row) if row is not None else None
 
     def sources(self, collection: str) -> Iterator[str]:
         with self._lock:

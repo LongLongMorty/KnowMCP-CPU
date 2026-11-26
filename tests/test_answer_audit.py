@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from knowmcp import server
+from knowmcp.indexing.state import IndexState
+from knowmcp.services.audit import AnswerAuditService
+
+
+def _record(audit_id="a1", collection="c") -> dict:
+    return {
+        "id": audit_id,
+        "collection": collection,
+        "question": "q",
+        "answer": "a",
+        "citations": [{"chunk_id": "chunk-1", "quote": "hello", "status": "ok"}],
+        "status": "ok",
+        "created_at": time.time(),
+    }
+
+
+def test_answer_audit_roundtrip(tmp_path) -> None:
+    state = IndexState(tmp_path / "state.db")
+    try:
+        state.save_answer_audit(_record())
+        item = state.get_answer_audit("a1")
+        assert item is not None
+        assert item["collection"] == "c"
+        assert item["citations"][0]["chunk_id"] == "chunk-1"
+        assert item["status"] == "ok"
+
+        listed = state.list_answer_audits("c", 10)
+        assert [row["id"] for row in listed] == ["a1"]
+        assert state.list_answer_audits("other", 10) == []
+        assert state.get_answer_audit("missing") is None
+    finally:
+        state.close()
+
+
+def _chunk(app, collection="c") -> str:
+    app.pipeline.add_text(
+        collection, "Hello world. The answer is 42.", source="notes.txt"
+    )
+    return app.retrieval.search(collection, "hello", limit=1)[0].id
+
+
+def test_submit_accepts_quote_present_in_chunk(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _chunk(app)
+    record = service.submit(
+        "c", "what is the answer?", "42",
+        [{"chunk_id": chunk_id, "quote": "the answer is 42"}],
+    )
+    assert record["status"] == "ok"
+    assert record["citations"][0]["status"] == "ok"
+    assert record["citations"][0]["source_path"] == "notes.txt"
+    assert service.get(record["id"])["status"] == "ok"
+
+
+def test_submit_flags_fabricated_quote(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _chunk(app)
+    record = service.submit(
+        "c", "q", "a",
+        [{"chunk_id": chunk_id, "quote": "this sentence is not there"}],
+    )
+    assert record["status"] == "invalid"
+    assert record["citations"][0]["status"] == "quote_mismatch"
+
+
+def test_submit_flags_missing_chunk(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    record = service.submit("c", "q", "a", [{"chunk_id": "missing"}])
+    assert record["status"] == "invalid"
+    assert record["citations"][0]["status"] == "chunk_not_found"
+
+
+def test_submit_partial_and_list(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _chunk(app)
+    record = service.submit(
+        "c", "q", "a", [chunk_id, {"chunk_id": "missing"}]
+    )
+    assert record["status"] == "partial"
+    listed = service.list("c", 10)
+    assert listed["count"] == 1
+    assert listed["audits"][0]["id"] == record["id"]
+
+
+def test_submit_without_citations_is_invalid(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    record = service.submit("c", "q", "a", [])
+    assert record["status"] == "invalid"
+    assert record["citations"] == []
+
+
+@pytest.mark.asyncio
+async def test_submit_answer_tool(app, monkeypatch) -> None:
+    monkeypatch.setattr(server, "get_app", lambda: app)
+    app.pipeline.add_text(
+        "c", "Hello world. The answer is 42.", source="notes.txt"
+    )
+    results = await server.search("c", "hello")
+    chunk_id = results["results"][0]["citation"]["chunk_id"]
+    record = await server.submit_answer(
+        "c", "q", "42", [{"chunk_id": chunk_id, "quote": "the answer is 42"}]
+    )
+    assert record["status"] == "ok"
+
+    listed = await server.list_answer_audits("c")
+    assert listed["count"] == 1
+    assert listed["audits"][0]["id"] == record["id"]
+
+    got = await server.get_answer_audit(record["id"])
+    assert got["id"] == record["id"]
+    assert (await server.get_answer_audit("missing"))["status"] == "not_found"
+
+
+def test_answer_audit_persists_after_reopen(tmp_path) -> None:
+    path = tmp_path / "state.db"
+    state = IndexState(path)
+    state.save_answer_audit(_record())
+    state.close()
+    state = IndexState(path)
+    try:
+        assert state.get_answer_audit("a1")["status"] == "ok"
+    finally:
+        state.close()
+
+
+def test_answer_audits_list_newest_first(tmp_path) -> None:
+    state = IndexState(tmp_path / "state.db")
+    try:
+        old = _record("old")
+        old["created_at"] = 1.0
+        new = _record("new")
+        new["created_at"] = 2.0
+        state.save_answer_audit(old)
+        state.save_answer_audit(new)
+        assert [row["id"] for row in state.list_answer_audits(None, 10)] == ["new", "old"]
+    finally:
+        state.close()

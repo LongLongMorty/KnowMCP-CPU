@@ -22,6 +22,10 @@
 - **PDF 表格行合并修复**：`merge_wrapped` 不再合并两个都含金额的物理行，避免紧凑财报把相邻
   数据行拼成一行。41 张表抽检中，长单元格（>120 字符）表格从约 9 张降到 2 张；077 从
   2 个碎片恢复为 33 行完整表；006/058 等干净表行数不变。
+- **答案级归因**：新增 `submit_answer`、`list_answer_audits`、`get_answer_audit`。提交答案时校验
+  每个 chunk 存在；可选 `quote` 经 NFKC/空白/大小写归一化后必须出现在 chunk 原文中，
+  汇总为 `ok`/`partial`/`invalid` 并写入 manifest SQLite 的 `answer_audits` 表。
+  归因依赖 agent 主动提交，且只校验引文存在，不做语义蕴含判断。
 - **扫描版 PDF 表格重建**：OCR 行框先裁到表格区域（多列金额行为数据起点，向上找表头），
   再按 0.5× 行高聚类，生成矩形 Markdown 表格块（`table_source=pdf_scan`）。质量一律
   `review`，带 `table_bbox`/`page_size`/`table_raw`；facts 与 `read_table_source` 自动可用。

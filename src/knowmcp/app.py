@@ -12,7 +12,7 @@ from .logging import get_logger
 from .models import HealthStatus
 from .reports import ReportService
 from .rerank import NoopReranker, build_reranker
-from .services import FactsService, RetrievalService
+from .services import AnswerAuditService, FactsService, RetrievalService
 from .sync import SyncService
 from .tasks import get_task_manager
 from .vectorstore import build_vector_store
@@ -57,6 +57,7 @@ class App:
         )
         self.reports = ReportService(self.state, self.retrieval, settings)
         self.facts = FactsService(self.store)
+        self.audit = AnswerAuditService(self.state, self.store)
         self.sync = SyncService(settings, self.pipeline, self.state, get_task_manager())
         self._preload_thread: threading.Thread | None = None
 
