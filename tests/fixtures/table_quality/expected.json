@@ -1,0 +1,1208 @@
+{
+  "version": 1,
+  "dataset": "multimodal_table_recognition",
+  "files": [
+    {
+      "path": "files/001.pdf",
+      "sha1": "039666b90aa9024079de4308cec1ce0708008057",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/002.pdf",
+      "sha1": "eb7119786bb6cd950a77cf62a20104602429a333",
+      "tier": "slow",
+      "source_type": "scanned_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf_scan",
+          "status": "review",
+          "reasons": [
+            "empty_data_column",
+            "image_table_review_policy"
+          ],
+          "quality_source": "image_grid",
+          "rows": 22,
+          "cols": 5,
+          "header_rows": 1,
+          "header": "|  | 资产 | 附注五 | 期末余额 | 上期期末余额 |\n|---|---|---|---|---|",
+          "text_sha1": "2dbe1ebb8ce8127a509339b0ce0e77312877d0b7"
+        },
+        {
+          "page": 2,
+          "source": "pdf_scan",
+          "status": "review",
+          "reasons": [
+            "image_table_review_policy",
+            "needs_review"
+          ],
+          "quality_source": "image_grid",
+          "rows": 22,
+          "cols": 4,
+          "header_rows": 1,
+          "header": "| 应付账款 | 注释20 | 206,609,851.22 | 285,316,406.17 |\n|---|---|---|---|",
+          "text_sha1": "13653bcfaa5f00143a0f898d1913d79878a8949c"
+        }
+      ]
+    },
+    {
+      "path": "files/004.pdf",
+      "sha1": "6296c75fecfa29b38d0942dca213eb302b998f13",
+      "tier": "slow",
+      "source_type": "scanned_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf_scan",
+          "status": "review",
+          "reasons": [
+            "image_table_review_policy"
+          ],
+          "quality_source": "image_grid",
+          "rows": 25,
+          "cols": 5,
+          "header_rows": 1,
+          "header": "|  | 项目 | 附注五 | 本期金额 | 上期金额 |\n|---|---|---|---|---|",
+          "text_sha1": "fac19e5430cc8c8bc5e555597be2909b5fa3a4a3"
+        }
+      ]
+    },
+    {
+      "path": "files/006.pdf",
+      "sha1": "ceb650b448e6dfba82b5bcfb72f3bd8cce08c4ac",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "ok",
+          "reasons": [],
+          "quality_source": "pdf",
+          "rows": 3,
+          "cols": 3,
+          "header_rows": 1,
+          "header": "| 项目 | 期末余额 | 期初余额 |\n|---|---|---|",
+          "text_sha1": "f45d66dbdc22e0180c220923641177c9f45bb4d3"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "ok",
+          "reasons": [],
+          "quality_source": "pdf",
+          "rows": 9,
+          "cols": 3,
+          "header_rows": 1,
+          "header": "| 账龄 | 期末余额 | 期初余额 |\n|---|---|---|",
+          "text_sha1": "b5d1ca33411d7328ea69eeffb0ab8aefe7d3bfc7"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "ok",
+          "reasons": [],
+          "quality_source": "pdf",
+          "rows": 4,
+          "cols": 6,
+          "header_rows": 3,
+          "header": "| 类别 | 账面余额 金额 | （%）比例 | 期末余额 坏账准备 金额 计提比例 （%） | 计提比例 （%） | 账面价值 |\n|---|---|---|---|---|---|",
+          "text_sha1": "12ec3b35a6df267a66e2af095c10d77c43dce410"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "ok",
+          "reasons": [],
+          "quality_source": "pdf",
+          "rows": 3,
+          "cols": 6,
+          "header_rows": 3,
+          "header": "| 类别 | 账面余额 金额 | （%）比例 | 期初余额 坏账准备 金额 计提比例 （%） | 计提比例 （%） | 账面价值 |\n|---|---|---|---|---|---|",
+          "text_sha1": "e2615fdeaa7ba6872a5de2537b20f5fe23efb88f"
+        },
+        {
+          "page": 2,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "pdf_table_review_policy",
+            "too_few_rows"
+          ],
+          "quality_source": "pdf",
+          "rows": 1,
+          "cols": 6,
+          "header_rows": 3,
+          "header": "| 类别 | 账面余额 金额 | （%）比例 | 期初余额 坏账准备 金额 计提比例 （%） | 计提比例 （%） | 账面价值 |\n|---|---|---|---|---|---|",
+          "text_sha1": "a7d3d85fb236dec7f4040e6a150eb2da2956f60e"
+        },
+        {
+          "page": 2,
+          "source": "pdf",
+          "status": "ok",
+          "reasons": [],
+          "quality_source": "pdf",
+          "rows": 5,
+          "cols": 5,
+          "header_rows": 2,
+          "header": "| 单位名称 | 账面余额 | 期末余额 坏账准备 | 期末余额 计提比例 （%） | 计 提理由 |\n|---|---|---|---|---|",
+          "text_sha1": "041f5faad50c706f99332068c98395e233589e80"
+        },
+        {
+          "page": 2,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 7,
+          "cols": 5,
+          "header_rows": 1,
+          "header": "|  | 账龄 | 账面余额 | 期末余额坏账准备 | 计提比例（%） |\n|---|---|---|---|---|",
+          "text_sha1": "5e6810279da0869efb841b98567f5f3387e4f668"
+        },
+        {
+          "page": 2,
+          "source": "pdf",
+          "status": "ok",
+          "reasons": [],
+          "quality_source": "pdf",
+          "rows": 4,
+          "cols": 6,
+          "header_rows": 2,
+          "header": "| 类别 | 期初余额 | 计提 | 本期变动情况 收回或转 回 核销 | 其他变动(注1) | 期末余额 |\n|---|---|---|---|---|---|",
+          "text_sha1": "782037bb0ffedf9d97be7ca9a7f596fd39c87ba1"
+        }
+      ]
+    },
+    {
+      "path": "files/007.pdf",
+      "sha1": "d12c7e493097eec1200415f08f62cb0ffec0b70d",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "low_header_coverage",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 19,
+          "cols": 4,
+          "header_rows": 0,
+          "header": "|  |  |  |  |\n|---|---|---|---|",
+          "text_sha1": "3e7f172e38ef98596d8a4f3ba78575c5313b41a0"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "low_header_coverage",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 3,
+          "cols": 4,
+          "header_rows": 1,
+          "header": "|  | 项目 | 期末余额 | 期初余额 |\n|---|---|---|---|",
+          "text_sha1": "66878ca472db42b0683da4849d27bc0624b7dadd"
+        },
+        {
+          "page": 2,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 32,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| 项目 | 房屋及建筑 物 | 管网设备 | 机器设备 | 运输工具 | 办公电子及 其他设备 | 合计 |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "6a7de0a0c5aceb6d695671f66ace864d96e9b963"
+        }
+      ]
+    },
+    {
+      "path": "files/008.pdf",
+      "sha1": "8ef3840aa8f6f2388d175845c04e4da67e023de8",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "low_header_coverage",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 7,
+          "cols": 4,
+          "header_rows": 0,
+          "header": "|  |  |  |  |\n|---|---|---|---|",
+          "text_sha1": "0e886de230a051e2e4c371d43fcabfc4c4c826e5"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 4,
+          "cols": 8,
+          "header_rows": 2,
+          "header": "| 出租方名称 | 4．关联租赁情况 租赁资产种类 | 4．关联租赁情况 简化处理的短期租赁和低价值资产租赁的租金 发生额 本期 费用（如使用） 发生额 上期 | 4．关联租赁情况 简化处理的短期租赁和低价值资产租赁的租金 发生额 本期 费用（如使用） 发生额 上期 发生额 本期 支付的租金 发生额 上期 | 发生额 本期 支付的租金 发生额 上期 | 承担的租赁负债利息发生额 本期 支出 发生额 上期 | 承担的租赁负债利息发生额 本期 支出 发生额 上期 发生额 本期 增加的使用权资产 发生额 上期 | 发生额 本期 增加的使用权资产 发生额 上期 |\n|---|---|---|---|---|---|---|---|",
+          "text_sha1": "0bbc874f6e96a4c32668d0d8fa7b6a2045c5d581"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "pdf_table_review_policy",
+            "too_few_rows"
+          ],
+          "quality_source": "pdf",
+          "rows": 1,
+          "cols": 3,
+          "header_rows": 1,
+          "header": "| 项目 | 本期发生额 | 上期发生额 |\n|---|---|---|",
+          "text_sha1": "d2ac6553bd638d8f76965e876670bd5f838a3ffd"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "low_header_coverage",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 5,
+          "cols": 6,
+          "header_rows": 0,
+          "header": "|  |  |  |  |  |  |\n|---|---|---|---|---|---|",
+          "text_sha1": "09bbba3c75d57f3eb2a366cb21436143d46f0dc3"
+        }
+      ]
+    },
+    {
+      "path": "files/009.pdf",
+      "sha1": "fc342b5318a0ccd3363c52442ca47450fb9b04a6",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/011.jpg",
+      "sha1": "bba422758279fbef559949099e11e199d1cd2155",
+      "tier": "slow",
+      "source_type": "image",
+      "tables": [
+        {
+          "page": null,
+          "source": "image",
+          "status": "abstain",
+          "reasons": [
+            "low_confidence",
+            "low_row_density",
+            "needs_review"
+          ],
+          "quality_source": "image_grid",
+          "rows": 13,
+          "cols": 2,
+          "header_rows": 0,
+          "header": null,
+          "text_sha1": "671582b1e90111f5afb3ab8eb63f993ec89c282c"
+        }
+      ]
+    },
+    {
+      "path": "files/022.png",
+      "sha1": "1072d4ab67690aa062590538873ead3d894df57d",
+      "tier": "slow",
+      "source_type": "image",
+      "tables": [
+        {
+          "page": null,
+          "source": "image",
+          "status": "review",
+          "reasons": [
+            "image_table_review_policy",
+            "low_row_density"
+          ],
+          "quality_source": "image_grid",
+          "rows": 8,
+          "cols": 6,
+          "header_rows": 1,
+          "header": null,
+          "text_sha1": "4ce6247873207c8ff3e762f0975484894f273e37"
+        }
+      ]
+    },
+    {
+      "path": "files/038.png",
+      "sha1": "1f1702b4eb2ae226b1665b9b4241c9665097e062",
+      "tier": "slow",
+      "source_type": "image",
+      "tables": [
+        {
+          "page": null,
+          "source": "image",
+          "status": "review",
+          "reasons": [
+            "image_table_review_policy"
+          ],
+          "quality_source": "image_grid",
+          "rows": 10,
+          "cols": 4,
+          "header_rows": 1,
+          "header": null,
+          "text_sha1": "70ae0ad0db07e1ca422ec24dd7653b98c422a688"
+        }
+      ]
+    },
+    {
+      "path": "files/058.pdf",
+      "sha1": "06e40992c03e945fa7128942aeaa457aaf8f2661",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 24,
+          "cols": 5,
+          "header_rows": 3,
+          "header": "| Architecture # Activated Params # Total Params | - | MoE 37B 671B | MoE 13B 284B | MoE 49B 1.6T |\n|---|---|---|---|---|",
+          "text_sha1": "4e18629f62a656fad987dbd2038569b36762e5d9"
+        }
+      ]
+    },
+    {
+      "path": "files/059.pdf",
+      "sha1": "7adb64b30e740aadd1221545a24d6d668af9b021",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/060.pdf",
+      "sha1": "3807af821f302d89b195388977951731270066a8",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 5,
+          "cols": 8,
+          "header_rows": 1,
+          "header": "| Difficulty Category | Difficulty Category # Agent Win RAG Win Tie Agent% RAG% Tie% | Agent Win RAG Win Tie Agent% RAG% Tie% | Agent Win RAG Win Tie Agent% RAG% Tie% | Agent Win RAG Win Tie Agent% RAG% Tie% | Agent Win RAG Win Tie Agent% RAG% Tie% | Agent Win RAG Win Tie Agent% RAG% Tie% | Agent Win RAG Win Tie Agent% RAG% Tie% |\n|---|---|---|---|---|---|---|---|",
+          "text_sha1": "2b59817f28e7b878b0a9f7731fd6e56efaa189e8"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_header",
+            "pdf_table_review_policy",
+            "too_few_rows"
+          ],
+          "quality_source": "pdf",
+          "rows": 2,
+          "cols": 4,
+          "header_rows": 1,
+          "header": "| Version Tool Calls | Tool Calls Prefill (tokens) | Prefill (tokens) Output (tokens) | Output (tokens) |\n|---|---|---|---|",
+          "text_sha1": "843fad073f14b45fb63ba86e9166f27babaad99f"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 13,
+          "cols": 7,
+          "header_rows": 2,
+          "header": "| Category Subcategory | # V4 win V3.2 win | Internal Evaluation (内部综合评估) # V4 win V3.2 win | Internal Evaluation (内部综合评估) # V4 win V3.2 win tie V4% V3.2% tie% | Internal Evaluation (内部综合评估) tie V4% V3.2% tie% | Internal Evaluation (内部综合评估) tie V4% V3.2% tie% | Internal Evaluation (内部综合评估) tie V4% V3.2% tie% |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "12fdb1108e4b081bd33d44d725b01bc4989a7788"
+        }
+      ]
+    },
+    {
+      "path": "files/061.pdf",
+      "sha1": "bcaf29abb4d4f1f3713d40eef64fce52aa3266e7",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 43,
+          "cols": 8,
+          "header_rows": 2,
+          "header": "| Category Subcategory | # DS win Gem win Tie | Internal Evaluation (内部综合评估) # DS win Gem win Tie | Internal Evaluation (内部综合评估) # DS win Gem win Tie | Internal Evaluation (内部综合评估) # DS win Gem win Tie | Internal Evaluation (内部综合评估) DS% Gem% Tie% | Internal Evaluation (内部综合评估) DS% Gem% Tie% | DS% Gem% Tie% |\n|---|---|---|---|---|---|---|---|",
+          "text_sha1": "9f3106591ad2f4776c21404e2badf8c13f69d0c7"
+        }
+      ]
+    },
+    {
+      "path": "files/062.pdf",
+      "sha1": "849909aed530c4e8f3e45b2b596edf939cb9fc24",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 19,
+          "cols": 13,
+          "header_rows": 2,
+          "header": "| Subcategory (文体) | # | Instruction Following(指令遵循) DS Gem Tie DS% Gem% Tie% | Instruction Following(指令遵循) DS Gem Tie DS% Gem% Tie% | Instruction Following(指令遵循) DS Gem Tie DS% Gem% Tie% | Instruction Following(指令遵循) DS Gem Tie DS% Gem% Tie% | Instruction Following(指令遵循) DS Gem Tie DS% Gem% Tie% | Instruction Following(指令遵循) DS Gem Tie DS% Gem% Tie% | Writing Quality (写作质量) DS Gem Tie DS% Gem% Tie% | Writing Quality (写作质量) DS Gem Tie DS% Gem% Tie% | Writing Quality (写作质量) DS Gem Tie DS% Gem% Tie% | Writing Quality (写作质量) DS Gem Tie DS% Gem% Tie% | Writing Quality (写作质量) DS Gem Tie DS% Gem% Tie% |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+          "text_sha1": "8b60251c791927de25d5edc4406f125bfc0907ce"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 3,
+          "cols": 7,
+          "header_rows": 2,
+          "header": "| Category | # DS Opus Tie | Internal Evaluation (内部综合评估) # DS Opus Tie | Internal Evaluation (内部综合评估) # DS Opus Tie | Internal Evaluation (内部综合评估) # DS Opus Tie DS% Opus% Tie% | Internal Evaluation (内部综合评估) DS% Opus% Tie% | Internal Evaluation (内部综合评估) DS% Opus% Tie% |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "94658f2c05c9a2e3b10f94cb2f9693eb62554378"
+        }
+      ]
+    },
+    {
+      "path": "files/063.pdf",
+      "sha1": "dd4778c35c649547f4cf8304261e7cd0de495124",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_cell",
+            "long_header",
+            "low_header_coverage",
+            "pdf_table_review_policy",
+            "too_few_rows"
+          ],
+          "quality_source": "pdf",
+          "rows": 1,
+          "cols": 4,
+          "header_rows": 2,
+          "header": "|  | P.N.J. Lane et al. / Journal of Hydrology 310 (2005) 253–265 | P.N.J. Lane et al. / Journal of Hydrology 310 (2005) 253–265 | P.N.J. Lane et al. / Journal of Hydrology 310 (2005) 253–265 257 when comparing (5) and (2) would indicate the time |\n|---|---|---|---|",
+          "text_sha1": "aa568de47a5a05bb44935af554423b05d6c91f94"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_cell",
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 3,
+          "cols": 5,
+          "header_rows": 3,
+          "header": "| Key | Hickel, Mein, Fahey 1997 Scott Scott Scott Scott Scott | Mein, Fahey 1997 Scott Scott Scott Scott Scott | Mein, Fahey 1997 Scott Scott Scott Scott Scott | t-value was calculated as F0.5, and compared with the critical value for signiﬁcance at the 0.05 level. The F-statistic was calculated as: |\n|---|---|---|---|---|",
+          "text_sha1": "06299d6f18168001b8d2604f38ac3bddf46c790d"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_header",
+            "low_header_coverage",
+            "pdf_table_review_policy",
+            "too_few_rows"
+          ],
+          "quality_source": "pdf",
+          "rows": 1,
+          "cols": 5,
+          "header_rows": 1,
+          "header": "| age |  |  |  | to the simpliﬁed model and complete models, |\n|---|---|---|---|---|",
+          "text_sha1": "9c6cf8c1a21fc564494a848bd47158fd20219662"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_header",
+            "pdf_table_review_policy",
+            "too_few_rows"
+          ],
+          "quality_source": "pdf",
+          "rows": 1,
+          "cols": 4,
+          "header_rows": 3,
+          "header": "| *Rain distrib. U W W W | U | S S W W W BFI, dominated. | Zealand selection and of these South catchments Africa. The were initial a known criteria veg- for etation history and streamﬂow records of good quality. The ideal data sets were those with a lengthy |\n|---|---|---|---|",
+          "text_sha1": "8766e7e711ef0917383e646d81431a1844055f5b"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_cell",
+            "long_header",
+            "low_header_coverage",
+            "pdf_table_review_policy",
+            "too_few_rows"
+          ],
+          "quality_source": "pdf",
+          "rows": 1,
+          "cols": 5,
+          "header_rows": 2,
+          "header": "|  |  |  | summer | ﬂow record with approximately 100% of the catch- ment converted from grassland or a crop equivalent to |\n|---|---|---|---|---|",
+          "text_sha1": "aea42a597cf29113925f7af06470a96ce5401356"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_header",
+            "pdf_table_review_policy",
+            "too_few_rows"
+          ],
+          "quality_source": "pdf",
+          "rows": 2,
+          "cols": 6,
+          "header_rows": 3,
+          "header": "| all for characteristics | (Vic) Ck (NSW) (Vic) 5 | (SA) (SA) (SA) (SA) 2 3 A B (NZ) Peak Peak | (SA) (SA) (SA) (SA) 2 3 A B Peak Peak (SA) | U, distribution, (SA) | short treatments All crops catchments, are for given up to with in 3 Table years. the exception 1. Catchment of details Traralgon and Creek, were afforested with pine species, predomi- nantly Pinus radiata, with P. patula planted at the two |\n|---|---|---|---|---|---|",
+          "text_sha1": "73c0d3721b6a22df24f959c98ffced81ddbc6133"
+        }
+      ]
+    },
+    {
+      "path": "files/064.pdf",
+      "sha1": "c8646374fb13cc24ddd6ec47dd8616f27952b72c",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 8,
+          "cols": 6,
+          "header_rows": 3,
+          "header": "| Catchment | Year Rainfalla (mm) | Total ﬂow reduction (%) | Low ﬂow reduction (%) | Estimated from Fig. 4 reduction (%) Total ﬂow reduction (%)b | Estimated from Fig. 4 Low ﬂow reduction (%)b reduction (%)c |\n|---|---|---|---|---|---|",
+          "text_sha1": "816a7e5543e6e02649fa8b0f4febeaee8b480048"
+        }
+      ]
+    },
+    {
+      "path": "files/065.pdf",
+      "sha1": "0f33417f645f116d92f07becdd0e0277a26e4534",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "ok",
+          "reasons": [],
+          "quality_source": "pdf",
+          "rows": 10,
+          "cols": 6,
+          "header_rows": 1,
+          "header": "| 盈利预测和财务指标 | 盈利预测和财务指标 2022 | 2023 | 2024E | 2025E | 2026E |\n|---|---|---|---|---|---|",
+          "text_sha1": "40dbc06cdef6f922562660834435ded0bf7454f3"
+        }
+      ]
+    },
+    {
+      "path": "files/066.pdf",
+      "sha1": "c504c14e8d6b6b275243c0d8dcd43c89e47576f6",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/067.pdf",
+      "sha1": "17770fbc3f95d4ff0ee926b3f2cfb74e79a09db9",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 7,
+          "cols": 12,
+          "header_rows": 1,
+          "header": "| 资产负债表（百万元） | 资产负债表（百万元） 2022 | 2023 | 2024E | 2025E | 2026E | 利润表（百万元） | 2022 | 2023 | 2024E | 2025E | 2026E |\n|---|---|---|---|---|---|---|---|---|---|---|---|",
+          "text_sha1": "338b86cfb681e2fa1ceab628b2f033a27932b852"
+        },
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "low_header_coverage",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 32,
+          "cols": 12,
+          "header_rows": 1,
+          "header": "|  |  |  |  |  |  | 资产减值及公允价值变 |  |  |  |  |  |\n|---|---|---|---|---|---|---|---|---|---|---|---|",
+          "text_sha1": "a26f10a9a002c289c0f453a17616a82ab3142468"
+        }
+      ]
+    },
+    {
+      "path": "files/068.pdf",
+      "sha1": "dcda63605085491e2520a2400d593339999be7c5",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/069.pdf",
+      "sha1": "dc7f58896cd46a8b2ec5da8ba00d06385d284fdd",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/070.pdf",
+      "sha1": "3d4da7c2a7e9dc96f13b606882c4e9d0a1f793fe",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 7,
+          "cols": 5,
+          "header_rows": 1,
+          "header": "| Our Method Method | GeForce GPU GTX 680 | MDE/s1 215.7 FPS2 90 Error3 6.20 | MDE/s1 215.7 FPS2 90 Error3 6.20 | MDE/s1 215.7 FPS2 90 Error3 6.20 |\n|---|---|---|---|---|",
+          "text_sha1": "f6ecf98ffea8dcd0506ac78cd122294513684b2b"
+        }
+      ]
+    },
+    {
+      "path": "files/071.pdf",
+      "sha1": "2b88c2586ba754bd8ba8ef46c76a36f4544964ce",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/072.pdf",
+      "sha1": "c1527b711acd363538f9dfd161a2e00e27322273",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/073.pdf",
+      "sha1": "c31cd490c8c80558335e718632de5bc9cfab5c84",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": []
+    },
+    {
+      "path": "files/077.pdf",
+      "sha1": "3dd833841c01667434d131f44f7d5e2a1199a20e",
+      "tier": "fast",
+      "source_type": "native_pdf",
+      "tables": [
+        {
+          "page": 1,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "duplicate_headers",
+            "long_cell",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 33,
+          "cols": 5,
+          "header_rows": 1,
+          "header": "| ASSETS | December 2021 31, | December 2021 31, | December 2020 31, | December 2020 31, |\n|---|---|---|---|---|",
+          "text_sha1": "e75a660b5dd39638d252c06bc936d9d6a1405529"
+        },
+        {
+          "page": 2,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 7,
+          "cols": 4,
+          "header_rows": 2,
+          "header": "| NET SALES | 2021 $ 5,541,352 $ 4,598,638 | 2020 $ 4,598,638 $ 4,200,819 | 2019 $ 4,200,819 |\n|---|---|---|---|",
+          "text_sha1": "d84855cbdce6129a5651d4962aebcd78521fe09f"
+        },
+        {
+          "page": 2,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "low_header_coverage",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 6,
+          "cols": 7,
+          "header_rows": 0,
+          "header": "|  |  |  |  |  |  |  |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "43c3f1dea31c194f898d408499f52addd56a1678"
+        },
+        {
+          "page": 3,
+          "source": "pdf",
+          "status": "review",
+          "reasons": [
+            "long_cell",
+            "long_header",
+            "pdf_table_review_policy"
+          ],
+          "quality_source": "pdf",
+          "rows": 35,
+          "cols": 4,
+          "header_rows": 1,
+          "header": "| CASH FLOWS FROM OPERATING ACTIVITIES: | 2021 | 2020 | 2019 |\n|---|---|---|---|",
+          "text_sha1": "534ebab0cb4aa88e0df52deb39be8162a5a6c199"
+        }
+      ]
+    },
+    {
+      "path": "files/086.png",
+      "sha1": "282d94faf0ed7d7b8ae3ddadbdb0089a4843532b",
+      "tier": "slow",
+      "source_type": "image",
+      "tables": [
+        {
+          "page": null,
+          "source": "image",
+          "status": "review",
+          "reasons": [
+            "image_table_review_policy"
+          ],
+          "quality_source": "image_grid",
+          "rows": 17,
+          "cols": 5,
+          "header_rows": 1,
+          "header": null,
+          "text_sha1": "ae1b313813eaffc1746860882f3a0efed8a2e109"
+        }
+      ]
+    },
+    {
+      "path": "tests.xlsx",
+      "sha1": "6b7adb626a3b22d84a91abd513f305695fe4e487",
+      "tier": "fast",
+      "source_type": "structured",
+      "tables": [
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "f62abb47025fb66d96617e505d0507f85c1f169f"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "83ef96852fe138f3e70d27b6e718fb79732d2c01"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "c1237489573f13b33898fad8fd2a3a8f629be1f3"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "f8104a546e7b62f816e972a86abd6130446b1ae8"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "00aac09124885dc191f66ebd855be4364897c9da"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "83366a786cd881108d617ecebb992acc18c87951"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "f6a4bf5e39cc23c4343632fa7913ea5b299b8b1b"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "6a5642c9033495e0ad955e138347f016019037c3"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "37c2e5a0013d46ffa6f1bb1116be808a74a41411"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "b3058fee5679f732134956b5ef6c95c3c8992d1f"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "2b6db192648865a94f6243d2ea2af137e063848a"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "e14f619e0eb938d9125b3f1b69b7b39948e02110"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "9aa9164f972bab2341b377dcf380c563b7367ddd"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "98c3f9f500131220ab3f5ec71f2f8416580f4104"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "3db6796dcc889c51a3959a97dea1cea3886cedf9"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "e04378c9b83dfafe3d6f78268d9fc069a5fd2f53"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "aac875b60efd5fef3bdd06ac311d49d739043c94"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "b69364485407a013cb5edabe4c1466cd6d62a91d"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "e8f80eb268907fd13aa4389a0daa5c43ea65fd86"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "23353b4543304957f941e68e2ad8384363a3ac7c"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "62b5e5f2c1bfffa2a807eaf4e6486ccd88d5583a"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 40,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "38559217f2ad424010067e54836a99eff9c6895c"
+        },
+        {
+          "page": null,
+          "source": "xlsx",
+          "status": "ok",
+          "reasons": [
+            "structured_source"
+          ],
+          "quality_source": "xlsx",
+          "rows": 28,
+          "cols": 7,
+          "header_rows": 1,
+          "header": "| id | file_name | question_type | question | table_hint | answer_format | answer |\n|---|---|---|---|---|---|---|",
+          "text_sha1": "bba4092f41a5ca54afd4b899da351254315cbcea"
+        }
+      ]
+    }
+  ]
+}

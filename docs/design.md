@@ -723,6 +723,11 @@ python -m knowmcp.server           # 监听 http://localhost:8001/sse
 - 向量库：`test_sqlite_store.py` 覆盖读写、持久化、过滤、删除与压缩、FTS5、sparse/RRF、并发读写，
   并与 `QdrantVectorStore` 比对 dense 排序一致。
 - Web：`starlette.testclient` 覆盖上传 / 集合 / 检索 / 路径穿越防护（`test_webui.py`）。
+- 真实语料回归：`scripts/table_quality_regression.py` 固定解析 22 个原生 PDF、`tests.xlsx`
+  与 6 个扫描/图片样本，比对每张表的质量状态、行列数、表头与整表文本哈希；基线在
+  `tests/fixtures/table_quality/expected.json`。fast 层秒级、随 pytest 默认运行；slow 层
+  OCR 约 2 分钟，需 `KNOWMCP_TABLE_REGRESSION=1`。源文件或解析结果变化后必须审查 diff
+  再 `--update`；数据目录缺失时跳过。
 - 命令：`python -m pytest -q`（无需 GPU/网络）、`python -m ruff check src tests scripts`。
 - 冒烟：`python -m knowmcp.server` + `curl` SSE 端点。
 

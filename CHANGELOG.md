@@ -5,6 +5,11 @@
 ## [Unreleased]
 
 ### Added
+- **表格质量回归基线**：新增 `scripts/table_quality_regression.py` 与
+  `tests/fixtures/table_quality/expected.json`，对 22 个原生 PDF、`tests.xlsx` 及 6 个
+  扫描/图片样本做解析级黄金快照，锁定每张表的质量状态、行列数、表头与整表文本哈希。
+  源文件 sha1 变化或结构变化会失败；基线需人工审查 diff 后 `--update`。fast 层随
+  `pytest` 默认运行，slow 层（OCR，约 2 分钟）需 `KNOWMCP_TABLE_REGRESSION=1`。
 - **表格质量与证据降级**：表格 block 携带 `table_quality`（`ok/review/abstain/unknown`）；图片表从
   `table_grid` 推导，低置信度/疑似合并行标 review，极低置信度标 abstain；`citation.location` 和
   `lookup_facts` 暴露质量与 `review_required`，abstain facts 默认过滤。其他表格来源先标 unknown，
