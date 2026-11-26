@@ -1,0 +1,152 @@
+# Plan: Claim-level 支持校验
+
+> 基于 `proposal.md` 方案 A；`status` 采用 A2（纳入 support）；`claims` 可选 +
+> 自动拆分 + 顶层引用回退；接受确定性检查的保守误报。
+
+- 选定方案：A（本地确定性 claim 支持）
+- 状态：Phase 1-4 完成，已提交
+
+## 明确不做（Non-Goals）
+
+- 不做默认语义蕴含/NLI，不引入新模型或外部 LLM。
+- 不自动改写答案，不替 agent 选证据。
+- 不新增检索/embedding 调用；只检查已提交引用。
+- 不做 Web UI 的 claim 详情页。
+- 不强制每个 claim 单独引用；缺省回退顶层 `citations`。
+- 不改变审计保留策略，不做历史记录回填。
+- 不处理跨语言翻译、同义词/反义词词典。
+
+## Phase 1：claim 拆分与支持评分（纯函数）
+
+- [x] 1.1 新建 `src/knowmcp/claims.py`：
+  - `MAX_CLAIMS=40`、`MAX_CLAIM_CHARS=400`、`MAX_MISSING_TERMS=8`；
+  - `split_claims(answer) -> {"claims": [{text,start,end}], "truncated": bool}`：
+    - 按行/列表项、`。！？!?；;`、英文 `. ` 切分；
+    - 去 Markdown 列表前缀；<4 字符碎片并入上一句（纯数字保留）；
+    - 超过 400 字符按 `，,` 再切；保留原文偏移；
+  - `claim_terms(text)`：复用 `quotes.query_terms`，排除纯数字 token；
+  - `extract_numbers(text)`：`Decimal` 归一化（去千分位、支持正负号）；
+  - `extract_units(text)`：`元/万元/亿元/千元/百万元/美元/万美元/千美元/%/‰` 等，
+    映射 `(family, scale)`；
+  - `has_negation(text)`：`不/未/无/没有/非` + `not/no/never/without/n't`；
+  - `assess_claims(claims, evidence, default_citations) -> dict`：
+    - `evidence: {chunk_id: {text, status, source_path}}`；
+    - 每条 claim 的候选引用：自身 citations，缺省回退 default；
+    - 只使用 `ok` / `session_unavailable` 的引用；
+    - IDF 覆盖（`1/df`），阈值 `>=0.8 supported`、`>=0.5 partial`、其余 `unsupported`；
+    - 数字缺失 → `unsupported/missing_numbers`；
+    - 单位冲突 → `unsupported/unit_mismatch`；
+    - 否定线索缺失 → `partial/negation_unverified`；
+    - 只有数字、没有词项时按数字判定（coverage=1.0）；数字缺失 → unsupported；
+    - 无有效引用，或既无词项也无数字 → `unchecked`；
+    - 最佳证据句复用 `quotes.select_quote`，返回 `quote/quote_span`；
+    - 汇总 `support`（total/supported/partial/unsupported/unchecked/truncated/warning）。
+- [x] 1.2 测试 `tests/test_claims.py`：
+  - 中英文/列表/短碎片/截断拆分；
+  - 数字一致/缺失、正负、千分位；
+  - `万元` vs `元` 单位冲突；`%` vs `‰`；
+  - 否定线索；无引用/无词项；
+  - IDF 多证据选择；`select_quote` 证据句。
+  - 验证：`pytest tests/test_claims.py -q` 全绿；`ruff check src/knowmcp/claims.py tests/test_claims.py`。
+
+## Phase 2：审计持久化与服务集成
+
+- [x] 2.1 `src/knowmcp/db_schema.py`：
+  - 追加迁移 `_answer_audit_support`：`PRAGMA table_info(answer_audits)` 无 `support` 时
+    `ALTER TABLE answer_audits ADD COLUMN support TEXT`；
+  - 追加到 `INDEX_MIGRATIONS` 末尾。
+- [x] 2.2 `src/knowmcp/indexing/state.py`：
+  - `save_answer_audit` INSERT 增加 `support`（JSON：
+    `{"summary": record.support, "claims": record.claims}`）；
+  - `_answer_audit_row` 解析 `support`，返回 `support` 摘要 + `claims` 列表；
+  - 旧记录 `support=NULL` → `support=None`、`claims=[]`。
+- [x] 2.3 `src/knowmcp/services/audit.py`：
+  - `submit(..., claims: list[dict] | None = None)`；
+  - `_normalize_claims`：`text` 必填；citations 接受 str/`{chunk_id,quote}`；
+    claim 文本归一化后必须出现在 answer 中，否则 `claim_not_in_answer`；
+  - claim 引用并入顶层 citations 去重集合（总数上限 50）；
+  - `_check` 保留内部 `_text` 供支持评分，写库前移除；
+  - 计算 `support`/`claims`；
+  - `status` A2：
+    - citations 无效 → `invalid`；
+    - citations partial 或 support `partial/unsupported` → `partial`；
+    - 其余 → `ok`；
+  - `support` 为 `partial/unsupported` 时顶层 `warning`；
+  - `submit` 返回 `support`/`claims`/`warning`。
+- [x] 2.4 测试 `tests/test_answer_audit.py` + `tests/test_db_schema.py`：
+  - 自动拆分：数字正确 → supported/ok；改数字 → unsupported/partial；
+  - 单位错误 → unsupported/unit_mismatch；
+  - 逐 claim 引用：不同 claim 引用不同 chunk；
+  - claim 不在答案中 → unchecked；
+  - 无引用 → invalid + support unchecked；
+  - 旧记录无 support 列 → 迁移后返回 `support=None`；
+  - 旧记录写入/读取兼容。
+  - 验证：`pytest tests/test_answer_audit.py tests/test_db_schema.py -q` 全绿。
+
+## Phase 3：MCP 接口与 Agent 协议
+
+- [x] 3.1 `src/knowmcp/server.py`：
+  - `submit_answer(..., claims: list[dict[str, Any]] | None = None, ctx=None)`；
+  - docstring 说明 claims 结构、`support.status`、A2 的 `status` 语义；
+  - `list_answer_audits` / `get_answer_audit` 返回 support/claims。
+- [x] 3.2 `docs/agent-prompt.md`：
+  - 多句答案优先传 `claims`（text + citations）；
+  - 检查 `support.status`：`partial/unsupported` 时修正答案、补证据或说明证据不足；
+  - 强调 `status=ok` 不再只代表引用存在；
+  - 说明词面/数字检查的边界（同义改写、否定、单位）。
+- [x] 3.3 测试 MCP：
+  - `submit_answer` 带 claims 的返回结构；
+  - 顶层 warning；
+  - `get_answer_audit` 读回 support/claims；
+  - 现有 `test_mcp_session_ledger` 不回归。
+  - 验证：`pytest tests/test_answer_audit.py -q`。
+
+## Phase 4：文档、端到端与全量回归
+
+- [x] 4.1 `docs/design.md`：答案级归因段落增加 claim support 契约、A2 status、
+  `lexical_numeric_v1` 方法与限制。
+- [x] 4.2 `readme.md`、`CHANGELOG.md`：功能与边界。
+- [x] 4.3 端到端：索引包含 `168,038,519.79` 的文本 → search → submit_answer：
+  - 正确 claim → `supported/ok`；
+  - 改数字 → `unsupported/partial` + warning；
+  - 改单位 → `unit_mismatch`；
+  - `get_answer_audit` 读回一致。
+- [x] 4.4 全量：`.\\.venv\\Scripts\\python.exe -m pytest -q --ignore=tests/test_index_interruption.py`
+- [x] 4.5 lint：`.\\.venv\\Scripts\\python.exe -m ruff check <changed files>`
+- [x] 4.6 回写 plan.md 偏差记录/证据；`git status` 检查，提交需用户确认。
+
+## 偏差记录
+
+| 时间 | 阶段 | 计划内容 | 实际做法 | 原因 |
+| --- | --- | --- | --- | --- |
+| 2026-11-26 | Phase 2/4 | 候选证据按词面覆盖排序 | 先保留含 claim 数字的 chunk，再从“数字/单位兼容”的候选中取 coverage | 防止 5 个高词面但数字错误的 chunk 把真正含数字的 chunk 排掉，或让错误数字的 chunk 拉高 coverage |
+| 2026-11-26 | Phase 2/4 | `truncated` 只作为标记 | 截断且其余 supported 时把 support 改为 partial，并在 warning 中说明后文未检查 | 不能把“没检查完”报告为 supported |
+
+## 最终验证证据
+
+| 时间 | 命令 | 结果 | 备注 |
+| --- | --- | --- | --- |
+| 2026-11-26 | `pytest tests/test_claims.py -q` | 17 passed | Phase 1 拆分/数字/单位/否定/逐 claim |
+| 2026-11-26 | `ruff check src/knowmcp/claims.py tests/test_claims.py` | All checks passed | Phase 1 |
+| 2026-11-26 | `pytest tests/test_claims.py tests/test_answer_audit.py tests/test_db_schema.py -q` | 48 passed | Phase 2 服务/迁移/claim 支持 |
+| 2026-11-26 | 迁移测试：旧 `answer_audits` 表插入 7 列记录后迁移 | `support` 列新增，旧记录为 NULL | Phase 2 |
+| 2026-11-26 | `pytest tests/test_answer_audit.py tests/test_claims.py tests/test_db_schema.py -q` | 49 passed | Phase 3 MCP claims 参数与持久化 |
+| 2026-11-26 | `ruff check <changed files>` | All checks passed | Phase 3 |
+| 2026-11-26 | 端到端：真实 chunk（12,851,007.45 元） | 正确数字 `ok/supported`；错误数字 `partial/unsupported/missing_numbers`；错误单位 `partial/unsupported/unit_mismatch`；readback 一致 | Phase 4 |
+| 2026-11-26 | `pytest -q --ignore=tests/test_index_interruption.py` | 583 passed, 4 skipped | Phase 4 全量 |
+| 2026-11-26 | `ruff check <changed files>` + `git diff --check` | All checks passed / no whitespace errors | Phase 4 |
+
+- 未覆盖项：语义蕴含/NLI；同义/反义/跨语言改写；`1.2亿元` → `120,000,000元` 这类单位换算；
+  review/abstain 表格质量与 claim 支持的联动；真实用户答案集的阈值校准；Web 审计详情页；
+  审计保留策略。
+- 手工观察：正确数字 `ok/supported`；改数字 `partial/unsupported` + `missing_numbers`；
+  改单位 `partial/unsupported` + `unit_mismatch`；`get_answer_audit` 读回一致。
+  确定性检查对“万元 vs 元”有效，但把同义改写保守判为不支持。
+
+## 交接与阻塞信息
+
+- 当前进度：Phase 1-4 完成，全量 583 passed / 4 skipped，lint 通过；改动已提交。
+- 未决问题：无（A、A2、保守误报、claims 可选已确认）；后续若要语义级判断，应另立
+  NLI/LLM judge 方案并用标注集校准。
+- 下一步：确认提交信息后提交并推送；后续接口/解析改动先跑全量测试，并保留
+  `answer_audits.support` 的向后兼容。
