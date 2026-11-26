@@ -52,6 +52,16 @@
 - lint：`.\.venv\Scripts\python.exe -m ruff check <changed files>`
 - 端到端：索引一个小文档 → search → submit_answer（正确/伪造 quote）→ 检查返回状态与 `list_answer_audits`。
 
+## 会话注入 spike（2026-11-26，已验证）
+
+用 `mcp.shared.memory.create_connected_server_and_client_session` 在内存里跑 FastMCP：
+
+- `ctx: Context | None = None` 放在参数末尾，不影响现有业务参数；
+- `ctx` 被 `find_context_parameter` 识别，**不进入工具 inputSchema**；
+- 同一连接内两次调用 `id(ctx.session)` 相同；不同连接不同；
+- `client_id` 在内存通道为 `None`，不能作为会话键；`id(ctx.session)` 可用；
+- 结论：**会话证据账本可行**，不需要客户端传 token。
+
 ## 未确认事项 / 风险
 
 - **agent 是否愿意调用**：归因依赖 agent 主动提交；不调用就没有记录。这是协议约束，不是自动能力。
