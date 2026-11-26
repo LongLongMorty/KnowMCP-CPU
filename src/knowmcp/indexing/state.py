@@ -12,6 +12,17 @@ from ..models import ContentType
 
 
 def _answer_audit_row(row: sqlite3.Row) -> dict:
+    raw_support = row["support"] if "support" in row.keys() else None
+    support = None
+    claims: list[dict] = []
+    if raw_support:
+        try:
+            payload = json.loads(raw_support)
+        except (TypeError, json.JSONDecodeError):
+            payload = None
+        if isinstance(payload, dict):
+            support = payload.get("summary")
+            claims = payload.get("claims") or []
     return {
         "id": row["id"],
         "collection": row["collection"],
@@ -19,6 +30,8 @@ def _answer_audit_row(row: sqlite3.Row) -> dict:
         "answer": row["answer"],
         "citations": json.loads(row["citations"]),
         "status": row["status"],
+        "support": support,
+        "claims": claims,
         "created_at": row["created_at"],
     }
 
@@ -416,16 +429,23 @@ class IndexState:
             self._connection.execute("DELETE FROM reports WHERE collection=?", (collection,))
 
     def save_answer_audit(self, record: dict) -> None:
+        support = json.dumps(
+            {
+                "summary": record.get("support"),
+                "claims": record.get("claims") or [],
+            },
+            ensure_ascii=False,
+        )
         with self._lock, self._connection:
             self._connection.execute(
                 "INSERT INTO answer_audits "
-                "(id,collection,question,answer,citations,status,created_at) "
-                "VALUES (?,?,?,?,?,?,?)",
+                "(id,collection,question,answer,citations,status,support,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
                 (
                     record["id"], record["collection"], record["question"],
                     record["answer"],
                     json.dumps(record["citations"], ensure_ascii=False),
-                    record["status"], record["created_at"],
+                    record["status"], support, record["created_at"],
                 ),
             )
 

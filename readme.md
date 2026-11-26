@@ -20,9 +20,13 @@
 - **纯 CPU 运行**：默认 `BAAI/bge-small-zh-v1.5`（512 维，sentence-transformers / torch），分块 480 字符、重叠 166 字符，并复用模型 tokenizer 检查最终输入，仅对超限块二次切分。408-main 最新全量评测为 3499 块、Hit@1 0.826、R@5/R@10 0.992；建库 126.6 秒、查询平均 16.6ms（8 推理线程、OCR 缓存预置、嵌入冷缓存，不含模型加载）。完整条件见[重建评测报告](docs/token-guard-benchmark-2026-10-16.md)。质量档可切 `Qwen3-Embedding-0.6B`（GGUF/llama.cpp）；也支持 bge-base、bge-m3、harrier。`hashing` 是需显式选择的无模型调试方案，不是模型缺失时的自动语义检索回退。历史模型对照见「[检索质量实测](#检索质量实测cpu-模型选型)」。
 - **内嵌向量库**：默认 SQLite + 内存 numpy 矩阵，单文件、零依赖，10 万块检索约 9ms；需要共享或超大规模时可一行切到远程 Qdrant。
 - **多源分类解析**：Markdown / 纯文本 / 代码（tree-sitter：Python、Go、C++，精准捕获 class/function 与导入上下文）/ PDF / Word(`.docx`) / PowerPoint(`.pptx`) / **Excel/CSV(`.xlsx/.xls/.csv/.tsv`，Markdown 表头随块重复)** / 旧版 Office(`.doc/.ppt`，经 LibreOffice 转换) / **HTML 网页（先转 Markdown，保留表格/列表/代码/链接；`add_url`）** / **图片 OCR**。
-- **答案级归因**：`submit_answer` 把最终答案与引用写入 manifest SQLite 的 `answer_audits` 表；
-  可选 `quote` 归一化后校验是否在 chunk 原文中，返回 `ok`/`partial`/`invalid`；
-  `list_answer_audits` / `get_answer_audit` 可回查。读工具会把本次会话返回的 chunk 记入进程内账本，
+- **答案级归因 + claim 支持**：`submit_answer` 把最终答案与引用写入 manifest SQLite 的
+  `answer_audits` 表；可选 `quote` 归一化后校验是否在 chunk 原文中。新增可选
+  `claims=[{text, citations}]`（`text` 必须是答案中的原句/行）：不传时自动拆分答案，逐句检查数字是否出现、单位是否冲突、
+  IDF 词面覆盖是否足够，返回 `support.status`（`supported/partial/unsupported/unchecked`）、
+  逐 claim 证据句和顶层 `warning`；`status` 纳入支持结果（引用有效且无
+  `partial/unsupported` claim 才 `ok`）。这是本地确定性检查，不是语义蕴含；同义改写、
+  反义、未覆盖的单位换算会保守误报。读工具会把本次会话返回的 chunk 记入进程内账本，
   `submit_answer` 要求引用是账本子集（否则 `not_retrieved`）；账本上限 500 条、TTL 2 小时，
   不跨重启。归因仍依赖 agent 主动提交，服务端不自动捕获答案。
 - **统一表格契约 + 质量降级**：PDF / 扫描版 PDF（OCR 行几何）/ Word / Excel / CSV/TSV / HTML / Markdown 的表格统一为 `kind=table` + `table_source` + Markdown 表头，分块时表头随块重复；DOCX/Excel/HTML/CSV/Markdown 表格也进入**单元格级 facts 索引**（trigram FTS + 行列标签标准化，`lookup_facts` 可查）。原生 PDF 仍从文本层词坐标重建表格（几何聚类 + 列边界 + 表头识别），**支持多级表头分组行检测**（如"二. 累计折旧"→"本期计提"生成层级路径 `累计折旧/本期计提`）和**跨页表格分组传递**。图片表另带 `table_bbox`/`image_size`（原图像素坐标与尺寸，`read_context` 可定位到表格区域）和 `table_quality`（`ok/review/abstain/unknown`）：图片表一律 `review`（不授予 `ok`，盲测发现高置信度网格仍可能列合并），极低置信度或无法恢复 grid 的表格图为 `abstain`，非表格图片为 `unknown`；结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）直接读源网格，标为 `ok`；原生 PDF 表格默认 `review`；只有四信号全满、表头短且唯一、行数≥3、无长单元格的干净表才 `ok`（37 张验证中 7 张）。`review` 的 facts 带 `review_required` 且默认不返回值，`abstain` 默认不返回；`search` 命中 `review/abstain` 表格时会在返回文本前插入核对提示（只放 metadata 不足以让 reader 核对）；扫描版 PDF 的表格由 OCR 行框重建，质量一律 `review`，页面文本暂不扣除表格区域（同页会同时有页面文本和表格块）；旧索引的 `pdf_table/table/sheet` 仍可读，新字段需重新索引后生效。

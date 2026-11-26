@@ -5,6 +5,13 @@
 ## [Unreleased]
 
 ### Added
+- **Claim-level 支持校验**：`submit_answer` 新增可选 `claims=[{text, citations}]`；不传时
+  自动拆分答案并对顶层引用检查。本地 `lexical_numeric_v1` 校验数字（Decimal 归一）、
+  单位冲突（元/万元/亿元/美元/%/‰ 等）、IDF 词面覆盖与否定线索，返回
+  `support.status`（`supported/partial/unsupported/unchecked`）、逐 claim 证据句和顶层
+  `warning`；`status` 纳入支持结果（引用有效且无 `partial/unsupported` claim 才 `ok`）。
+  `answer_audits` 新增 `support` JSON 列，旧记录为 `None`。该检查是词面/数字覆盖，
+  不是语义蕴含；同义改写、反义和未覆盖的单位换算会保守误报。
 - **表格质量回归基线**：新增 `scripts/table_quality_regression.py` 与
   `tests/fixtures/table_quality/expected.json`，对 22 个原生 PDF、`tests.xlsx` 及 6 个
   扫描/图片样本做解析级黄金快照，锁定每张表的质量状态、行列数、表头与整表文本哈希。

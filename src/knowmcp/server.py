@@ -339,6 +339,7 @@ async def submit_answer(
     question: str,
     answer: str,
     citations: list[dict[str, Any] | str] | None = None,
+    claims: list[dict[str, Any]] | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Record a final answer together with the evidence it used.
@@ -346,11 +347,23 @@ async def submit_answer(
     Call this after composing an answer, before returning it to the user.
     ``citations`` may be chunk ids or objects with ``chunk_id`` and an optional
     ``quote``. A quote is checked against the chunk text; a fabricated quote or
-    a missing chunk makes the record ``partial`` or ``invalid``. The record is
-    stored for audit and returned with per-citation status.
+    a missing chunk makes the record ``partial`` or ``invalid``.
+
+    ``claims`` may list ``{"text": ..., "citations": [...]}`` for per-claim
+    attribution; each ``text`` must be a sentence/line that appears in
+    ``answer``. When omitted, the answer is split into claims automatically and
+    checked against ``citations``. ``support.status`` reports whether each claim
+    has lexical/numeric support; ``status`` is the overall verdict and a
+    top-level ``warning`` appears for partial/unsupported claims. This is not
+    semantic entailment.
     """
     return await _run(
-        get_app().audit.submit, collection, question, answer, citations,
+        get_app().audit.submit,
+        collection,
+        question,
+        answer,
+        citations,
+        claims,
         session_key=_session_key(ctx),
     )
 

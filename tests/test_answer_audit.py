@@ -210,3 +210,145 @@ def test_answer_audits_list_newest_first(tmp_path) -> None:
         assert [row["id"] for row in state.list_answer_audits(None, 10)] == ["new", "old"]
     finally:
         state.close()
+
+
+def _add_text(app, text: str, query: str, collection: str = "c") -> str:
+    app.pipeline.add_text(collection, text, source=f"notes-{query}.txt")
+    return app.retrieval.search(collection, query, limit=1)[0].id
+
+
+def test_claim_support_supported(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _add_text(
+        app,
+        "本期计提坏账准备 12,851,007.45 元。应收账款余额为 168,038,519.79 元。",
+        "坏账准备",
+    )
+    record = service.submit(
+        "c",
+        "q",
+        "本期计提坏账准备 12,851,007.45 元。",
+        [{"chunk_id": chunk_id}],
+    )
+    assert record["status"] == "ok"
+    assert record["support"]["status"] == "supported"
+    assert record["claims"][0]["status"] == "supported"
+    assert record["warning"] is None
+
+
+def test_claim_support_unsupported_number_sets_partial(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _add_text(
+        app,
+        "本期计提坏账准备 12,851,007.45 元。应收账款余额为 168,038,519.79 元。",
+        "坏账准备",
+    )
+    record = service.submit(
+        "c",
+        "q",
+        "应收账款余额为 200,000,000 元。",
+        [{"chunk_id": chunk_id}],
+    )
+    assert record["status"] == "partial"
+    assert record["support"]["status"] == "unsupported"
+    assert record["claims"][0]["status"] == "unsupported"
+    assert record["claims"][0]["missing_numbers"] == ["200000000"]
+    assert record["warning"]
+
+
+def test_claim_support_unit_mismatch(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _add_text(
+        app, "本期计提坏账准备 12,851,007.45 元。", "坏账准备"
+    )
+    record = service.submit(
+        "c",
+        "q",
+        "本期计提坏账准备 12,851,007.45 万元。",
+        [{"chunk_id": chunk_id}],
+    )
+    assert record["support"]["status"] == "unsupported"
+    assert record["claims"][0]["reason"] == "unit_mismatch"
+    assert record["claims"][0]["unit_mismatches"][0]["number"] == "12851007.45"
+
+
+def test_claim_support_per_claim_citations(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    alpha = _add_text(app, "Alpha is 42.", "Alpha")
+    beta = _add_text(app, "Beta is 99.", "Beta")
+    record = service.submit(
+        "c",
+        "q",
+        "Alpha is 42. Beta is 99.",
+        [],
+        claims=[
+            {"text": "Alpha is 42.", "citations": [alpha]},
+            {"text": "Beta is 99.", "citations": [beta]},
+        ],
+    )
+    assert record["support"]["status"] == "supported"
+    assert [claim["status"] for claim in record["claims"]] == [
+        "supported",
+        "supported",
+    ]
+    assert len(record["citations"]) == 2
+
+
+def test_claim_support_claim_not_in_answer(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _add_text(app, "Alpha is 42.", "Alpha")
+    record = service.submit(
+        "c",
+        "q",
+        "Alpha is 42.",
+        [chunk_id],
+        claims=[{"text": "Gamma is 7.", "citations": [chunk_id]}],
+    )
+    assert record["support"]["status"] == "unchecked"
+    assert record["claims"][0]["reason"] == "claim_not_in_answer"
+
+
+def test_claim_support_auto_split_fallback(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _add_text(app, "Alpha is 42.", "Alpha")
+    record = service.submit(
+        "c",
+        "q",
+        "Alpha is 42. Gamma is 7.",
+        [chunk_id],
+    )
+    assert [claim["status"] for claim in record["claims"]] == [
+        "supported",
+        "unsupported",
+    ]
+    assert record["support"]["status"] == "unsupported"
+    assert record["status"] == "partial"
+
+
+def test_claim_support_persists(app) -> None:
+    service = AnswerAuditService(app.state, app.store)
+    chunk_id = _add_text(app, "Alpha is 42.", "Alpha")
+    record = service.submit("c", "q", "Alpha is 43.", [chunk_id])
+    stored = service.get(record["id"])
+    assert stored is not None
+    assert stored["support"]["status"] == "unsupported"
+    assert stored["claims"][0]["missing_numbers"] == ["43"]
+    listed = service.list("c", 10)
+    assert listed["audits"][0]["support"]["status"] == "unsupported"
+
+
+@pytest.mark.asyncio
+async def test_submit_answer_tool_with_claims(app, monkeypatch) -> None:
+    monkeypatch.setattr(server, "get_app", lambda: app)
+    chunk_id = _add_text(app, "Alpha is 42.", "Alpha")
+    record = await server.submit_answer(
+        "c",
+        "q",
+        "Alpha is 42.",
+        [chunk_id],
+        claims=[{"text": "Alpha is 42.", "citations": [chunk_id]}],
+    )
+    assert record["status"] == "ok"
+    assert record["support"]["status"] == "supported"
+    got = await server.get_answer_audit(record["id"])
+    assert got["claims"][0]["status"] == "supported"

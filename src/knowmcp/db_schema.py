@@ -94,6 +94,15 @@ def _vector_times(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE chunks ADD COLUMN {column} REAL")
 
 
+def _answer_audit_support(connection: sqlite3.Connection) -> None:
+    """Add the claim-support JSON column to an existing audit table."""
+    columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(answer_audits)")
+    }
+    if "support" not in columns:
+        connection.execute("ALTER TABLE answer_audits ADD COLUMN support TEXT")
+
+
 def _facts_table_contract(connection: sqlite3.Connection) -> None:
     """Add table-contract columns to an existing facts table (additive)."""
     columns = {row[1] for row in connection.execute("PRAGMA table_info(facts)")}
@@ -175,6 +184,7 @@ CREATE TABLE IF NOT EXISTS answer_audits (
 );
 CREATE INDEX IF NOT EXISTS ix_answer_audits_collection ON answer_audits(collection, created_at)
 """),
+    _answer_audit_support,
 )
 VECTOR_MIGRATIONS = (
     _sql("""

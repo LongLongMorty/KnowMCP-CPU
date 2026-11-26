@@ -158,3 +158,28 @@ def test_no_backup_for_new_or_current_database(tmp_path):
     finally:
         connection.close()
     assert not path.with_name(path.name + ".bak").exists()
+
+
+def test_answer_audit_support_column_is_added_to_legacy_table():
+    connection = sqlite3.connect(":memory:")
+    try:
+        migrate(connection, "index", INDEX_MIGRATIONS[:-1])
+        connection.execute(
+            "INSERT INTO answer_audits "
+            "(id, collection, question, answer, citations, status, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("old", "c", "q", "a", "[]", "ok", 1.0),
+        )
+        connection.commit()
+
+        migrate(connection, "index", INDEX_MIGRATIONS)
+
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(answer_audits)")
+        }
+        assert "support" in columns
+        assert connection.execute(
+            "SELECT support FROM answer_audits WHERE id = 'old'"
+        ).fetchone() == (None,)
+    finally:
+        connection.close()
