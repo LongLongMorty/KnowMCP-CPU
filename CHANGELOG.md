@@ -33,6 +33,10 @@
   再按 0.5× 行高聚类，生成矩形 Markdown 表格块（`table_source=pdf_scan`）。质量一律
   `review`，带 `table_bbox`/`page_size`/`table_raw`；facts 与 `read_table_source` 自动可用。
   页面文本暂不扣除表格区域，同一页会同时有页面文本和表格块。
+- **引文 v2**：选句前把硬换行续行拼成逻辑文本并保留原文偏移映射，修复 PDF 引文被截断
+  （“应收”/“账款”分行）；表格型文本（双空格列、多数字行、短单元格行）不拼接，tabular
+  文本优先匹配含数字的数据行；打分改用 span 内 IDF。`quote` 保留原始换行，
+  `text[start:end] == quote` 不变。
 - **查询相关引文**：`search` / `search_across` 的 `citation` 增加 `quote` 和 `quote_span`，
   返回 chunk 内与 query 词面最匹配的句子或表格行及其字符区间。选择在查询时完成，
   不需要重建索引；CJK 按二元组匹配，Markdown 表头行降权。

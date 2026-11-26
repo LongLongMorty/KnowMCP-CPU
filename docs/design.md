@@ -581,6 +581,8 @@ source!=build.log AND path~src/**/*.py
 
 `search` / `search_across` 还会在 `citation` 里返回**查询相关引文**：`quote` 是 chunk 内与 query 词面最匹配的句子/表格行，`quote_span` 是它在 `text` 中的字符区间。选择在查询时完成（`quotes.select_quote`），不需要重建索引；CJK 按二元组匹配，Markdown 表头行降权，`read_context` 没有 query 因而没有 quote。这是“证据在哪一句”，与 `location` 的“证据在哪一页/表”互补。
 
+选句前会把硬换行续行拼成“逻辑文本”（当前行不以标点结尾、下一行是 CJK/小写/数字、且不是表格/标题/列表），再把选中的 span 映射回原文取切片；`quote` 因此保留原始换行，且 `text[start:end] == quote`。表格型文本（双空格列、多数字行、短单元格行占比高）不做拼接，避免把表格行并成一段；tabular 文本里优先匹配含数字的数据行。打分用 span 内 IDF（`len(term)/freq(term)`），降低常见词权重。
+
 **答案级归因**：服务端不生成答案，归因只能显式提交。`submit_answer(collection, question, answer, citations)` 校验每个 chunk 存在、可选 `quote` 出现在 chunk 文本中（NFKC + 空白折叠 + 大小写折叠），按单条 `ok` / `chunk_not_found` / `quote_mismatch` 汇总为 `ok` / `partial` / `invalid`，写入 manifest SQLite 的 `answer_audits` 表；`list_answer_audits` / `get_answer_audit` 读取。它只证明“句子在原文里”，不判断句子是否支持结论；没有调用就没有记录。
 
 **会话证据账本**：读工具（`search` / `search_across` / `search_reports` / `read_context` / `read_context_by_parent` / `read_table_source` / `lookup_facts`）把返回的 chunk_id 记入进程内 `EvidenceLedger`，按 MCP 连接（`id(ctx.session)`）隔离，每个会话上限 500 条、TTL 2 小时。`submit_answer` 额外要求引用是本次会话检索过的 chunk，否则单条状态为 `not_retrieved`。直接调用没有 `Context` 时跳过子集校验并标 `session_unavailable`。账本不跨进程、不跨重启，也不证明证据支持结论。
