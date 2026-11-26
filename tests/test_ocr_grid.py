@@ -18,6 +18,7 @@ from knowmcp.ocr.grid import (
     _shaded_grid,
     parse_grid,
 )
+from knowmcp.parsers.document import DocumentParser
 from knowmcp.parsers.image import ImageParser
 
 
@@ -50,6 +51,42 @@ class _TableLikeOcr(_FakeOcr):
 class _ProseOcr(_FakeOcr):
     def image_to_lines(self, data: bytes) -> list[OcrLine]:
         return [OcrLine("hello world", (10, 10, 120, 25), 1.0)]
+
+
+def test_parse_grid_row_tolerance_keeps_tight_rows() -> None:
+    # Row pitch 26px, line height 24px: the default 1.2x tolerance merges them.
+    lines = [
+        OcrLine("A", (10, 10, 40, 34)),
+        OcrLine("B", (100, 10, 130, 34)),
+        OcrLine("1", (10, 36, 40, 60)),
+        OcrLine("2", (100, 36, 130, 60)),
+    ]
+    default = parse_grid(lines)
+    tight = parse_grid(lines, row_tolerance=8)
+    assert default is not None and tight is not None
+    assert tight.n_rows > default.n_rows
+
+
+def test_document_parser_keeps_ocr_line_boxes() -> None:
+    parser = DocumentParser(ocr=_FakeOcr())
+    lines = parser._ocr_lines(b"image")
+    assert [line.text for line in lines] == ["A", "B", "1", "2"]
+    assert lines[0].box == (10, 10, 40, 25)
+
+
+def test_ocr_pdf_page_returns_lines(tmp_path) -> None:
+    import pymupdf
+
+    path = tmp_path / "blank.pdf"
+    document = pymupdf.open()
+    document.new_page(width=300, height=200)
+    document.save(str(path))
+    document.close()
+    parser = DocumentParser(ocr=_FakeOcr())
+    with pymupdf.open(path) as document:
+        text, lines = parser._ocr_pdf_page(document[0])
+    assert text
+    assert lines and lines[0].box == (10, 10, 40, 25)
 
 
 def test_index_of_clamps_outside_bounds() -> None:

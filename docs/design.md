@@ -279,7 +279,7 @@ class TextBlock:
 **统一表格契约**：PDF / DOCX / Excel / HTML / Markdown / CSV 的表格统一为 `kind=table`，
 正文以 Markdown 表头 + 分隔行开头，metadata 至少包含：
 
-- `table_source`：`pdf | docx | xlsx | xls | html | markdown | csv`
+- `table_source`：`pdf | pdf_scan | docx | xlsx | xls | html | markdown | csv`
 - `table_id`：文件内逻辑表格身份；`parent_key` 直接使用它（PDF 保留 `page:N:table:M` 形状，
   使 page 父块仍能匹配其子表）
 - `table_index`：容器内序号（0 基）
@@ -301,6 +301,14 @@ class TextBlock:
 
 原生 PDF 的物理行合并有一个保护：`merge_wrapped` 只在**两行不同时含金额**时合并。换行文本和
 多行表头没有金额，仍可合并；紧凑财报里相邻的数据行都有金额，不再被拼成一行（077/060/063）。
+
+**扫描版 PDF 表格**（`table_source=pdf_scan`）：OCR 行框先经 `scan_table.trim_scan_lines`
+裁到表格区域（首个多列金额行为数据起点，向上找 ≥3 单元格的行为表头，丢弃单单元格分节行），
+再 `parse_grid(merge=False, row_tolerance=0.5×行高)` 聚类；`render_grid_markdown` 把
+rowspan/colspan 展开成矩形 Markdown（覆盖位置填满值），复用 `render_markdown_table`。
+质量一律 `review`，带 `table_bbox`/`page_size`/`table_raw`；页面文本暂不扣除表格区域，
+因此同一页会出现“页面文本 + 表格块”两份内容。已知限制：列头若与行标签左边界差异较大，
+grid 可能多出一个空的左侧列，但行列查找仍可用。
 
 **表格质量与证据降级**：每个表格 block 可携带 `table_quality`：
 

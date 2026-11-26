@@ -21,7 +21,9 @@ LEGACY_TABLE_KINDS = frozenset({"pdf_table", "table", "sheet"})
 
 # Table sources understood by the contract.  ``xls`` is the legacy binary
 # Excel format; both Excel variants share the same rendering rules.
-TABLE_SOURCES = frozenset({"pdf", "docx", "xlsx", "xls", "html", "markdown", "csv"})
+TABLE_SOURCES = frozenset(
+    {"pdf", "pdf_scan", "docx", "xlsx", "xls", "html", "markdown", "csv"}
+)
 
 
 def is_table_metadata(metadata: dict[str, Any]) -> bool:

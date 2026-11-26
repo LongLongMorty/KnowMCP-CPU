@@ -75,7 +75,7 @@ def test_ocr_page_skips_word_tables(tmp_path, monkeypatch):
     pdf = tmp_path / "scan.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     parser = DocumentParser(ocr=MagicMock())
-    monkeypatch.setattr(parser, "_ocr_pdf_page", lambda _page: table_text)
+    monkeypatch.setattr(parser, "_ocr_pdf_page", lambda _page: (table_text, []))
 
     blocks = parser.reparse_with_ocr(pdf)
 

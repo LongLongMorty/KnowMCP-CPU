@@ -22,6 +22,10 @@
 - **PDF 表格行合并修复**：`merge_wrapped` 不再合并两个都含金额的物理行，避免紧凑财报把相邻
   数据行拼成一行。41 张表抽检中，长单元格（>120 字符）表格从约 9 张降到 2 张；077 从
   2 个碎片恢复为 33 行完整表；006/058 等干净表行数不变。
+- **扫描版 PDF 表格重建**：OCR 行框先裁到表格区域（多列金额行为数据起点，向上找表头），
+  再按 0.5× 行高聚类，生成矩形 Markdown 表格块（`table_source=pdf_scan`）。质量一律
+  `review`，带 `table_bbox`/`page_size`/`table_raw`；facts 与 `read_table_source` 自动可用。
+  页面文本暂不扣除表格区域，同一页会同时有页面文本和表格块。
 - **查询相关引文**：`search` / `search_across` 的 `citation` 增加 `quote` 和 `quote_span`，
   返回 chunk 内与 query 词面最匹配的句子或表格行及其字符区间。选择在查询时完成，
   不需要重建索引；CJK 按二元组匹配，Markdown 表头行降权。

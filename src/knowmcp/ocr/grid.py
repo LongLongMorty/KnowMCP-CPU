@@ -599,14 +599,18 @@ def _rule_grid(
 
 
 def _box_grid(
-    lines: Sequence[OcrLine], *, merge: bool, profile: str = "general"
+    lines: Sequence[OcrLine],
+    *,
+    merge: bool,
+    profile: str = "general",
+    row_tolerance: float | None = None,
 ) -> TableGrid | None:
     budget = profile == "budget"
     schedule = profile == "schedule"
     positioned = [line for line in lines if line.has_geometry and line.text.strip()]
     if len(positioned) < 2:
         return None
-    row_groups = _group_rows(positioned)
+    row_groups = _group_rows(positioned, tolerance=row_tolerance)
 
     # Columns: the first row with >= 3 boxes is the header; otherwise cluster.
     header_row = next((group for group in row_groups if len(group) >= 3), None)
@@ -800,6 +804,7 @@ def parse_grid(
     scale: float = 1,
     merge: bool = True,
     profile: str = "general",
+    row_tolerance: float | None = None,
 ) -> TableGrid | None:
     """Recover a logical table grid from OCR lines.
 
@@ -821,7 +826,9 @@ def parse_grid(
     scaled = _scale_lines(lines, scale)
     budget = profile == "budget"
     schedule = profile == "schedule"
-    box = _box_grid(scaled, merge=merge, profile=profile)
+    box = _box_grid(
+        scaled, merge=merge, profile=profile, row_tolerance=row_tolerance
+    )
     anchor = _anchor_grid(scaled, merge=merge) if image_path is not None else None
 
     chosen: TableGrid | None = None

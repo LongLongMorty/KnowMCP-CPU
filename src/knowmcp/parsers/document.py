@@ -7,10 +7,10 @@ from pathlib import Path
 
 from ..logging import get_logger
 from ..models import ContentType
-from ..ocr.base import OcrEngine
+from ..ocr.base import OcrEngine, OcrLine
 from ..ocr.layout import filter_lines, reconstruct_rows
 from ..quality import assess_text
-from ..table_quality import quality_from_pdf_signals
+from ..table_quality import quality_from_grid, quality_from_pdf_signals
 from .base import Parser, TextBlock, image_worth_ocr
 from .table_context import (
     TableContext,
@@ -150,6 +150,14 @@ class DocumentParser(Parser):
             logger.warning("OCR failed for embedded image: %s", exc)
             return ""
 
+    def _ocr_lines(self, blob: bytes) -> list[OcrLine]:
+        """Filtered OCR lines with their boxes, before row reconstruction."""
+        lines = self._ocr.image_to_lines(blob) if self._ocr is not None else []
+        kept, dropped = filter_lines(lines, min_confidence=self._ocr_min_confidence)
+        if dropped:
+            logger.debug("OCR dropped %d low-confidence/symbol-only line(s)", dropped)
+        return kept
+
     def _ocr_rows(self, blob: bytes) -> list[str]:
         """Structured OCR -> visual rows, after dropping junk lines.
 
@@ -157,10 +165,7 @@ class DocumentParser(Parser):
         geometry yields one line per item. Low-confidence and symbol-only lines
         are dropped so decorative images/rules cannot pollute chunks.
         """
-        lines = self._ocr.image_to_lines(blob) if self._ocr is not None else []
-        kept, dropped = filter_lines(lines, min_confidence=self._ocr_min_confidence)
-        if dropped:
-            logger.debug("OCR dropped %d low-confidence/symbol-only line(s)", dropped)
+        kept = self._ocr_lines(blob)
         if self._ocr_layout_rows:
             return reconstruct_rows(kept)
         return [line.text.strip() for line in kept if line.text.strip()]
@@ -208,6 +213,7 @@ class DocumentParser(Parser):
                 raw_len = len(text)
                 used_ocr = False
                 garbled_layer = False
+                ocr_lines: list[OcrLine] = []
                 if (
                     self._ocr is not None
                     and not force_ocr
@@ -221,7 +227,7 @@ class DocumentParser(Parser):
                 if self._ocr is not None and (
                     force_ocr or garbled_layer or raw_len < self._ocr_min_chars
                 ):
-                    ocr_text = self._ocr_pdf_page(page)
+                    ocr_text, ocr_lines = self._ocr_pdf_page(page)
                     if ocr_text:
                         # Trust OCR over a garbled/empty text layer.
                         if force_ocr or garbled_layer:
@@ -327,6 +333,10 @@ class DocumentParser(Parser):
                         if table.lead:
                             table_meta["table_lead"] = table.lead
                         blocks.append(TextBlock(text=table.to_markdown(), metadata=table_meta))
+                    if used_ocr and ocr_lines:
+                        self._append_scan_table(
+                            blocks, page, page_index, ocr_lines, path
+                        )
                 # Embedded figures only when the page is not text-rich (its text
                 # is already in the layer) and was not OCR'd as a whole (a scanned
                 # page image would otherwise be OCR'd twice).
@@ -422,15 +432,79 @@ class DocumentParser(Parser):
                 )
         return found
 
-    def _ocr_pdf_page(self, page) -> str:
+    def _ocr_pdf_page(self, page) -> tuple[str, list[OcrLine]]:
+        """OCR one rendered page; returns visual text plus lines with boxes."""
         if self._ocr is None:
-            return ""
+            return "", []
         try:
             pixmap = page.get_pixmap(dpi=self._pdf_dpi)
-            return "\n".join(self._ocr_rows(pixmap.tobytes("png"))).strip()
+            lines = self._ocr_lines(pixmap.tobytes("png"))
+            if self._ocr_layout_rows:
+                text = "\n".join(reconstruct_rows(lines)).strip()
+            else:
+                text = "\n".join(
+                    line.text.strip() for line in lines if line.text.strip()
+                ).strip()
+            return text, lines
         except Exception as exc:  # noqa: BLE001
             logger.warning("OCR failed for page %s: %s", getattr(page, "number", "?"), exc)
-            return ""
+            return "", []
+
+    def _append_scan_table(self, blocks, page, page_index, lines, path) -> None:
+        """Add a table block for a scanned page, from OCR line geometry."""
+        from ..ocr.grid import parse_grid
+        from .scan_table import header_row_count, render_grid_markdown, trim_scan_lines
+
+        trimmed = trim_scan_lines(lines)
+        if trimmed is None:
+            return
+        try:
+            # _scale_lines divides by ``scale``: pixels / (dpi/72) = points.
+            scale = self._pdf_dpi / 72
+            heights = sorted(line.height for line in trimmed if line.height > 0)
+            row_tolerance = (
+                max(2.0, heights[len(heights) // 2] * 0.5 / scale)
+                if heights else None
+            )
+            grid = parse_grid(
+                trimmed,
+                scale=scale,
+                merge=False,
+                row_tolerance=row_tolerance,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Scan table grid failed for page %s: %s", page_index, exc)
+            return
+        if grid is None or grid.n_rows < 3 or grid.n_cols < 2:
+            return
+        rendered = render_grid_markdown(grid)
+        if rendered is None:
+            return
+        text, header = rendered
+        table_id = f"page:{page_index}:scan_table:0"
+        header_rows = header_row_count(grid)
+        table_meta = make_table_metadata(
+            table_source="pdf_scan",
+            table_id=table_id,
+            table_index=0,
+            table_header=header,
+            table_columns=grid.n_cols,
+            table_rows=[0, grid.n_rows - header_rows],
+            page=page_index,
+            start_line=page_index,
+            end_line=page_index,
+            table_quality=quality_from_grid(grid.to_dict(table_id, path.name)),
+        )
+        if grid.bbox is not None:
+            table_meta["table_bbox"] = [round(value, 1) for value in grid.bbox]
+        table_meta["page_size"] = [
+            round(page.rect.width, 1),
+            round(page.rect.height, 1),
+        ]
+        raw = "\n".join(reconstruct_rows(trimmed)).strip()
+        if raw:
+            table_meta["table_raw"] = raw[:6000]
+        blocks.append(TextBlock(text=text, metadata=table_meta))
 
     # ------------------------------------------------------------------ DOCX
 
