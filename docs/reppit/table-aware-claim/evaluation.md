@@ -175,6 +175,24 @@ correct supported: 0/9
 wrong rejected: 0/0 (wrong still supported: 0)
 ```
 
+### 回归基线
+
+表格解析和质量状态另有 golden-snapshot 回归。本次改动不涉及解析器，仍跑了两层：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\table_quality_regression.py --tier fast
+.\.venv\Scripts\python.exe scripts\table_quality_regression.py --tier slow
+```
+
+```text
+pass: checked 23 files, 60 tables; 0 failed
+pass: checked 6 files, 7 tables; 0 failed
+```
+
+基线锁定每个文件的表数量、`table_quality` 状态、行列数、表头与整表文本哈希；
+结构漂移必须人工审查 diff 后 `--update`。fast 层随 pytest 默认运行，slow 层需要
+OCR，约 2 分钟。
+
 ## 后续
 
 1. 重新生成 024 类题：列标签带完整表头路径（`Residential Customers / Inland`），

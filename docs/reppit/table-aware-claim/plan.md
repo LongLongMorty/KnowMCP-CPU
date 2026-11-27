@@ -124,6 +124,7 @@
 | 2026-11-27 | `python scripts/eval_table_claim_support.py` | exact 20/20 correct supported、2/2 wrong rejected；lookup 19/20、2/2 wrong 不再 supported、0 wrong supported；corrupted synthetic 0/9 | Phase 4.4，见 `evaluation.md` |
 | 2026-11-27 | `pytest tests/test_table_claim_support_eval.py -q` | 6 passed | Phase 4.4 |
 | 2026-11-27 | `ruff check scripts/eval_table_claim_support.py tests/test_table_claim_support_eval.py` | All checks passed | Phase 4.4 |
+| 2026-11-27 | `table_quality_regression.py --tier fast` / `--tier slow` | fast 23 files/60 tables；slow 6 files/7 tables；0 failed | Phase 4.4 回归 |
 | 2026-11-27 | `pytest -q --ignore=tests/test_index_interruption.py` | 634 passed, 4 skipped | Phase 4.4 全量 |
 
 - 未覆盖项：图片表（无 facts）；旧索引 facts 缺 table_id/quality；多表同标签的自动消歧；
