@@ -62,7 +62,7 @@ class App:
         )
         self.reports = ReportService(self.state, self.retrieval, settings)
         self.facts = FactsService(self.store)
-        self.ledger = EvidenceLedger()
+        self.ledger = EvidenceLedger(self.state)
         self.audit = AnswerAuditService(self.state, self.store, self.ledger)
         self.sync = SyncService(settings, self.pipeline, self.state, get_task_manager())
         self._preload_thread: threading.Thread | None = None

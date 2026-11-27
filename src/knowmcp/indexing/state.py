@@ -4,7 +4,7 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ..db_schema import INDEX_MIGRATIONS, migrate
@@ -469,6 +469,78 @@ class IndexState:
                 "SELECT * FROM answer_audits WHERE id = ?", (audit_id,)
             ).fetchone()
         return _answer_audit_row(row) if row is not None else None
+
+    def record_evidence(
+        self,
+        scope: str,
+        chunk_ids: Iterable[str],
+        now: float,
+        *,
+        max_per_scope: int,
+        ttl_seconds: float,
+    ) -> None:
+        """Remember retrieved chunk ids for one client scope."""
+        ids = [str(chunk_id) for chunk_id in chunk_ids if chunk_id]
+        if not scope or not ids:
+            return
+        cutoff = now - ttl_seconds if ttl_seconds else None
+        with self._lock, self._connection:
+            self._connection.executemany(
+                "INSERT INTO evidence_ledger(scope, chunk_id, retrieved_at) "
+                "VALUES (?, ?, ?) "
+                "ON CONFLICT(scope, chunk_id) DO UPDATE SET "
+                "retrieved_at = excluded.retrieved_at",
+                [(scope, chunk_id, now) for chunk_id in ids],
+            )
+            if cutoff is not None:
+                self._connection.execute(
+                    "DELETE FROM evidence_ledger "
+                    "WHERE scope = ? AND retrieved_at < ?",
+                    (scope, cutoff),
+                )
+            count = self._connection.execute(
+                "SELECT COUNT(*) FROM evidence_ledger WHERE scope = ?",
+                (scope,),
+            ).fetchone()[0]
+            if count > max_per_scope:
+                self._connection.execute(
+                    "DELETE FROM evidence_ledger WHERE scope = ? AND chunk_id IN ("
+                    "SELECT chunk_id FROM evidence_ledger WHERE scope = ? "
+                    "ORDER BY retrieved_at ASC, rowid ASC LIMIT ?)",
+                    (scope, scope, count - max_per_scope),
+                )
+
+    def contains_evidence(
+        self, scope: str, chunk_id: str, cutoff: float | None
+    ) -> bool:
+        """True when *scope* retrieved *chunk_id* after *cutoff*."""
+        if not scope or not chunk_id:
+            return False
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT retrieved_at FROM evidence_ledger "
+                "WHERE scope = ? AND chunk_id = ?",
+                (scope, chunk_id),
+            ).fetchone()
+            if row is None:
+                return False
+            if cutoff is not None and row["retrieved_at"] < cutoff:
+                self._connection.execute(
+                    "DELETE FROM evidence_ledger "
+                    "WHERE scope = ? AND chunk_id = ?",
+                    (scope, chunk_id),
+                )
+                return False
+            return True
+
+    def clear_evidence(self, scope: str | None = None) -> None:
+        with self._lock, self._connection:
+            if scope:
+                self._connection.execute(
+                    "DELETE FROM evidence_ledger WHERE scope = ?", (scope,)
+                )
+            else:
+                self._connection.execute("DELETE FROM evidence_ledger")
 
     def sources(self, collection: str) -> Iterator[str]:
         with self._lock:

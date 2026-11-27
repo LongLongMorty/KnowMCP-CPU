@@ -28,9 +28,10 @@
   `partial/unsupported` claim 才 `ok`）。这是本地确定性检查，不是语义蕴含；同义改写、
   反义、未覆盖的单位换算会保守误报；离线 LLM judge 校准 36 例为 13/13 supported、
   20/20 contradiction、0 false positive，但 9.13s/claim，不进入默认路径，agent 协议要求
-  提交前逐 claim 语义自检。读工具会把本次会话返回的 chunk 记入进程内账本，
-  `submit_answer` 要求引用是账本子集（否则 `not_retrieved`）；账本上限 500 条、TTL 2 小时，
-  不跨重启。归因仍依赖 agent 主动提交，服务端不自动捕获答案。
+  提交前逐 claim 语义自检。读工具会把返回的 chunk 记入客户端维度账本
+  （`clientInfo` hash + SQLite；500 条/2 小时；无 clientInfo 退回进程内），`submit_answer`
+  要求引用是该 scope 在 TTL 内检索过的 chunk（否则 `not_retrieved`）；同客户端 app 重启/重连后
+  仍可验证，但不是严格 per-conversation。归因仍依赖 agent 主动提交，服务端不自动捕获答案。
 - **统一表格契约 + 质量降级**：PDF / 扫描版 PDF（OCR 行几何）/ Word / Excel / CSV/TSV / HTML / Markdown 的表格统一为 `kind=table` + `table_source` + Markdown 表头，分块时表头随块重复；DOCX/Excel/HTML/CSV/Markdown 表格也进入**单元格级 facts 索引**（trigram FTS + 行列标签标准化，`lookup_facts` 可查）。原生 PDF 仍从文本层词坐标重建表格（几何聚类 + 列边界 + 表头识别），**支持多级表头分组行检测**（如"二. 累计折旧"→"本期计提"生成层级路径 `累计折旧/本期计提`）和**跨页表格分组传递**。图片表另带 `table_bbox`/`image_size`（原图像素坐标与尺寸，`read_context` 可定位到表格区域）和 `table_quality`（`ok/review/abstain/unknown`）：图片表一律 `review`（不授予 `ok`，盲测发现高置信度网格仍可能列合并），极低置信度或无法恢复 grid 的表格图为 `abstain`，非表格图片为 `unknown`；结构化来源（CSV/TSV/Markdown/HTML/XLSX/XLS/DOCX）直接读源网格，标为 `ok`；原生 PDF 表格默认 `review`；只有四信号全满、表头短且唯一、行数≥3、无长单元格的干净表才 `ok`（37 张验证中 7 张）。`review` 的 facts 带 `review_required` 且默认不返回值，`abstain` 默认不返回；`search` 命中 `review/abstain` 表格时会在返回文本前插入核对提示（只放 metadata 不足以让 reader 核对）；扫描版 PDF 的表格由 OCR 行框重建，质量一律 `review`，页面文本暂不扣除表格区域（同页会同时有页面文本和表格块）；旧索引的 `pdf_table/table/sheet` 仍可读，新字段需重新索引后生效。
 - **本地 OCR**：图片、无文本层/扫描的 PDF 页，以及 docx/pptx/pdf 中的**嵌入图片**（图表/截图）都会 OCR
   （RapidOCR，ONNX Runtime + 自带模型，纯 CPU 离线）；结果按图片内容 hash 缓存（`data/ocr_cache.db`），

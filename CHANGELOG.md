@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 ### Added
+- **Evidence ledger 持久化**：读工具返回的 chunk 记入客户端维度账本；scope 由 MCP
+  `clientInfo.name/version`（及可选 `_meta.client_id`）的 SHA-256 生成，写入 manifest SQLite
+  的 `evidence_ledger` 表，TTL 2 小时、每 scope 500 条。服务重启/重连后同一客户端仍可验证
+  `submit_answer` 引用；拿不到 clientInfo 时退回进程内账本。不是严格 per-conversation。
 - **Agent 提交前语义自检**：`submit_answer` 协议要求 agent 在提交前用自身模型逐 claim
   对照引用做语义核对；`support.status=ok` 只代表词面/数字/方向检查通过，不代表语义支持。
   离线 LLM judge 校准 36 例得到 supported 13/13、contradiction 20/20、false positive 0，
@@ -42,9 +46,9 @@
   每个 chunk 存在；可选 `quote` 经 NFKC/空白/大小写归一化后必须出现在 chunk 原文中，
   汇总为 `ok`/`partial`/`invalid` 并写入 manifest SQLite 的 `answer_audits` 表。
   归因依赖 agent 主动提交，且只校验引文存在，不做语义蕴含判断。
-- **会话证据账本**：读工具把本次 MCP 连接返回的 chunk_id 记入进程内 `EvidenceLedger`
-  （每会话 500 条 / 2 小时），`submit_answer` 要求引用是账本子集，否则 `not_retrieved`；
-  无 `Context` 的直接调用标 `session_unavailable`。账本不跨进程/重启。
+- **客户端证据账本**：读工具把返回的 chunk_id 记入 `EvidenceLedger`，`submit_answer` 要求
+  引用是账本子集，否则 `not_retrieved`；无 `Context` 的直接调用标 `session_unavailable`。
+  初始版本为进程内，现已升级为客户端维度 SQLite（见上方“Evidence ledger 持久化”）。
 - **扫描版 PDF 表格重建**：OCR 行框先裁到表格区域（多列金额行为数据起点，向上找表头），
   再按 0.5× 行高聚类，生成矩形 Markdown 表格块（`table_source=pdf_scan`）。质量一律
   `review`，带 `table_bbox`/`page_size`/`table_raw`；facts 与 `read_table_source` 自动可用。

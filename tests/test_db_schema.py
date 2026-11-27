@@ -183,3 +183,34 @@ def test_answer_audit_support_column_is_added_to_legacy_table():
         ).fetchone() == (None,)
     finally:
         connection.close()
+
+
+def test_evidence_ledger_table_and_index_are_created():
+    connection = sqlite3.connect(":memory:")
+    try:
+        migrate(connection, "index", INDEX_MIGRATIONS)
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(evidence_ledger)")
+        }
+        assert {"scope", "chunk_id", "retrieved_at"} <= columns
+        indexes = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            )
+        }
+        assert "ix_evidence_ledger_scope" in indexes
+    finally:
+        connection.close()
+
+
+def test_evidence_ledger_is_added_to_legacy_database():
+    connection = sqlite3.connect(":memory:")
+    try:
+        migrate(connection, "index", INDEX_MIGRATIONS[:-1])
+        migrate(connection, "index", INDEX_MIGRATIONS)
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='evidence_ledger'"
+        ).fetchone() is not None
+    finally:
+        connection.close()

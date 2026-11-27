@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Sequence
 from functools import partial
@@ -35,9 +36,29 @@ async def _run(func, *args, **kwargs):
 
 
 def _session_key(ctx: Context | None) -> object | None:
-    """Process-local session identity; None for direct calls without MCP."""
+    """Client-scoped ledger identity; object fallback for unknown clients.
+
+    MCP 1.30 has no stable session id.  ``clientInfo`` plus the optional
+    ``_meta.client_id`` is stable across reconnects/restarts for the same client
+    app, so the ledger can be persisted under its hash.  When that identity is
+    unavailable, the session object keeps the original process-local behaviour.
+    """
     if ctx is None:
         return None
+    try:
+        params = ctx.session.client_params
+        info = params.clientInfo if params is not None else None
+        name = str(getattr(info, "name", "") or "").strip()
+        version = str(getattr(info, "version", "") or "").strip()
+        if name:
+            try:
+                client_id = str(ctx.client_id or "").strip()
+            except Exception:  # noqa: BLE001
+                client_id = ""
+            raw = f"{name}\x1f{version}\x1f{client_id}"
+            return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    except Exception:  # noqa: BLE001
+        pass
     try:
         return ctx.session
     except Exception:  # noqa: BLE001

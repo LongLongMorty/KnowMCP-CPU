@@ -5,6 +5,7 @@ import time
 
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import Implementation
 
 from knowmcp import server
 from knowmcp.indexing.state import IndexState
@@ -176,14 +177,26 @@ async def test_mcp_session_ledger(app, monkeypatch) -> None:
         }))
         assert bad["citations"][0]["status"] == "not_retrieved"
 
-    # A new MCP connection has its own ledger.
+    # The same client app reconnects: the ledger survives the new connection.
     async with create_connected_server_and_client_session(server.mcp) as client:
         await client.initialize()
         fresh = _payload(await client.call_tool("submit_answer", {
             "collection": "c", "question": "q", "answer": "42",
             "citations": [chunk_id],
         }))
-        assert fresh["citations"][0]["status"] == "not_retrieved"
+        assert fresh["citations"][0]["status"] == "ok"
+
+    # A different client app has its own scope.
+    async with create_connected_server_and_client_session(
+        server.mcp,
+        client_info=Implementation(name="other-client", version="1.0"),
+    ) as client:
+        await client.initialize()
+        other = _payload(await client.call_tool("submit_answer", {
+            "collection": "c", "question": "q", "answer": "42",
+            "citations": [chunk_id],
+        }))
+        assert other["citations"][0]["status"] == "not_retrieved"
 
 
 def test_answer_audit_persists_after_reopen(tmp_path) -> None:
@@ -352,3 +365,20 @@ async def test_submit_answer_tool_with_claims(app, monkeypatch) -> None:
     assert record["support"]["status"] == "supported"
     got = await server.get_answer_audit(record["id"])
     assert got["claims"][0]["status"] == "supported"
+
+
+def test_ledger_survives_new_audit_service(app) -> None:
+    chunk_id = _chunk(app)
+    first = EvidenceLedger(app.state)
+    first.record("scope-a", [chunk_id])
+
+    service = AnswerAuditService(app.state, app.store, EvidenceLedger(app.state))
+    record = service.submit(
+        "c", "q", "42", [chunk_id], session_key="scope-a"
+    )
+    assert record["citations"][0]["status"] == "ok"
+
+    other = service.submit(
+        "c", "q", "42", [chunk_id], session_key="scope-b"
+    )
+    assert other["citations"][0]["status"] == "not_retrieved"

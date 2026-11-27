@@ -94,6 +94,23 @@ def _vector_times(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE chunks ADD COLUMN {column} REAL")
 
 
+def _evidence_ledger_table(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS evidence_ledger (
+            scope       TEXT NOT NULL,
+            chunk_id    TEXT NOT NULL,
+            retrieved_at REAL NOT NULL,
+            PRIMARY KEY (scope, chunk_id)
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS ix_evidence_ledger_scope "
+        "ON evidence_ledger(scope, retrieved_at)"
+    )
+
+
 def _answer_audit_support(connection: sqlite3.Connection) -> None:
     """Add the claim-support JSON column to an existing audit table."""
     columns = {
@@ -185,6 +202,7 @@ CREATE TABLE IF NOT EXISTS answer_audits (
 CREATE INDEX IF NOT EXISTS ix_answer_audits_collection ON answer_audits(collection, created_at)
 """),
     _answer_audit_support,
+    _evidence_ledger_table,
 )
 VECTOR_MIGRATIONS = (
     _sql("""
