@@ -728,6 +728,11 @@ python -m knowmcp.server           # 监听 http://localhost:8001/sse
   `tests/fixtures/table_quality/expected.json`。fast 层秒级、随 pytest 默认运行；slow 层
   OCR 约 2 分钟，需 `KNOWMCP_TABLE_REGRESSION=1`。源文件或解析结果变化后必须审查 diff
   再 `--update`；数据目录缺失时跳过。
+- 真实答案 claim 评测：`scripts/eval_real_claim_support.py` 在 31 道 table benchmark 题上生成
+  reader 答案 + 引用，并用 raw OCR 做 claim support。30 题有效：correct 25 / wrong 5；
+  correct supported 19/25；wrong rejected 3/5；wrong but supported 2（值在表中重复或 raw OCR
+  本身错字）；correct but cited raw text unsupported 6（raw 片段缺值/缺实体）。结论：表格
+  单元格答案需要 table-aware 校验，纯文本 claim support 无法验证行列关系。
 - 命令：`python -m pytest -q`（无需 GPU/网络）、`python -m ruff check src tests scripts`。
 - 冒烟：`python -m knowmcp.server` + `curl` SSE 端点。
 
