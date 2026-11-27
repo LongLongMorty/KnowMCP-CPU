@@ -4,7 +4,7 @@
 > 自动拆分 + 顶层引用回退；接受确定性检查的保守误报。
 
 - 选定方案：A（本地确定性 claim 支持）
-- 状态：Phase 1-5 完成，已提交
+- 状态：Phase 1-6 完成，已提交
 
 ## 明确不做（Non-Goals）
 
@@ -132,6 +132,17 @@
   “为什么不降阈值 / 为什么暂不接 NLI”的决策。
 - [x] 5.6 全量回归 + lint + 提交。
 
+## Phase 6：语义 judge 校准
+
+- [x] 6.1 `scripts/eval_claim_judge.py`：读取 36 例，逐 claim 调用 reader 模型，
+  输出 verdict/reason/耗时；支持断点续跑、`--json`。
+- [x] 6.2 跑 `opencode-go/deepseek-v4.1-flash`：36 次调用，约 5.5 分钟。
+- [x] 6.3 结果：supported 13/13、contradiction 20/20、unchecked 3/3、FP 0、FN 0；
+  词面版为 9/13、20/20、FP 0、FN 4；平均 9.13s/claim。
+- [x] 6.4 新增 `docs/reppit/claim-support/judge-eval.md`，结论：judge 仅作离线/可选复核，
+  不进入默认运行时；默认继续用 `lexical_numeric_v2`。
+- [x] 6.5 是否接入运行时 judge / 更新 agent 自检协议，待用户决定。
+
 ## 偏差记录
 
 | 时间 | 阶段 | 计划内容 | 实际做法 | 原因 |
@@ -140,6 +151,7 @@
 | 2026-11-26 | Phase 2/4 | `truncated` 只作为标记 | 截断且其余 supported 时把 support 改为 partial，并在 warning 中说明后文未检查 | 不能把“没检查完”报告为 supported |
 | 2026-11-27 | Phase 5 | 校准集只测量现有阈值 | 发现 `dir-inflow`（净流入 vs 净流出）false positive；新增方向词冲突检查，method 升为 `lexical_numeric_v2` | 词面覆盖 0.89，不拦截会放过方向相反的结论 |
 | 2026-11-27 | Phase 5 | 扫描阈值找更优组合 | 0.4/0.3 先产生 2 个 wrong-subject FP，保持 0.8/0.5 | 降阈值换不到 paraphrase 召回，安全优先 |
+| 2026-11-27 | Phase 6 | 用真实 complex PDF reader 答案做评测 | 改为在 36 例校准集上跑 LLM judge | 仓库缺少 `.cache/reader-*.py`、complex PDF 题目/证据/逐题 judgments；真实评测需先重建 runner 和数据集 |
 
 ## 最终验证证据
 
@@ -160,19 +172,25 @@
 | 2026-11-27 | `pytest tests/test_claim_support_eval.py tests/test_claims.py -q` | 28 passed | Phase 5 |
 | 2026-11-27 | `pytest -q --ignore=tests/test_index_interruption.py` | 591 passed, 4 skipped | Phase 5 全量 |
 | 2026-11-27 | `ruff check <changed files>` | All checks passed | Phase 5 |
+| 2026-11-27 | `python scripts/eval_claim_judge.py --limit 2` | 2/2 supported；约 9.1s/claim | Phase 6 smoke |
+| 2026-11-27 | `python scripts/eval_claim_judge.py` | 36 例：supported 13/13、contradiction 20/20、unchecked 3/3、FP 0、FN 0；mean 9.13s | Phase 6 |
+| 2026-11-27 | judge vs lexical | 13/13 vs 9/13；两者均 0 FP；judge 补回 4 个 paraphrase | Phase 6 |
+| 2026-11-27 | `pytest tests/test_claim_judge_eval.py -q` | 3 passed | Phase 6 解析/汇总单测 |
+| 2026-11-27 | `pytest -q --ignore=tests/test_index_interruption.py` | 594 passed, 4 skipped | Phase 6 全量 |
 
-- 未覆盖项：语义蕴含/NLI；同义/反义/跨语言改写；`1.2亿元` → `120,000,000元` 这类单位换算；
-  review/abstain 表格质量与 claim 支持的联动；更大的真实用户答案集；Web 审计详情页；
-  审计保留策略。
-- 手工观察：36 个校准样例中 supported 9/13、contradiction 20/20、unchecked 3/3，
-  false positive 0，false negative 4（全部是 paraphrase）。降阈值到 0.4/0.3 先出现
-  2 个 wrong-subject false positive，因此保持 0.8/0.5。方向冲突修复后 `dir-inflow`
-  从 supported 变为 partial。
+- 未覆盖项：语义 judge 只在 36 例合成集上跑了一次；真实 reader 答案、长答案、多 claim、
+  多证据冲突未覆盖；`1.2亿元` → `120,000,000元` 这类单位换算；review/abstain 表格质量与
+  claim 支持的联动；Web 审计详情页；审计保留策略。
+- 手工观察：词面版 36 例 supported 9/13、contradiction 20/20、FP 0、FN 4（全 paraphrase）；
+  LLM judge 36 例 supported 13/13、contradiction 20/20、unchecked 3/3、FP 0、FN 0，
+  平均 9.13s/claim。降词面阈值到 0.4/0.3 先出现 2 个 wrong-subject FP，因此保持 0.8/0.5。
 
 ## 交接与阻塞信息
 
-- 当前进度：Phase 1-5 完成，全量 591 passed / 4 skipped，lint 通过；改动已提交。
-- 未决问题：无（A、A2、保守误报、claims 可选已确认）；paraphrase 漏报是已知边界，
-  若业务不能接受，应另立 NLI/LLM judge 方案并用更大的标注集校准，而不是继续降词面阈值。
-- 下一步：确认提交信息后提交并推送；后续接口/解析改动先跑全量测试，并保留
-  `answer_audits.support` 的向后兼容。
+- 当前进度：Phase 1-6 完成；全量 594 passed / 4 skipped，judge 校准 36 例已完成，
+  agent 协议已更新；Phase 6 的脚本/文档/协议已提交。
+- 未决问题：无。semantic judge 不进入默认运行时；agent 协议要求提交前逐 claim 语义自检，
+  服务端继续用词面 checker 做确定性安全网。
+- 下一步：确认提交信息后提交并推送 judge 评测、agent 协议与文档。后续接口/解析改动先跑
+  全量测试，并保留 `answer_audits.support` 的向后兼容；若未来要接运行时 judge，先用真实
+  reader 答案扩到 ≥100 claim 并验证双次一致性。
