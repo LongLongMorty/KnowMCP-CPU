@@ -4,7 +4,7 @@
 > 自动拆分 + 顶层引用回退；接受确定性检查的保守误报。
 
 - 选定方案：A（本地确定性 claim 支持）
-- 状态：Phase 1-6 完成，已提交
+- 状态：Phase 1-7 完成，已提交
 
 ## 明确不做（Non-Goals）
 
@@ -143,6 +143,20 @@
   不进入默认运行时；默认继续用 `lexical_numeric_v2`。
 - [x] 6.5 是否接入运行时 judge / 更新 agent 自检协议，待用户决定。
 
+## Phase 7：真实答案 claim-support 评测
+
+- [x] 7.1 `tests/fixtures/claim_support/real_cases.jsonl`：21 道真实表格题 + 10 道对抗表，
+  含 question/gold/raw_text/grid。
+- [x] 7.2 `scripts/eval_real_claim_support.py`：reader 生成 value/answer/citation，
+  claim support 只用 raw OCR text；输出 correctness、support、citation、延迟。
+- [x] 7.3 `tests/test_real_claim_support_eval.py`：fixture schema、JSON 解析、错误排除与
+  wrong/correct 支持统计。
+- [x] 7.4 跑 `opencode-go/deepseek-v4.1-flash` 31 题；30 题有效，1 题 CLI 超时。
+- [x] 7.5 新增 `docs/reppit/claim-support/real-eval.md`：结果、错误分类、结论。
+- [x] 7.6 结论：真实表格问答上纯文本 claim support 不够；下一步应做 table-aware claim
+  （table_id + row/col + table_quality），不继续调词面阈值/加 judge。
+- [x] 7.7 全量回归 + lint + 提交。
+
 ## 偏差记录
 
 | 时间 | 阶段 | 计划内容 | 实际做法 | 原因 |
@@ -152,6 +166,7 @@
 | 2026-11-27 | Phase 5 | 校准集只测量现有阈值 | 发现 `dir-inflow`（净流入 vs 净流出）false positive；新增方向词冲突检查，method 升为 `lexical_numeric_v2` | 词面覆盖 0.89，不拦截会放过方向相反的结论 |
 | 2026-11-27 | Phase 5 | 扫描阈值找更优组合 | 0.4/0.3 先产生 2 个 wrong-subject FP，保持 0.8/0.5 | 降阈值换不到 paraphrase 召回，安全优先 |
 | 2026-11-27 | Phase 6 | 用真实 complex PDF reader 答案做评测 | 改为在 36 例校准集上跑 LLM judge | 仓库缺少 `.cache/reader-*.py`、complex PDF 题目/证据/逐题 judgments；真实评测需先重建 runner 和数据集 |
+| 2026-11-27 | Phase 7 | 真实答案评测 | 改用 table benchmark 的 31 题（21 真实表 + 10 对抗表），用 value 作为 claim | complex PDF 数据缺失；表格题有 gold/raw/grid，能直接验证真实 reader 答案；整句含题干框架，value 才是可核验 claim |
 
 ## 最终验证证据
 
@@ -175,22 +190,28 @@
 | 2026-11-27 | `python scripts/eval_claim_judge.py --limit 2` | 2/2 supported；约 9.1s/claim | Phase 6 smoke |
 | 2026-11-27 | `python scripts/eval_claim_judge.py` | 36 例：supported 13/13、contradiction 20/20、unchecked 3/3、FP 0、FN 0；mean 9.13s | Phase 6 |
 | 2026-11-27 | judge vs lexical | 13/13 vs 9/13；两者均 0 FP；judge 补回 4 个 paraphrase | Phase 6 |
+| 2026-11-27 | `python scripts/eval_real_claim_support.py` | 31 题：30 有效（1 超时）；correct 25、wrong 5；correct supported 19/25；wrong rejected 3/5；wrong but supported 2；correct but unsupported 6；citation 23/30 | Phase 7 |
+| 2026-11-27 | `pytest tests/test_real_claim_support_eval.py -q` | 3 passed | Phase 7 |
+| 2026-11-27 | `pytest -q --ignore=tests/test_index_interruption.py` | 609 passed, 4 skipped | Phase 7 全量 |
 | 2026-11-27 | `pytest tests/test_claim_judge_eval.py -q` | 3 passed | Phase 6 解析/汇总单测 |
 | 2026-11-27 | `pytest -q --ignore=tests/test_index_interruption.py` | 594 passed, 4 skipped | Phase 6 全量 |
 
-- 未覆盖项：语义 judge 只在 36 例合成集上跑了一次；真实 reader 答案、长答案、多 claim、
-  多证据冲突未覆盖；`1.2亿元` → `120,000,000元` 这类单位换算；review/abstain 表格质量与
-  claim 支持的联动；Web 审计详情页；审计保留策略。
+- 未覆盖项：真实答案评测用 table benchmark（31 题），不是 complex PDF；单模型单次运行，
+  1 题 CLI 超时；长答案、多 claim、跨页/跨表冲突、严格 per-conversation 未覆盖；
+  `1.2亿元` → `120,000,000元` 单位换算；review/abstain 表格质量与 claim 支持的联动；
+  Web 审计详情页；审计保留策略。
 - 手工观察：词面版 36 例 supported 9/13、contradiction 20/20、FP 0、FN 4（全 paraphrase）；
   LLM judge 36 例 supported 13/13、contradiction 20/20、unchecked 3/3、FP 0、FN 0，
-  平均 9.13s/claim。降词面阈值到 0.4/0.3 先出现 2 个 wrong-subject FP，因此保持 0.8/0.5。
+  平均 9.13s/claim。真实表格 31 题：30 有效，correct 25/wrong 5；correct supported 19/25；
+  wrong rejected 3/5；wrong but supported 2（一个值在表中重复，一个 raw OCR 本身错字）；
+  correct but cited raw text unsupported 6（3 个数字不在 raw 片段、3 个 OCR 缺实体/日期）；
+  citation 23/30。结论：纯文本 claim support 不足以验证表格行列关系。
 
 ## 交接与阻塞信息
 
-- 当前进度：Phase 1-6 完成；全量 594 passed / 4 skipped，judge 校准 36 例已完成，
-  agent 协议已更新；Phase 6 的脚本/文档/协议已提交。
-- 未决问题：无。semantic judge 不进入默认运行时；agent 协议要求提交前逐 claim 语义自检，
-  服务端继续用词面 checker 做确定性安全网。
-- 下一步：确认提交信息后提交并推送 judge 评测、agent 协议与文档。后续接口/解析改动先跑
-  全量测试，并保留 `answer_audits.support` 的向后兼容；若未来要接运行时 judge，先用真实
-  reader 答案扩到 ≥100 claim 并验证双次一致性。
+- 当前进度：Phase 1-7 完成；全量 609 passed / 4 skipped，judge 36 例、真实表格 31 题
+  均已完成；Phase 7 的 fixture/script/doc 已提交。
+- 未决问题：是否继续做 **table-aware claim**（table_id + row/col + table_quality），
+  这是真实评测暴露出的下一步；继续调词面阈值或加 judge 不会解决行列关系。
+- 下一步：确认提交信息后提交并推送真实答案评测；若继续做功能，先设计 table-aware claim，
+  用 `lookup_facts`/`table_grid` 验证单元格，review/abstain 表默认不给 supported。
