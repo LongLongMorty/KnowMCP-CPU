@@ -10,6 +10,11 @@
   为 `partial`，`abstain` 为 `unsupported`，`unknown` 为 `partial`；缺 row/col 的 table citation
   降为 `partial/unverified_cell`。`lookup_facts` 新增 `table_id` 过滤。图片表没有 facts，
   继续走文本/质量策略；不做自动坐标推断或单位换算。
+- **submit_answer 可执行反馈与重试策略**：返回 `feedback`（逐 claim/citation 的 reason、
+  missing_numbers、unit_mismatches、suggested_quote、suggested_action、severity）和
+  `retry`（attempt/max_attempts/retryable/do_not_retry/next_action）。服务端按 client scope +
+  collection + question 记 attempt（30 分钟 TTL、最多 3 次），成功提交后清零；不改变 `status`
+  语义，也不做 soft-fail。`answer_audits.support` JSON 持久化 feedback/retry，旧记录为空。
 - **Evidence ledger 持久化**：读工具返回的 chunk 记入客户端维度账本；scope 由 MCP
   `clientInfo.name/version`（及可选 `_meta.client_id`）的 SHA-256 生成，写入 manifest SQLite
   的 `evidence_ledger` 表，TTL 2 小时、每 scope 500 条。服务重启/重连后同一客户端仍可验证

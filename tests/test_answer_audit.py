@@ -34,6 +34,8 @@ def test_answer_audit_roundtrip(tmp_path) -> None:
         assert item["collection"] == "c"
         assert item["citations"][0]["chunk_id"] == "chunk-1"
         assert item["status"] == "ok"
+        assert item["feedback"] == []
+        assert item["retry"] is None
 
         listed = state.list_answer_audits("c", 10)
         assert [row["id"] for row in listed] == ["a1"]
@@ -170,6 +172,9 @@ async def test_mcp_session_ledger(app, monkeypatch) -> None:
         }))
         assert good["status"] == "ok"
         assert good["citations"][0]["status"] == "ok"
+        assert good["feedback"] == []
+        assert good["retry"]["attempt"] == 1
+        assert good["retry"]["retryable"] is False
 
         bad = _payload(await client.call_tool("submit_answer", {
             "collection": "other", "question": "q", "answer": "a",

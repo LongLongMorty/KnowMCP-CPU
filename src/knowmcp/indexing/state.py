@@ -15,6 +15,8 @@ def _answer_audit_row(row: sqlite3.Row) -> dict:
     raw_support = row["support"] if "support" in row.keys() else None
     support = None
     claims: list[dict] = []
+    feedback: list[dict] = []
+    retry = None
     if raw_support:
         try:
             payload = json.loads(raw_support)
@@ -23,6 +25,8 @@ def _answer_audit_row(row: sqlite3.Row) -> dict:
         if isinstance(payload, dict):
             support = payload.get("summary")
             claims = payload.get("claims") or []
+            feedback = payload.get("feedback") or []
+            retry = payload.get("retry")
     return {
         "id": row["id"],
         "collection": row["collection"],
@@ -32,6 +36,8 @@ def _answer_audit_row(row: sqlite3.Row) -> dict:
         "status": row["status"],
         "support": support,
         "claims": claims,
+        "feedback": feedback,
+        "retry": retry,
         "created_at": row["created_at"],
     }
 
@@ -433,6 +439,8 @@ class IndexState:
             {
                 "summary": record.get("support"),
                 "claims": record.get("claims") or [],
+                "feedback": record.get("feedback") or [],
+                "retry": record.get("retry"),
             },
             ensure_ascii=False,
         )

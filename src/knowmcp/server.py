@@ -379,6 +379,12 @@ async def submit_answer(
     has lexical/numeric support; ``status`` is the overall verdict and a
     top-level ``warning`` appears for partial/unsupported claims. This is not
     semantic entailment.
+
+    ``feedback`` turns each failed claim/citation into an actionable message
+    (reason, missing numbers/units, a suggested quote and next action), and
+    ``retry`` reports ``attempt``, ``max_attempts``, ``retryable`` and
+    ``do_not_retry``. When ``do_not_retry`` is true, stop resubmitting and
+    either fix the named issue or return an explicit evidence-gap note.
     """
     return await _run(
         get_app().audit.submit,
