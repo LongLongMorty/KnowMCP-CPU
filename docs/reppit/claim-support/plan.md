@@ -4,7 +4,7 @@
 > 自动拆分 + 顶层引用回退；接受确定性检查的保守误报。
 
 - 选定方案：A（本地确定性 claim 支持）
-- 状态：Phase 1-4 完成，已提交
+- 状态：Phase 1-5 完成，已提交
 
 ## 明确不做（Non-Goals）
 
@@ -104,7 +104,7 @@
 ## Phase 4：文档、端到端与全量回归
 
 - [x] 4.1 `docs/design.md`：答案级归因段落增加 claim support 契约、A2 status、
-  `lexical_numeric_v1` 方法与限制。
+  `lexical_numeric_v2` 方法与限制（Phase 5 补充方向词）。
 - [x] 4.2 `readme.md`、`CHANGELOG.md`：功能与边界。
 - [x] 4.3 端到端：索引包含 `168,038,519.79` 的文本 → search → submit_answer：
   - 正确 claim → `supported/ok`；
@@ -115,12 +115,31 @@
 - [x] 4.5 lint：`.\\.venv\\Scripts\\python.exe -m ruff check <changed files>`
 - [x] 4.6 回写 plan.md 偏差记录/证据；`git status` 检查，提交需用户确认。
 
+## Phase 5：校准集与方向冲突修复
+
+- [x] 5.1 `tests/fixtures/claim_support/cases.jsonl`：36 个带标签样例，覆盖 exact、
+  wrong_number、wrong_unit、missing_subject、negation、direction、paraphrase、unchecked、
+  multi_evidence。
+- [x] 5.2 `scripts/eval_claim_support.py`：加载 JSONL，输出 supported recall、contradiction
+  rejection、false positives/negatives、分类统计；`--json`；`--sweep` 扫描
+  supported/partial 阈值。
+- [x] 5.3 `tests/test_claim_support_eval.py`：schema、baseline 无 false positive、
+  paraphrase 已知漏报、contradiction 分类全部拒绝、缺文件报错。
+- [x] 5.4 校准发现 `dir-inflow`（净流入 vs 净流出）被误判 supported；新增方向词冲突检查
+  （增长/下降、增加/减少、流入/流出、高于/低于等），`reason=direction_unverified`；
+  method 升为 `lexical_numeric_v2`；补单测。
+- [x] 5.5 新增 `docs/reppit/claim-support/evaluation.md`，记录数据集、结果、阈值扫描和
+  “为什么不降阈值 / 为什么暂不接 NLI”的决策。
+- [x] 5.6 全量回归 + lint + 提交。
+
 ## 偏差记录
 
 | 时间 | 阶段 | 计划内容 | 实际做法 | 原因 |
 | --- | --- | --- | --- | --- |
 | 2026-11-26 | Phase 2/4 | 候选证据按词面覆盖排序 | 先保留含 claim 数字的 chunk，再从“数字/单位兼容”的候选中取 coverage | 防止 5 个高词面但数字错误的 chunk 把真正含数字的 chunk 排掉，或让错误数字的 chunk 拉高 coverage |
 | 2026-11-26 | Phase 2/4 | `truncated` 只作为标记 | 截断且其余 supported 时把 support 改为 partial，并在 warning 中说明后文未检查 | 不能把“没检查完”报告为 supported |
+| 2026-11-27 | Phase 5 | 校准集只测量现有阈值 | 发现 `dir-inflow`（净流入 vs 净流出）false positive；新增方向词冲突检查，method 升为 `lexical_numeric_v2` | 词面覆盖 0.89，不拦截会放过方向相反的结论 |
+| 2026-11-27 | Phase 5 | 扫描阈值找更优组合 | 0.4/0.3 先产生 2 个 wrong-subject FP，保持 0.8/0.5 | 降阈值换不到 paraphrase 召回，安全优先 |
 
 ## 最终验证证据
 
@@ -135,18 +154,25 @@
 | 2026-11-26 | 端到端：真实 chunk（12,851,007.45 元） | 正确数字 `ok/supported`；错误数字 `partial/unsupported/missing_numbers`；错误单位 `partial/unsupported/unit_mismatch`；readback 一致 | Phase 4 |
 | 2026-11-26 | `pytest -q --ignore=tests/test_index_interruption.py` | 583 passed, 4 skipped | Phase 4 全量 |
 | 2026-11-26 | `ruff check <changed files>` + `git diff --check` | All checks passed / no whitespace errors | Phase 4 |
+| 2026-11-27 | `python scripts/eval_claim_support.py` | 36 cases；supported 9/13、contradiction 20/20、unchecked 3/3、FP 0、FN 4（全部 paraphrase） | Phase 5 |
+| 2026-11-27 | `python scripts/eval_claim_support.py --sweep` | 0.8/0.5：FP0/FN4；0.4/0.3：FP2/FN4；0.25/0.15：FP2/FN3；降阈值先伤 wrong-subject | Phase 5 |
+| 2026-11-27 | 方向冲突修复：`dir-inflow` 从 supported 变 partial | contradiction 20/20；method 升为 `lexical_numeric_v2` | Phase 5 |
+| 2026-11-27 | `pytest tests/test_claim_support_eval.py tests/test_claims.py -q` | 28 passed | Phase 5 |
+| 2026-11-27 | `pytest -q --ignore=tests/test_index_interruption.py` | 591 passed, 4 skipped | Phase 5 全量 |
+| 2026-11-27 | `ruff check <changed files>` | All checks passed | Phase 5 |
 
 - 未覆盖项：语义蕴含/NLI；同义/反义/跨语言改写；`1.2亿元` → `120,000,000元` 这类单位换算；
-  review/abstain 表格质量与 claim 支持的联动；真实用户答案集的阈值校准；Web 审计详情页；
+  review/abstain 表格质量与 claim 支持的联动；更大的真实用户答案集；Web 审计详情页；
   审计保留策略。
-- 手工观察：正确数字 `ok/supported`；改数字 `partial/unsupported` + `missing_numbers`；
-  改单位 `partial/unsupported` + `unit_mismatch`；`get_answer_audit` 读回一致。
-  确定性检查对“万元 vs 元”有效，但把同义改写保守判为不支持。
+- 手工观察：36 个校准样例中 supported 9/13、contradiction 20/20、unchecked 3/3，
+  false positive 0，false negative 4（全部是 paraphrase）。降阈值到 0.4/0.3 先出现
+  2 个 wrong-subject false positive，因此保持 0.8/0.5。方向冲突修复后 `dir-inflow`
+  从 supported 变为 partial。
 
 ## 交接与阻塞信息
 
-- 当前进度：Phase 1-4 完成，全量 583 passed / 4 skipped，lint 通过；改动已提交。
-- 未决问题：无（A、A2、保守误报、claims 可选已确认）；后续若要语义级判断，应另立
-  NLI/LLM judge 方案并用标注集校准。
+- 当前进度：Phase 1-5 完成，全量 591 passed / 4 skipped，lint 通过；改动已提交。
+- 未决问题：无（A、A2、保守误报、claims 可选已确认）；paraphrase 漏报是已知边界，
+  若业务不能接受，应另立 NLI/LLM judge 方案并用更大的标注集校准，而不是继续降词面阈值。
 - 下一步：确认提交信息后提交并推送；后续接口/解析改动先跑全量测试，并保留
   `answer_audits.support` 的向后兼容。
