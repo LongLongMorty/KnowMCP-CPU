@@ -418,6 +418,7 @@ async def search_across(
     path_prefix: str | None = None,
     filter: str | None = None,
     rerank: bool = True,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Search multiple collections at once and merge the results.
 
@@ -444,6 +445,7 @@ async def search_across(
         filter_expr=filter,
         rerank=rerank,
     )
+    _remember(ctx, [result.id for result in results])
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
     return {
         "collections": collections,

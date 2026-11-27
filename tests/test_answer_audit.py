@@ -199,6 +199,26 @@ async def test_mcp_session_ledger(app, monkeypatch) -> None:
         assert other["citations"][0]["status"] == "not_retrieved"
 
 
+@pytest.mark.asyncio
+async def test_search_across_records_evidence_ledger(app, monkeypatch) -> None:
+    monkeypatch.setattr(server, "get_app", lambda: app)
+    app.pipeline.add_text(
+        "c", "Hello world. The answer is 42.", source="notes.txt"
+    )
+
+    async with create_connected_server_and_client_session(server.mcp) as client:
+        await client.initialize()
+        searched = _payload(await client.call_tool(
+            "search_across", {"collections": ["c"], "query": "hello"}
+        ))
+        chunk_id = searched["results"][0]["citation"]["chunk_id"]
+        audited = _payload(await client.call_tool("submit_answer", {
+            "collection": "c", "question": "q", "answer": "42",
+            "citations": [{"chunk_id": chunk_id, "quote": "the answer is 42"}],
+        }))
+        assert audited["citations"][0]["status"] == "ok"
+
+
 def test_answer_audit_persists_after_reopen(tmp_path) -> None:
     path = tmp_path / "state.db"
     state = IndexState(path)
