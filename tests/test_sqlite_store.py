@@ -651,3 +651,45 @@ def test_inject_parent_key_pipeline():
     m = {"kind": "image"}
     _inject_parent_key(m)
     assert "parent_key" not in m
+
+
+def test_lookup_facts_filters_by_table_id(store):
+    text = "| 项目 | 金额 |\n|---|---|\n| 收入 | 100 |\n"
+    chunks = [
+        _chunk(
+            0,
+            source="a.pdf",
+            text=text,
+            meta={
+                "kind": "table",
+                "table_source": "pdf",
+                "table_id": "page:1:table:0",
+                "page": 1,
+                "table_index": 0,
+                "table_rows": [0, 1],
+            },
+        ),
+        _chunk(
+            1,
+            source="b.pdf",
+            text=text,
+            meta={
+                "kind": "table",
+                "table_source": "pdf",
+                "table_id": "page:2:table:0",
+                "page": 2,
+                "table_index": 0,
+                "table_rows": [0, 1],
+            },
+        ),
+    ]
+    store.upsert(chunks, [_vec(1), _vec(2)])
+
+    hits = store.lookup_facts("c", "收入", "金额", table_id="page:1:table:0")
+    assert len(hits) == 1
+    assert hits[0]["citation"]["table_id"] == "page:1:table:0"
+    assert hits[0]["citation"]["source_path"] == "a.pdf"
+
+    assert store.lookup_facts(
+        "c", "收入", "金额", table_id="missing"
+    ) == []

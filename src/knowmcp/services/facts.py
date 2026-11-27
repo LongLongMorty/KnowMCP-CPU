@@ -21,6 +21,7 @@ class FactsService:
         limit: int = 20,
         include_abstain: bool = False,
         include_review: bool = False,
+        table_id: str | None = None,
     ) -> list[dict]:
         """Find table cells matching row and column label patterns.
 
@@ -35,6 +36,8 @@ class FactsService:
             include_review: Return values for review/abstain facts.  By default
                 those values are withheld (``value=None``) so callers cannot
                 quote an unverified number by accident.
+            table_id: Optional exact table id to disambiguate tables with the
+                same row/column labels.
 
         Returns:
             List of dicts with keys:
@@ -54,6 +57,6 @@ class FactsService:
             return []
         return lookup_facts(
             collection, row, col, source, page, limit, include_abstain,
-            include_review,
+            include_review, table_id=table_id,
         )
 

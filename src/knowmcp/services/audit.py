@@ -16,12 +16,24 @@ import unicodedata
 import uuid
 from typing import Any
 
-from ..claims import MAX_CLAIMS, Claim, Evidence, assess_claims, split_claims
+from ..claims import (
+    MAX_CLAIMS,
+    Claim,
+    Evidence,
+    assess_claims,
+    split_claims,
+    summarize_claims,
+)
 from ..indexing.state import IndexState
+from ..logging import get_logger
+from ..table_claims import TableCell, TableClaim, assess_table_claim
 from ..vectorstore.base import VectorStore
+from .facts import FactsService
 from .ledger import EvidenceLedger
 
 MAX_CITATIONS = 50
+logger = get_logger(__name__)
+
 
 
 def _normalize(text: str) -> str:
@@ -50,10 +62,12 @@ class AnswerAuditService:
         state: IndexState,
         store: VectorStore,
         ledger: EvidenceLedger | None = None,
+        facts: FactsService | None = None,
     ) -> None:
         self._state = state
         self._store = store
         self._ledger = ledger or EvidenceLedger()
+        self._facts = facts
 
     def submit(
         self,
@@ -66,7 +80,9 @@ class AnswerAuditService:
         session_key: object | None = None,
     ) -> dict:
         top_items = self._normalize_citations(citations)
-        claim_objects, claim_items, truncated = self._build_claims(answer, claims)
+        claim_objects, table_claims, claim_items, truncated = self._build_claims(
+            answer, claims
+        )
         all_items = _dedupe([*top_items, *claim_items])
 
         text_cache: dict[str, Any] = {}
@@ -100,16 +116,27 @@ class AnswerAuditService:
                 text=text,
                 status=chunk_status,
                 source_path=items[0].get("source_path"),
+                table_id=items[0].get("table_id"),
+                table_quality=items[0].get("table_quality"),
             )
 
         default_ids = [item["chunk_id"] for item in top_items]
-        support_data = assess_claims(
+        base = assess_claims(
             claim_objects,
             evidence,
             default_ids,
             truncated=truncated,
         )
-        support = support_data["support"]
+        results = self._apply_table_checks(
+            collection,
+            base["claims"],
+            claim_objects,
+            table_claims,
+            evidence,
+            default_ids,
+        )
+        support = summarize_claims(results, truncated)
+        support_data = {"claims": results, "support": support}
         support_status = support["status"]
 
         if not checked:
@@ -153,6 +180,153 @@ class AnswerAuditService:
         self._state.save_answer_audit(record)
         return record
 
+    def _apply_table_checks(
+        self,
+        collection: str,
+        results: list[dict],
+        claims: list[Claim],
+        table_claims: list[TableClaim | None],
+        evidence: dict[str, Evidence],
+        default_ids: list[str],
+    ) -> list[dict]:
+        for index, (result, claim, table_claim) in enumerate(
+            zip(results, claims, table_claims, strict=False)
+        ):
+            if not claim.in_answer:
+                continue
+            cited_ids = list(dict.fromkeys(claim.citations or default_ids))
+            cited_table_ids = sorted(
+                {
+                    evidence[chunk_id].table_id
+                    for chunk_id in cited_ids
+                    if chunk_id in evidence and evidence[chunk_id].table_id
+                }
+            )
+            if table_claim is None:
+                if cited_table_ids and result.get("status") in {
+                    "supported",
+                    "partial",
+                }:
+                    results[index] = {
+                        **result,
+                        "status": "partial",
+                        "reason": "unverified_cell",
+                        "table_check": {"table_ids": cited_table_ids},
+                    }
+                continue
+            if not table_claim.row or not table_claim.col:
+                results[index] = self._table_override(
+                    result,
+                    "partial",
+                    "invalid_table_claim",
+                    {
+                        "table_id": table_claim.table_id,
+                        "row": table_claim.row,
+                        "col": table_claim.col,
+                    },
+                )
+                continue
+            table_id = table_claim.table_id
+            if table_id is None:
+                if len(cited_table_ids) == 1:
+                    table_id = cited_table_ids[0]
+                elif len(cited_table_ids) > 1:
+                    results[index] = self._table_override(
+                        result,
+                        "partial",
+                        "ambiguous_table",
+                        {"table_ids": cited_table_ids},
+                    )
+                    continue
+                else:
+                    results[index] = self._table_override(
+                        result,
+                        "partial",
+                        "table_context_missing",
+                        {"row": table_claim.row, "col": table_claim.col},
+                    )
+                    continue
+            if cited_table_ids and table_id not in cited_table_ids:
+                results[index] = self._table_override(
+                    result,
+                    "partial",
+                    "table_id_mismatch",
+                    {"table_id": table_id, "cited_table_ids": cited_table_ids},
+                )
+                continue
+            if self._facts is None:
+                results[index] = self._table_override(
+                    result,
+                    "partial",
+                    "table_facts_unavailable",
+                    {"table_id": table_id},
+                )
+                continue
+            try:
+                facts = self._facts.lookup(
+                    collection,
+                    table_claim.row,
+                    table_claim.col,
+                    table_id=table_id,
+                    include_abstain=True,
+                    include_review=True,
+                    limit=20,
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning("table fact lookup failed", exc_info=True)
+                results[index] = self._table_override(
+                    result,
+                    "partial",
+                    "table_facts_unavailable",
+                    {"table_id": table_id},
+                )
+                continue
+            cells = []
+            for item in facts:
+                citation = item.get("citation") or {}
+                cells.append(
+                    TableCell(
+                        table_id=citation.get("table_id") or table_id,
+                        row_label=str(citation.get("row_label") or ""),
+                        col_label=str(citation.get("col_label") or ""),
+                        value_text=str(item.get("value") or ""),
+                        value_num=item.get("value_num"),
+                        unit=item.get("unit"),
+                        table_quality=item.get("table_quality"),
+                        chunk_id=citation.get("chunk_id"),
+                        source_path=citation.get("source_path"),
+                        page=citation.get("page"),
+                    )
+                )
+            table_result = assess_table_claim(
+                claim.text,
+                TableClaim(
+                    table_id=table_id,
+                    row=table_claim.row,
+                    col=table_claim.col,
+                    value=table_claim.value,
+                ),
+                cells,
+            )
+            results[index] = {
+                **result,
+                **table_result,
+                "index": result.get("index", index),
+                "text": result.get("text", claim.text),
+            }
+        return results
+
+    @staticmethod
+    def _table_override(
+        result: dict, status: str, reason: str, table_check: dict
+    ) -> dict:
+        return {
+            **result,
+            "status": status,
+            "reason": reason,
+            "table_check": table_check,
+        }
+
     def list(self, collection: str | None = None, limit: int = 20) -> dict:
         limit = max(1, min(int(limit), 100))
         rows = self._state.list_answer_audits(collection, limit)
@@ -186,15 +360,16 @@ class AnswerAuditService:
 
     def _build_claims(
         self, answer: str, claims: list[dict] | None
-    ) -> tuple[list[Claim], list[dict], bool]:
+    ) -> tuple[list[Claim], list[TableClaim | None], list[dict], bool]:
         if claims is None:
             parsed, truncated = split_claims(answer)
-            return list(parsed), [], truncated
+            return list(parsed), [None] * len(parsed), [], truncated
         if not isinstance(claims, (list, tuple)):
-            return [], [], False
+            return [], [], [], False
 
         normalized_answer = _normalize(answer)
         objects: list[Claim] = []
+        table_claims: list[TableClaim | None] = []
         citation_items: list[dict] = []
         truncated = False
         for index, raw in enumerate(claims):
@@ -215,9 +390,26 @@ class AnswerAuditService:
                     in_answer=_normalize(text) in normalized_answer,
                 )
             )
+            table = raw.get("table")
+            if isinstance(table, dict):
+                table_id = str(table.get("table_id") or "").strip() or None
+                row = str(table.get("row") or "").strip()
+                col = str(table.get("col") or "").strip()
+                raw_value = table.get("value")
+                value = str(raw_value).strip() if raw_value is not None else None
+                table_claims.append(
+                    TableClaim(
+                        table_id=table_id,
+                        row=row,
+                        col=col,
+                        value=value or None,
+                    )
+                )
+            else:
+                table_claims.append(None)
         if len(claims) > MAX_CLAIMS:
             truncated = True
-        return objects, citation_items, truncated
+        return objects, table_claims, citation_items, truncated
 
     def _check(
         self,
@@ -246,9 +438,12 @@ class AnswerAuditService:
             status = "not_retrieved"
         else:
             status = "ok"
+        metadata = result.metadata or {}
         return {
             **item,
             "status": status,
             "source_path": result.relative_path,
+            "table_id": metadata.get("table_id"),
+            "table_quality": metadata.get("table_quality"),
             "_text": result.text,
         }

@@ -5,6 +5,11 @@
 ## [Unreleased]
 
 ### Added
+- **Table-aware claim**：`submit_answer` 的 claim 可带 `table: {table_id?, row, col, value?}`；
+  服务端用 facts 按 `table_id + row + col` 验证单元格，`ok` 且值匹配才 `supported`，`review`
+  为 `partial`，`abstain` 为 `unsupported`，`unknown` 为 `partial`；缺 row/col 的 table citation
+  降为 `partial/unverified_cell`。`lookup_facts` 新增 `table_id` 过滤。图片表没有 facts，
+  继续走文本/质量策略；不做自动坐标推断或单位换算。
 - **Evidence ledger 持久化**：读工具返回的 chunk 记入客户端维度账本；scope 由 MCP
   `clientInfo.name/version`（及可选 `_meta.client_id`）的 SHA-256 生成，写入 manifest SQLite
   的 `evidence_ledger` 表，TTL 2 小时、每 scope 500 条。服务重启/重连后同一客户端仍可验证

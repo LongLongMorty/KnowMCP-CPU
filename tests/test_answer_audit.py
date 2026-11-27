@@ -382,3 +382,117 @@ def test_ledger_survives_new_audit_service(app) -> None:
         "c", "q", "42", [chunk_id], session_key="scope-b"
     )
     assert other["citations"][0]["status"] == "not_retrieved"
+
+
+TABLE_MD = (
+    "| 项目 | 2025年 | 2024年 |\n"
+    "|---|---|---|\n"
+    "| 营业收入 | 12.3亿元 | 10.1亿元 |\n"
+    "| 净利润 | 2.1亿元 | 1.8亿元 |\n"
+)
+
+
+def _table_chunk(app, tmp_path, md: str = TABLE_MD, source: str = "table.md") -> str:
+    path = tmp_path / source
+    path.write_text(md, encoding="utf-8")
+    app.pipeline.index_path("c", path)
+    return app.retrieval.search("c", "营业收入", limit=1)[0].id
+
+
+def test_table_claim_supported_and_inferred_table_id(app, tmp_path) -> None:
+    chunk_id = _table_chunk(app, tmp_path)
+    answer = "2025年营业收入为 12.3 亿元。"
+    record = app.audit.submit(
+        "c",
+        "2025年营业收入是多少？",
+        answer,
+        [chunk_id],
+        claims=[
+            {
+                "text": answer,
+                "citations": [chunk_id],
+                "table": {"row": "营业收入", "col": "2025年", "value": "12.3亿元"},
+            }
+        ],
+    )
+    assert record["status"] == "ok"
+    assert record["support"]["status"] == "supported"
+    claim = record["claims"][0]
+    assert claim["table_check"]["value"] == "12.3亿元"
+    assert claim["table_check"]["matched_table_id"] == "markdown:table:0"
+    stored = app.audit.get(record["id"])
+    assert stored["claims"][0]["table_check"]["value"] == "12.3亿元"
+
+
+def test_table_claim_value_mismatch(app, tmp_path) -> None:
+    chunk_id = _table_chunk(app, tmp_path)
+    answer = "2025年营业收入为 13 亿元。"
+    record = app.audit.submit(
+        "c",
+        "q",
+        answer,
+        [chunk_id],
+        claims=[
+            {
+                "text": answer,
+                "citations": [chunk_id],
+                "table": {"row": "营业收入", "col": "2025年", "value": "13亿元"},
+            }
+        ],
+    )
+    assert record["status"] == "partial"
+    assert record["support"]["status"] == "unsupported"
+    assert record["claims"][0]["reason"] == "cell_value_mismatch"
+    assert record["claims"][0]["missing_numbers"] == ["13"]
+
+
+def test_table_citation_without_coordinates_is_partial(app, tmp_path) -> None:
+    chunk_id = _table_chunk(app, tmp_path)
+    answer = "2025年营业收入为 12.3 亿元。"
+    record = app.audit.submit("c", "q", answer, [chunk_id])
+    assert record["status"] == "partial"
+    assert record["support"]["status"] == "partial"
+    assert record["claims"][0]["reason"] == "unverified_cell"
+
+
+def test_table_claim_without_facts_service_is_partial(app, tmp_path) -> None:
+    chunk_id = _table_chunk(app, tmp_path)
+    service = AnswerAuditService(app.state, app.store)
+    answer = "2025年营业收入为 12.3 亿元。"
+    record = service.submit(
+        "c",
+        "q",
+        answer,
+        [chunk_id],
+        claims=[
+            {
+                "text": answer,
+                "citations": [chunk_id],
+                "table": {"row": "营业收入", "col": "2025年", "value": "12.3亿元"},
+            }
+        ],
+    )
+    assert record["support"]["status"] == "partial"
+    assert record["claims"][0]["reason"] == "table_facts_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_submit_answer_tool_with_table_claim(app, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(server, "get_app", lambda: app)
+    chunk_id = _table_chunk(app, tmp_path)
+    answer = "2025年营业收入为 12.3 亿元。"
+    record = await server.submit_answer(
+        "c",
+        "q",
+        answer,
+        [chunk_id],
+        claims=[
+            {
+                "text": answer,
+                "citations": [chunk_id],
+                "table": {"row": "营业收入", "col": "2025年", "value": "12.3亿元"},
+            }
+        ],
+    )
+    assert record["status"] == "ok"
+    assert record["claims"][0]["table_check"]["value"] == "12.3亿元"

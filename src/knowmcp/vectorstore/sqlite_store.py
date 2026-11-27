@@ -822,6 +822,7 @@ class SqliteVectorStore(VectorStore):
         limit: int = 20,
         include_abstain: bool = False,
         include_review: bool = False,
+        table_id: str | None = None,
     ) -> list[dict]:
         """Table cells whose row and column labels contain ``row`` / ``col``.
 
@@ -861,6 +862,9 @@ class SqliteVectorStore(VectorStore):
         if page is not None:
             where.append("f.page = ?")
             params.append(int(page))
+        if table_id:
+            where.append("f.table_id = ?")
+            params.append(table_id)
         if not include_abstain:
             where.append(
                 "(f.table_quality IS NULL OR "

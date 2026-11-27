@@ -317,16 +317,17 @@ async def read_table_source(
 async def lookup_facts(
     collection: str, row: str, col: str, source: str | None = None,
     page: int | None = None, limit: int = 20, include_abstain: bool = False,
-    include_review: bool = False, ctx: Context | None = None,
+    include_review: bool = False, table_id: str | None = None,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Look up native-PDF table cells by row and column label (partial match).
 
     Returns each cell's exact value, value_num, unit, table_quality and
     review_required, with a citation of source_path, page, table_index,
     row_label, col_label and chunk_id. Matching is substring-based:
-    row='坏账' matches '减：坏账准备'. Use source (path substring) or page to
-    narrow. Check citation.row_label/col_label before answering: several
-    tables may share labels.
+    row='坏账' matches '减：坏账准备'. Use source (path substring), page or
+    table_id to narrow. Check citation.row_label/col_label before answering:
+    several tables may share labels.
 
     Values from tables flagged review/abstain are withheld by default:
     value and value_num are null, suppressed=true, and the payload starts with
@@ -345,6 +346,7 @@ async def lookup_facts(
         limit=limit,
         include_abstain=include_abstain,
         include_review=include_review,
+        table_id=table_id,
     )
     _remember(ctx, [
         (item.get("citation") or {}).get("chunk_id")

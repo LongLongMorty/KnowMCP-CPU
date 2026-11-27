@@ -114,6 +114,8 @@ class Evidence:
     text: str
     status: str = "ok"
     source_path: str | None = None
+    table_id: str | None = None
+    table_quality: dict[str, Any] | None = None
 
 
 def _normalize(text: str) -> str:
@@ -502,7 +504,7 @@ def score_claim(claim_text: str, evidence: Sequence[Evidence]) -> dict[str, Any]
     }
 
 
-def _summary(
+def summarize_claims(
     claims: Sequence[dict[str, Any]], truncated: bool
 ) -> dict[str, Any]:
     total = len(claims)
@@ -601,4 +603,4 @@ def assess_claims(
             result = score_claim(claim.text, picked)
         result.update({"index": index, "text": claim.text})
         results.append(result)
-    return {"claims": results, "support": _summary(results, truncated)}
+    return {"claims": results, "support": summarize_claims(results, truncated)}
