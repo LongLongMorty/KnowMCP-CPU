@@ -4,7 +4,7 @@
 > table_id 可从单一 table citation 推断。
 
 - 选定方案：A（显式 table claim）
-- 状态：Phase 1-4 完成（4.4 可选未做），已提交
+- 状态：Phase 1-4 完成（含 4.4 复测），已提交
 
 ## 明确不做（Non-Goals）
 
@@ -89,9 +89,14 @@
   - 改 value → `unsupported/cell_value_mismatch`；
   - 缺 row/col → `partial/unverified_cell`；
   - `get_answer_audit` 读回 `table_check`。
-- [ ] 4.4 （可选但推荐）真实表格 31 题复测：从题目的“行/列”标签构造 table claim，
+- [x] 4.4 （可选但推荐）真实表格 31 题复测：从题目的“行/列”标签构造 table claim，
   看 2 个 wrong but supported 是否被 `cell_value_mismatch` 拦住；结果写入
   `docs/reppit/table-aware-claim/evaluation.md`。
+  - 25 题有行/列标签；011/084 共 6 题无法按题面行/列模板构造 claim，单列说明。
+  - `exact` 臂 20/20 correct supported、2/2 wrong rejected（均 `cell_value_mismatch`）。
+  - `lookup` 臂 19/20 correct supported、2/2 wrong 不再 supported（010 mismatch；
+    024 `ambiguous_cell`），0 个 wrong supported。
+  - `real-011-q106` 仍是缺口：无 row/col，且 OCR 源本身是“文物”。
 - [x] 4.5 全量：`pytest -q --ignore=tests/test_index_interruption.py`
 - [x] 4.6 lint：`ruff check <changed files>`
 - [x] 4.7 回写 plan.md 证据；`git status` 检查，提交需用户确认。
@@ -102,7 +107,8 @@
 | --- | --- | --- | --- | --- |
 | 2026-11-27 | Phase 3 | 表格 citation 无坐标时只降级 supported | partial 也改为 `unverified_cell` | 词面 partial 仍不是单元格验证，统一标记更容易解释 |
 | 2026-11-27 | Phase 3 | 表值比较 | 先做数字/短数字单元格比较，再做文本包含；中文单位金额用文本，不做换算 | 避免 `8` 命中 `2018`；`value_num` 对亿元为 None |
-| 2026-11-27 | Phase 4 | 可选 31 题复测 | 本轮未做，保留为 4.4 | 需要从题目/网格生成坐标与 facts，另立实验 |
+| 2026-11-27 | Phase 4 | 可选 31 题复测 | Phase 4 时未做，4.4 已补 | 需要从题目/网格生成坐标与 facts，另立实验 |
+| 2026-11-27 | Phase 4.4 | 31 题全部构造 table claim | 25 题有行/列标签；011/084 跳过并单列说明；024 的 `Residential Customers` 有 colspan 歧义，lookup 返回 `ambiguous_cell` | 当前 claim 要求 row/col；题面没有子列名，011 是 key-value 布局 |
 
 ## 最终验证证据
 
@@ -115,18 +121,24 @@
 | 2026-11-27 | 端到端：Markdown 表 | 正确 row/col/value → ok/supported；错值 → partial/unsupported/cell_value_mismatch；无坐标 → partial/unverified_cell；readback 一致 | Phase 4 |
 | 2026-11-27 | `pytest -q --ignore=tests/test_index_interruption.py` | 628 passed, 4 skipped | Phase 4 全量 |
 | 2026-11-27 | `ruff check <changed files>` | All checks passed | Phase 4 |
+| 2026-11-27 | `python scripts/eval_table_claim_support.py` | exact 20/20 correct supported、2/2 wrong rejected；lookup 19/20、2/2 wrong 不再 supported、0 wrong supported；corrupted synthetic 0/9 | Phase 4.4，见 `evaluation.md` |
+| 2026-11-27 | `pytest tests/test_table_claim_support_eval.py -q` | 6 passed | Phase 4.4 |
+| 2026-11-27 | `ruff check scripts/eval_table_claim_support.py tests/test_table_claim_support_eval.py` | All checks passed | Phase 4.4 |
+| 2026-11-27 | `pytest -q --ignore=tests/test_index_interruption.py` | 634 passed, 4 skipped | Phase 4.4 全量 |
 
 - 未覆盖项：图片表（无 facts）；旧索引 facts 缺 table_id/quality；多表同标签的自动消歧；
-  中文单位换算（12.3亿元 vs 1,230,000,000元）；4.4 真实 31 题 table-aware 复测；
-  Qdrant facts 后端；严格 per-conversation。
+  中文单位换算（12.3亿元 vs 1,230,000,000元）；011/084 无法构造 row/col claim
+  （key-value / 无结构化 gold grid）；024 的 colspan 子列歧义；Qdrant facts 后端；
+  严格 per-conversation。
 - 手工观察：Markdown 表 `table_id=markdown:table:0`，facts 按 table_id 命中；正确 claim
   `ok/supported`，错值 `partial/unsupported/cell_value_mismatch`，无坐标
   `partial/unverified_cell`，`get_answer_audit` 读回一致。
 
 ## 交接与阻塞信息
 
-- 当前进度：Phase 1-4 完成（4.4 可选复测未做），全量 628 passed / 4 skipped，lint 通过；
-  4.7 已提交。
-- 未决问题：是否继续做 4.4 真实 31 题 table-aware 复测；是否需要图片表 facts 或单位换算。
-- 下一步：确认提交信息后提交并推送 table-aware claim；后续若做复测，先从题目“行/列”标签
-  和 grid 生成 table claim，验证 2 个 wrong but supported 是否被 cell_value_mismatch 拦住。
+- 当前进度：Phase 1-4 完成（含 4.4 复测），全量 634 passed / 4 skipped，lint 通过；
+  已提交。
+- 未决问题：011/084 仍无法用 row/col claim 覆盖；图片表 facts 未做；024 列名子列歧义
+  需要题面或生成器修正；review 表上 value mismatch 是否降为 partial 需单独决策。
+- 下一步：需要时重新生成 024 类题（列标签带完整表头路径），或补图片表 facts /
+  key-value 表 claim；本轮不继续扩大范围。

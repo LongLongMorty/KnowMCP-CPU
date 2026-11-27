@@ -735,6 +735,12 @@ python -m knowmcp.server           # 监听 http://localhost:8001/sse
   correct supported 19/25；wrong rejected 3/5；wrong but supported 2（值在表中重复或 raw OCR
   本身错字）；correct but cited raw text unsupported 6（raw 片段缺值/缺实体）。结论：表格
   单元格答案需要 table-aware 校验，纯文本 claim support 无法验证行列关系。
+- Table-aware claim 复测：`scripts/eval_table_claim_support.py` 用 gold 结构重放 25 道有
+  行/列标签的题。exact 20/20 correct supported、2/2 wrong rejected（均
+  `cell_value_mismatch`）；lookup 19/20 correct supported、2/2 wrong 不再 supported
+  （1 个 mismatch、1 个 `ambiguous_cell`），0 wrong supported。011/084 无法用当前
+  row/col claim 覆盖；图片表仍无 facts；024 的合并表头会让同一列名命中 3 个子列。详见
+  `docs/reppit/table-aware-claim/evaluation.md`。
 - 命令：`python -m pytest -q`（无需 GPU/网络）、`python -m ruff check src tests scripts`。
 - 冒烟：`python -m knowmcp.server` + `curl` SSE 端点。
 
