@@ -4,8 +4,9 @@ The server never sees the final answer; an agent must submit it explicitly.
 Citation validation is deliberately shallow: the chunk must exist and a supplied
 quote must appear in its text.  On top of that, claims are split from the answer
 and checked against the cited text with a local, deterministic
-``lexical_numeric_v1`` method.  It catches missing numbers, unit mismatches and
-claims with no lexical overlap; it is not semantic entailment.
+``lexical_numeric_v2`` method.  It catches missing numbers, unit mismatches,
+directional opposites and claims with no lexical overlap; it is not semantic
+entailment.
 """
 
 from __future__ import annotations

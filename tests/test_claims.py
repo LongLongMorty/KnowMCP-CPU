@@ -230,3 +230,30 @@ def test_truncated_support_is_partial() -> None:
     )
     assert result["support"]["status"] == "partial"
     assert "truncated" in result["support"]["warning"]
+
+
+def test_direction_conflict_is_partial() -> None:
+    result = score_claim(
+        "经营活动现金净流入 100 万元。",
+        [Evidence("c1", "经营活动现金净流出 100 万元。")],
+    )
+    assert result["status"] == "partial"
+    assert result["direction_unverified"] is True
+    assert result["reason"] == "direction_unverified"
+
+
+def test_direction_consistent_is_supported() -> None:
+    result = score_claim(
+        "净利润同比增长 15%。",
+        [Evidence("c1", "净利润同比增长 15%。")],
+    )
+    assert result["status"] == "supported"
+    assert result["direction_unverified"] is False
+
+
+def test_direction_contrast_in_evidence_is_not_flagged() -> None:
+    result = score_claim(
+        "营业收入增长 15%。",
+        [Evidence("c1", "营业收入增长 15%，净利润下降 2%。")],
+    )
+    assert result["direction_unverified"] is False

@@ -1,8 +1,9 @@
 """Deterministic claim-level support checks.
 
 This is deliberately not entailment.  A claim is ``supported`` when its content
-terms and numbers appear in the cited evidence; paraphrases, negation and
-unseen units are handled conservatively and may be flagged instead of accepted.
+terms and numbers appear in the cited evidence; paraphrases, negation,
+directional opposites and unseen units are handled conservatively and may be
+flagged instead of accepted.
 
 The module is pure: the audit service supplies answer text and the text of the
 cited chunks, and receives a JSON-ready summary.  Sentence selection and term
@@ -30,7 +31,7 @@ MAX_CANDIDATES_PER_CLAIM = 5
 
 COVERAGE_SUPPORTED = 0.8
 COVERAGE_PARTIAL = 0.5
-METHOD = "lexical_numeric_v1"
+METHOD = "lexical_numeric_v2"
 
 # Optional sign, thousands separators, decimal.  The lookbehind keeps "-12" in
 # "2025-12-31" from being read as a negative number while still allowing " -12".
@@ -76,6 +77,22 @@ _SENTENCE_MARKS = frozenset("。！？!?；;")
 _BULLET = re.compile(r"^[ \t]*(?:[-*•]|\d{1,2}[.)、])[ \t]+")
 _NEGATION_CN = ("不", "未", "无", "没有", "非")
 _NEGATION_EN = re.compile(r"\b(?:not|no|never|none|neither|nor|without)\b|n't", re.IGNORECASE)
+_DIRECTION_GROUPS = (
+    ("增长", "下降"),
+    ("增加", "减少"),
+    ("上升", "下降"),
+    ("提高", "降低"),
+    ("盈利", "亏损"),
+    ("流入", "流出"),
+    ("高于", "低于"),
+    ("扩大", "缩小"),
+    ("increase", "decrease"),
+    ("rise", "fall"),
+    ("higher", "lower"),
+    ("profit", "loss"),
+    ("inflow", "outflow"),
+    ("growth", "decline"),
+)
 
 
 @dataclass(frozen=True)
@@ -149,6 +166,27 @@ def _units_compatible(
 
 def has_negation(text: str) -> bool:
     return any(cue in text for cue in _NEGATION_CN) or bool(_NEGATION_EN.search(text))
+
+
+def has_direction_conflict(claim: str, evidence: str) -> bool:
+    """True when the claim and evidence use opposite directional cues.
+
+    Only the selected evidence sentence is checked.  If it contains both
+    directions the conflict is not reported, because the claim may refer to the
+    matching half of a contrast such as "revenue grew but profit fell".
+    """
+    claim_low = claim.casefold()
+    evidence_low = evidence.casefold()
+    for positive, negative in _DIRECTION_GROUPS:
+        claim_positive = positive in claim_low
+        claim_negative = negative in claim_low
+        evidence_positive = positive in evidence_low
+        evidence_negative = negative in evidence_low
+        if claim_positive and not claim_negative and evidence_negative and not evidence_positive:
+            return True
+        if claim_negative and not claim_positive and evidence_positive and not evidence_negative:
+            return True
+    return False
 
 
 def claim_terms(text: str) -> list[str]:
@@ -361,6 +399,7 @@ def score_claim(claim_text: str, evidence: Sequence[Evidence]) -> dict[str, Any]
             "unit_mismatches": [],
             "missing_terms": [],
             "negation_unverified": False,
+            "direction_unverified": False,
             "reason": "no_terms",
             "evidence": [],
         }
@@ -373,6 +412,7 @@ def score_claim(claim_text: str, evidence: Sequence[Evidence]) -> dict[str, Any]
             "unit_mismatches": [],
             "missing_terms": terms[:MAX_MISSING_TERMS],
             "negation_unverified": False,
+            "direction_unverified": False,
             "reason": "no_valid_citation",
             "evidence": [],
         }
@@ -426,6 +466,9 @@ def score_claim(claim_text: str, evidence: Sequence[Evidence]) -> dict[str, Any]
     negation_unverified = bool(
         best_quote and has_negation(claim_text) and not has_negation(best_quote)
     )
+    direction_unverified = bool(
+        best_quote and has_direction_conflict(claim_text, best_quote)
+    )
 
     if missing_numbers or mismatches:
         status = "unsupported"
@@ -433,9 +476,14 @@ def score_claim(claim_text: str, evidence: Sequence[Evidence]) -> dict[str, Any]
     elif coverage < COVERAGE_PARTIAL:
         status = "unsupported"
         reason = "low_coverage"
-    elif coverage < COVERAGE_SUPPORTED or negation_unverified:
+    elif coverage < COVERAGE_SUPPORTED or negation_unverified or direction_unverified:
         status = "partial"
-        reason = "negation_unverified" if negation_unverified else "partial_coverage"
+        if direction_unverified:
+            reason = "direction_unverified"
+        elif negation_unverified:
+            reason = "negation_unverified"
+        else:
+            reason = "partial_coverage"
     else:
         status = "supported"
         reason = None
@@ -448,6 +496,7 @@ def score_claim(claim_text: str, evidence: Sequence[Evidence]) -> dict[str, Any]
         "unit_mismatches": mismatches,
         "missing_terms": missing_terms[:MAX_MISSING_TERMS],
         "negation_unverified": negation_unverified,
+        "direction_unverified": direction_unverified,
         "reason": reason,
         "evidence": [entry[2] for entry in entries[:MAX_EVIDENCE_PER_CLAIM]],
     }
@@ -536,6 +585,7 @@ def assess_claims(
                 "unit_mismatches": [],
                 "missing_terms": [],
                 "negation_unverified": False,
+                "direction_unverified": False,
                 "reason": "claim_not_in_answer",
                 "evidence": [],
             }

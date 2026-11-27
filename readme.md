@@ -23,7 +23,7 @@
 - **答案级归因 + claim 支持**：`submit_answer` 把最终答案与引用写入 manifest SQLite 的
   `answer_audits` 表；可选 `quote` 归一化后校验是否在 chunk 原文中。新增可选
   `claims=[{text, citations}]`（`text` 必须是答案中的原句/行）：不传时自动拆分答案，逐句检查数字是否出现、单位是否冲突、
-  IDF 词面覆盖是否足够，返回 `support.status`（`supported/partial/unsupported/unchecked`）、
+  IDF 词面覆盖、否定/方向词是否冲突，返回 `support.status`（`supported/partial/unsupported/unchecked`）、
   逐 claim 证据句和顶层 `warning`；`status` 纳入支持结果（引用有效且无
   `partial/unsupported` claim 才 `ok`）。这是本地确定性检查，不是语义蕴含；同义改写、
   反义、未覆盖的单位换算会保守误报。读工具会把本次会话返回的 chunk 记入进程内账本，
