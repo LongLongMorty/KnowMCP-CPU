@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 ### Added
+- **Agent 提交前语义自检**：`submit_answer` 协议要求 agent 在提交前用自身模型逐 claim
+  对照引用做语义核对；`support.status=ok` 只代表词面/数字/方向检查通过，不代表语义支持。
+  离线 LLM judge 校准 36 例得到 supported 13/13、contradiction 20/20、false positive 0，
+  但平均 9.13s/claim，故不进入默认运行时；默认继续使用本地词面检查。
 - **Claim-level 支持校验**：`submit_answer` 新增可选 `claims=[{text, citations}]`；不传时
   自动拆分答案并对顶层引用检查。本地 `lexical_numeric_v2` 校验数字（Decimal 归一）、
   单位冲突（元/万元/亿元/美元/%/‰ 等）、IDF 词面覆盖、否定线索与方向词冲突，返回
